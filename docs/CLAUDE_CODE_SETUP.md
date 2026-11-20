@@ -1,6 +1,6 @@
-# Claude Code + OAuth-LLM-Nexus 完美配置指南
+# Claude Code + OAuth-LLM-Nexus 配置指南
 
-使用 OAuth-LLM-Nexus 代理让 Claude Code 通过 Google Account 免费额度访问 Gemini 模型。
+Claude Code 可以使用 Nexus 的 Anthropic Messages 入口访问已注册的后端，包括使用官方 API Key 的 Gemini。
 
 ## 🚀 快速开始
 
@@ -14,7 +14,7 @@ brew services start oauth-llm-nexus
 ./nexus
 ```
 
-访问 Dashboard `http://localhost:8086` 获取 API Key。
+打开 `/ui`（发布版默认端口 8086，源码开发版默认 8080）。在后端页面启用目标 Provider 并配置上游密钥，在路由页面将别名 `team-chat` 绑定到它的实际对话模型。在接入页面创建用于 Claude Code 的客户端密钥。
 
 ### 2. 配置 Claude Code
 
@@ -25,10 +25,10 @@ brew services start oauth-llm-nexus
   "env": {
     "ANTHROPIC_AUTH_TOKEN": "sk-your-api-key-here",
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:8086/anthropic",
-    "ANTHROPIC_MODEL": "claude-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gemini-3-flash",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-5",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-5-thinking"
+    "ANTHROPIC_MODEL": "team-chat",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "team-chat",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "team-chat",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "team-chat"
   },
   "model": "sonnet"
 }
@@ -36,13 +36,7 @@ brew services start oauth-llm-nexus
 
 ### 3. 验证效果
 
-配置完成后，Claude Code 会通过 Nexus 代理访问 Google Cloud Code API：
-
-![Claude Code 运行中](claude_01.png)
-
-![多模型切换](claude_02.png)
-
-![本地代理状态](claude_03.png)
+发起一次对话并在 Nexus 请求监控中检查实际后端。可先用同一把客户端密钥调用 `GET /anthropic/v1/models`，确认返回的模型中包含 `team-chat`。
 
 ## 📋 配置说明
 
@@ -57,33 +51,4 @@ brew services start oauth-llm-nexus
 
 ## 🗺️ 模型路由
 
-Nexus 会将 Claude 请求的模型名称路由到 Google Cloud Code 支持的模型：
-
-| Claude 请求 | 路由到 |
-|:-----------|:-------|
-| `claude-sonnet-4-5` | `claude-sonnet-4-5`（原生支持） |
-| `claude-opus-4-5-thinking` | `claude-opus-4-5-thinking`（原生支持） |
-| `gemini-3-flash` | `gemini-3-flash` |
-
-你可以在 Dashboard 的 **Model Routes** 中自定义路由规则。
-
-## ⚠️ 常见问题
-
-### Permission Denied 错误
-
-如果遇到 `Permission denied on resource project xxx` 错误，说明账号使用了错误的 Project ID。
-
-**问题原因**：
-- 通过 Account Discovery 导入的凭据可能带有用户自己的 GCP 项目 ID
-- 需要使用 Google Cloud Code 的默认项目 `bamboo-precept-lgxtn`
-
-**解决方法**：
-1. 在 Dashboard 中删除问题账号
-2. 点击 **"Link Google Account"** 通过 OAuth 重新链接
-3. 系统会自动从 Google API 获取正确的 Project ID
-
-> 💡 **推荐**：优先使用 OAuth 链接账号，而不是导入本地凭据文件。
-
-### 模型不可用
-
-确保你使用的模型在 Google Cloud Code API 中可用。查看 Dashboard 中账号的 "Available Models" 列表。
+可以在路由页面将不同别名分别绑定到快速、推理或本地对话模型。`pinned` 固定首选后端，`failover` 按优先级使用已配置的可用后端。若模型未出现在列表中，请核对后端是否启用、上游 API Key 是否就绪，以及客户端密钥的模型与后端权限。

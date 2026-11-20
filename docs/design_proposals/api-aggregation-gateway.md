@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-`oauth-llm-nexus` now provides a Magpie-inspired 4x7 multi-protocol API aggregation gateway in `internal/gateway/` alongside existing legacy OAuth (`google`, `codex`, `vertex`) proxy flows. Any client speaking one of the **4 supported frontend protocols** can invoke models hosted on any of the **7 built-in API backends** (or custom YAML-configured backends) and switch backends at runtime without restarting clients.
+The v1.0+ gateway in `internal/gateway/` manages API Providers for four client protocols, with seven chat-capable presets, a Voyage embeddings/rerank preset and custom backends. The diagram shows the supported design. Gemini supports both frontend protocol translation and an official API-key backend. The default executable starts and routes exclusively through the API Provider registry. Evaluating any future OAuth proxy requires explicit platform support for that service model. [Engineering handoff](handoff-2026-11-20.md)
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
     GW["Gateway Server<br/>internal/gateway/server"] --> RT["Router + Policy + Cooldown<br/>internal/gateway/router"]
     RT -->|"same protocol"| PT["Passthrough Path"]
     RT -->|"cross-protocol"| IR["IR + Streaming Translator<br/>internal/gateway/ir + codecs"]
-    RT -->|"legacy OAuth only"| LEG["Legacy Handlers<br/>(google / codex / vertex)"]
+    RT -->|"no eligible API provider"| ERR["Error in the client protocol"]
 
     PT --> KR["Provider KeyRing & Presets<br/>internal/gateway/provider"]
     IR --> KR
@@ -35,7 +35,7 @@ flowchart LR
 | **OpenAI Chat Completions** | `internal/gateway/codec/openaichat` | `POST /v1/chat/completions`, `GET /v1/models` | Supports `messages`, `tools`, `tool_calls`, `reasoning_content`, `<think>` tag extraction (`ThoughtTagParsing`), and `usage` |
 | **OpenAI Responses API** | `internal/gateway/codec/openairesp` | `POST /v1/responses` | Translates `input`, `instructions`, `function_call`/`function_call_output`, `reasoning.effort`; native passthrough on `openai`, `deepseek`, `ollama`, `openrouter`, `amd` (see *Native Responses passthrough* below); `previous_response_id` is forwarded only to `responses_stateful` providers that issued it, otherwise expanded from the bounded TTL LRU `ResponseStore` (`internal/gateway/ir/respstore.go`) |
 | **Anthropic Messages API** | `internal/gateway/codec/anthropic` | `POST /anthropic/v1/messages`, `POST /v1/messages`, `GET /anthropic/v1/models` | Supports `system`, `thinking` blocks (with signature cache `internal/gateway/ir/sigstore.go`), `tool_use`/`tool_result`, cache control usage |
-| **Google Gemini API** | `internal/gateway/codec/gemini` | `GET /v1beta/models`, `GET /v1beta/models/{model}`, `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent`, `POST /v1beta/openai/chat/completions` | Translates `contents`, `systemInstruction`, `functionDeclarations`/`functionCall`/`functionResponse`, `thinkingConfig` (`thinkingLevel` for Gemini 3 & 4), thought signatures; non-generation actions (`countTokens`, embeddings) forward through `KeyRing` with client `?key=` stripped before falling back to legacy |
+| **Google Gemini API** | `internal/gateway/codec/gemini` | `GET /v1beta/models`, `GET /v1beta/models/{model}`, `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent`, `POST /v1beta/openai/chat/completions` | Translates `contents`, `systemInstruction`, function calls, `thinkingConfig` (`thinkingLevel` for Gemini 3 & 4) and thought signatures. Native actions such as `countTokens` and embeddings use the Gemini API key ring and strip the client query key. v1.2.1 can still dispatch to a separately initialized AI Studio API-key handler if that registry path is unavailable |
 
 ### Unified Embeddings (`POST /v1/embeddings`, `POST /v1beta/openai/embeddings`)
 
@@ -135,14 +135,14 @@ Declarative per-provider edits of the outgoing inference body (`internal/gateway
 
 ### Resolution Order (`internal/gateway/router/router.go`)
 
-1. **`X-Nexus-Provider` request header**: Forces execution against the named gateway provider (or legacy OAuth handler) with failover disabled (`Plan.Forced = true`).
-2. **`<provider>/<model>` prefix (`shouldTreatAsProviderPrefix`)**: When the prefix before the first `/` matches a configured gateway or legacy provider ID, checks whether the full unstripped `<prefix>/<rest>` string is an explicit DB `ModelRoute` or a vendor-namespaced catalog model ID (such as `nvidia/nemotron-3.5-super-vl-120b-a12b` on `nvidia`, `nvidia/nemotron-3.5-super-vl:free` on `openrouter`, or `google/gemma-4-31b-it` on `nvidia`/`openrouter`). Only genuine provider prefixes (such as `amd/Gemma-4-31B-IT` or `openrouter/nvidia/nemotron-3.5-super-vl:free`) are stripped and pinned.
+1. **`X-Nexus-Provider` request header**: Forces execution against the named gateway provider with failover disabled (`Plan.Forced = true`).
+2. **`<provider>/<model>` prefix (`shouldTreatAsProviderPrefix`)**: When the prefix before the first `/` matches a registered API provider ID, checks whether the full unstripped `<prefix>/<rest>` string is an explicit DB `ModelRoute` or a vendor-namespaced catalog model ID (such as `nvidia/nemotron-3.5-super-vl-120b-a12b` on `nvidia`, `nvidia/nemotron-3.5-super-vl:free` on `openrouter`, or `google/gemma-4-31b-it` on `nvidia`/`openrouter`). Only genuine provider prefixes (such as `amd/Gemma-4-31B-IT` or `openrouter/nvidia/nemotron-3.5-super-vl:free`) are stripped and pinned.
 3. **Database `ModelRoute` + `ModelPolicy`**: Looks up active `ModelRoute` entries ordered by `(priority ASC, id ASC)` plus `ModelPolicy.Strategy` (`"failover"` default, or `"pinned"`).
    - `pinned`: Attempts only the primary route candidate (no automatic failover to secondary providers).
    - `failover`: Orders healthy non-cooled candidates first, placing candidates in cooldown after healthy ones so traffic fails over immediately when keys/rates degrade.
-4. **Catalog Discovery (`HasExactModel` + `CanonicalModelID` Fallback)**: If no explicit DB `ModelRoute` exists (or only inactive legacy OAuth routes exist in failover mode), checks `internal/gateway/provider/catalog.go` (pre-warmed in background at startup, singleflight-deduplicated per provider) first for exact model ID matches, and when none match verbatim, falls back to canonical matches via `CanonicalModelID` (e.g., `deepseek-r1` matching `deepseek-reasoner`, `DeepSeek-R1`, `deepseek/deepseek-r1:free`).
+4. **Catalog Discovery (`HasExactModel` + `CanonicalModelID` Fallback)**: If no explicit DB `ModelRoute` exists (or a non-pinned alias has only unregistered bindings), checks `internal/gateway/provider/catalog.go` (pre-warmed in background at startup, singleflight-deduplicated per provider) first for exact model ID matches, and when none match verbatim, falls back to canonical matches via `CanonicalModelID` (e.g., `deepseek-r1` matching `deepseek-reasoner`, `DeepSeek-R1`, `deepseek/deepseek-r1:free`).
    - **OpenRouter Free-Only Filtering**: By default (`free_only: true` in `openrouter` preset & `config/providers.yaml`), OpenRouter catalog discovery retains only zero-cost text models (e.g. `openrouter/free` and models with `0` prompt/completion/request/reasoning pricing and `"text"` output modality). Toggle at runtime via `PATCH /api/gateway/providers/openrouter`, `/ui`, or `NEXUS_OPENROUTER_FREE_ONLY=false` (explicit `ModelRoute` entries and `openrouter/<model>` prefixes continue to work regardless).
-5. **Legacy OAuth Fallback**: If no gateway candidate applies and active legacy OAuth accounts exist (`Router.IsLegacyAvailable`), delegates to `google`, `codex`, or `vertex`.
+5. **No eligible backend.** An unknown model or explicitly named unregistered provider returns 404. An unavailable registered provider or unusable pinned binding returns 503. Saved unregistered bindings remain visible in the console. [Router](../../internal/gateway/router/router.go)
 
 ### Key Rotation & Failure Handling
 
@@ -161,8 +161,8 @@ Declarative per-provider edits of the outgoing inference body (`internal/gateway
 Every gateway response includes diagnostic headers identifying the resolved execution path:
 - `X-Nexus-Provider`: Backend provider ID selected (e.g., `openrouter`, `nvidia`, `amd`)
 - `X-Nexus-Upstream-Model`: Exact target model ID sent upstream
-- `X-Nexus-Route`: `"passthrough"`, `"translated:<target_protocol>"`, or `"legacy-oauth"`
-- `X-Nexus-Route-Source`: `"header"`, `"prefix"`, `"db"`, `"catalog"`, or `"legacy-default"`
+- `X-Nexus-Route`: `"passthrough"`, `"translated:<target_protocol>"`
+- `X-Nexus-Route-Source`: `"header"`, `"prefix"`, `"db"`, `"catalog"`
 
 ## 5. Runtime Switching Admin API & Dashboard
 
@@ -198,10 +198,10 @@ Several callers (a personal knowledge-management app, coding agents, LAN devices
 - **Storage**: `client_keys` table (`models.ClientKey`, migrated by `db.InitDB`): `name` (unique, `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, `legacy` reserved), `key_hash` (hex SHA-256 — the plaintext is never stored), `key_hint` (masked display), `allowed_providers` / `allowed_models` (JSON arrays; empty = unrestricted), `disabled`, `created_at`, `last_used_at` (written at most once per minute per key). Keys look like `sk-nx-<48 hex>` (192 bits). Lookups are cached per DB handle and invalidated on every mutation.
 - **Authentication** (`middleware.APIKeyAuth`): the same credential sources as before (`Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, `?key=`). The legacy `configs.api_key` keeps working as the unrestricted `legacy` caller; client keys resolve by hash. Disabled keys get `401 "API key is disabled"`. Auth is skipped only when neither a legacy key nor any client key exists. The resolved `clientkey.Caller` travels in the request context.
 - **Model allowlist**: checked against the client-facing `model` string before routing — exact (case-sensitive) or `prefix*`. `ollama/llama3` and `llama3` are different entries.
-- **Provider allowlist**: applied to the resolved `router.Plan` in `handleInference` (all four protocols) and `HandleOpenAIEmbeddings` before any upstream is contacted. Disallowed gateway candidates are dropped (failover continues over the permitted ones); legacy OAuth delegation counts as provider `google` / `codex` / `vertex`, and a permitted legacy fallback is promoted when no gateway candidate remains. Explicit `X-Nexus-Provider` / `<provider>/<model>` selection cannot escape the allowlist. Gemini non-generation actions (`countTokens`, `embedContent`, `batchEmbedContents`) always count as provider `gemini`.
+- **Provider allowlist**: applied to the resolved `router.Plan` in `handleInference` (all four protocols) and `HandleOpenAIEmbeddings` before any upstream is contacted. Disallowed gateway candidates are dropped (failover continues over the permitted ones). Explicit `X-Nexus-Provider` / `<provider>/<model>` selection cannot escape the allowlist. Gemini non-generation actions (`countTokens`, `embedContent`, `batchEmbedContents`) always count as provider `gemini`.
 - **Denials** return `403` in the caller's protocol (`permission_error` for OpenAI/Anthropic, `PERMISSION_DENIED` for Gemini, code `forbidden_by_key_policy`) and are counted as errors in the key's stats.
-- **Raw routes**: `/{provider}/*`, `/genai/*` (`google`), `/v1/publishers/google/models/*` (`vertex`) and `/v1/codex/quota` (`codex`) bypass model routing, so `middleware.RequireProvider` requires the served provider to be allowlisted and rejects keys that carry a model allowlist outright.
-- **Limitation**: filtering happens after resolution, so a restricted caller does not trigger fall-through the router would otherwise skip (e.g. a DB alias that only targets disallowed providers returns `403` rather than falling back to catalog discovery on an allowed provider; with the `pinned` strategy only the pinned backend is considered). Add an explicit route for the allowed provider in that case. Model listings (`/v1/models`) are not filtered per key.
+- **Raw routes**: `/{provider}/*` and the publisher alias for an explicitly registered `vertex` provider bypass model routing, so `middleware.RequireProvider` requires the served provider to be allowlisted and rejects keys that carry a model allowlist outright.
+- **Limitation**: filtering happens after resolution, so a restricted caller does not trigger fall-through the router would otherwise skip (e.g. a DB alias that only targets disallowed providers returns `403` rather than falling back to catalog discovery on an allowed provider; with the `pinned` strategy only the pinned backend is considered). Add an explicit route for the allowed provider in that case. Public model listings also apply the client key’s model and provider allowlists.
 - **Admin access**: `/api/gateway/keys` sits behind `NEXUS_ADMIN_PASSWORD` like the rest of `/api`; set it whenever the gateway listens beyond loopback (`HOST=0.0.0.0`).
 
 ```bash
@@ -222,7 +222,7 @@ The standalone Magpie-inspired console at **`GET /ui`** (`internal/ui/`) consume
 - **Connect & Activity** with copyable `Shell` / `curl` / `Python SDK` snippets (including `@google/genai` & Gemini CLI) and expandable recent request logs
 - **Client Keys** panel (Connect view, backed by `/api/gateway/keys`): issue keys with provider toggle pills and model aliases, one-time plaintext reveal with "use in snippets", inline allowlist editing, enable/disable, delete, and per-key request/error/token counters
 
-The legacy Dashboard at `/` (`internal/proxy/handlers/dashboard.go`) remains intact for existing OAuth account workflows.
+v1.2.1 also mounts an account dashboard at `/`. The supported Provider management surface for this phase is `/ui`.
 
 ## 6. Privacy Masking (`internal/gateway/redact`)
 
@@ -231,7 +231,7 @@ Rule-based masking of secrets and personal data before a request leaves the gate
 ```mermaid
 flowchart LR
     C["client body<br/>(any of 4 protocols)"] --> M["MaskJSON<br/>placeholders {{KIND_xxxxxxxx}}"]
-    M --> P["parse / route / passthrough /<br/>translate / legacy delegation"]
+    M --> P["parse / route / passthrough /<br/>translate"]
     P --> U["upstream (sees placeholders)"]
     U --> W["redact.Writer<br/>(under clientStream)"]
     W --> C2["client (sees values)"]
@@ -247,7 +247,7 @@ flowchart LR
 - **Per-provider `unredacted`** (YAML, PATCH, default `true` for the `ollama` preset): such a candidate gets the original body (parsed lazily); its Responses turns are kept out of the shared `ResponseStore` so a later turn cannot replay them unmasked to a cloud backend.
 - **Embeddings** are not masked unless `mask_embeddings: true` (a placeholder embeds differently from its text).
 - **Logs**: the request monitor stores the masked request body, so secrets are not written to `nexus.db`. Responses carry `X-Nexus-Masked: <n>` when values were masked.
-- **Not covered**: raw provider routes (`/{provider}/*`, `/genai/*`, Vertex publisher), Gemini non-generation actions (`countTokens`, `embedContent`), rerank, and the admin test ping.
+- **Not covered**: raw provider routes (`/{provider}/*`, Vertex publisher), Gemini non-generation actions (`countTokens`, `embedContent`), rerank, and the admin test ping.
 
 ```bash
 curl -s -X PUT localhost:8080/api/gateway/masking -H 'Content-Type: application/json' \

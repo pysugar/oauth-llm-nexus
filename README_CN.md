@@ -4,17 +4,15 @@
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Sustainable%20Use-green.svg)](LICENSE)
 
-**OAuth-LLM-Nexus** 是一个强大的轻量级代理服务器，它能够将标准 LLM 客户端（OpenAI、Anthropic、Google GenAI）与 Google 内部的 "Cloud Code" API (Gemini) 连接起来。让你使用 Google 账号的免费配额来驱动你喜欢的 AI 工具，如 Claude Code、Cursor、通用 OpenAI 客户端等。
+**OAuth-LLM-Nexus** 管理已注册的模型 API 后端，统一提供 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini 四种协议。服务端配置上游 API Key 或自托管后端，客户端使用单独的 Nexus 密钥。
 
 ## ✨ 特性
 
 -   **多协议支持**：
     -   **OpenAI 兼容**：`/v1/chat/completions`、`/v1/responses`（支持 Cursor、Open WebUI 等）
     -   **Anthropic 兼容**：`/anthropic/v1/messages`、`/v1/messages`（支持 Claude Code、Aider 等）
-    -   **Google GenAI 兼容**：`/genai/v1beta/models`（支持官方 Google SDK）
     -   **Gemini API 统一前端 / 透明代理**：`/v1beta/models/*`（支持原样透传或跨后端协议转换）
     -   **Vertex AI 透明代理**：`/v1/publishers/google/models/*`（服务端注入 Vertex key）
-    -   **Codex 适配（provider=codex）**：对外提供 OpenAI 风格 `/v1/chat/completions` 与 `/v1/responses`，采用 stream-first 策略
 -   **多后端 API 聚合与运行时切换**：将 **OpenAI**、**OpenRouter**、**NVIDIA NIM**、**AMD Radeon Token Factory**、**Ollama**、**DeepSeek API** 与 **Google Gemini API** 统一接入 4 种客户端协议（`config/providers.yaml`），支持多 Key 轮询、指数冷却、有序故障转移 / 固定策略，以及通过 Dashboard 与 Admin API 实时切换后端（详见 [设计文档](docs/design_proposals/api-aggregation-gateway.md)）。
 -   **统一检索接口**：`/v1/embeddings`（OpenAI 兼容后端直通、Gemini 自动翻译、`input_type` 检索提示）与 `/v1/rerank`（Cohere / Jina / Voyage 请求体），与聊天共用路由与故障转移；内置 Voyage AI 预设。
 -   **用量、成本与花费上限**：持久化用量账本，按 [models.dev](https://models.dev)（或自定义价格）计算成本；`/ui` 新增「用量与成本」视图；支持按客户端 key、上游 key 设置每日/每月美元或 token 上限。
@@ -23,10 +21,7 @@
 -   **隐私脱敏**（可选开启）：请求离开网关前把提示中的密钥与个人信息替换为占位符，回复中自动还原（含流式工具调用参数）；无法脱敏时直接拒绝发送。另支持声明式请求改写（`extra_body`、按模型追加系统提示）。
 -   **按应用发放的客户端 Key**：带 provider / 模型白名单的命名 key（例如让笔记 App 只能访问本地或可信后端）。
 -   **智能模型映射**：通过 Dashboard 配置客户端模型名到后端模型的路由。
--   **账号池管理**：链接多个 Google 账号以池化配额，提升限制。
--   **用户级配额路由**：使用 `X-Nexus-Account` 请求头将请求路由到指定账号，实现配额隔离。
--   **自动故障转移**：当一个账号触发速率限制 (429) 时，自动切换到下一个可用账号。
--   **仪表盘**：内置 Web 仪表盘，管理账号、模型路由、查看使用情况和获取 API Key。
+-   **控制台**　在 `/ui` 管理后端、路由、用量和客户端密钥。
 -   **请求监控**：实时请求监控，包含详细日志、延迟追踪和错误分析。
 -   **安全性**：API Key 认证保护客户端访问。
 -   **Homebrew 支持**：通过 `brew tap` 轻松安装，支持服务管理。
@@ -36,10 +31,6 @@
 📌 **OpenClaw 集成 SOP**：[docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
 
 ## 🖼️ 界面预览
-
-### 仪表盘总览
-**账号管理、API Key（默认脱敏）、模型路由**
-![Dashboard 演示](docs/dashboard_fluent.webp)
 
 ### 请求监控
 **实时请求历史与隐私脱敏**
@@ -134,15 +125,12 @@ docker-compose up -d
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | 上游迟迟不出首个 token 时故障转移（如 `20s`） |
 | `NEXUS_<ID>_CACHE_TTL` | - | 设为 `1h` 时为翻译到 Claude 的请求使用一小时提示缓存 |
 | `NEXUS_ANTHROPIC_ADAPTIVE_MODELS` | - | 额外指定只接受 adaptive thinking 的模型前缀 |
-| `NEXUS_ANTIGRAVITY_USER_AGENT` | `antigravity/1.15.8 windows/amd64` | 覆盖上游 Antigravity User-Agent |
-| `NEXUS_VERTEX_API_KEY` | - | 启用 Vertex 透明代理（`/v1/publishers/google/models/*`） |
-| `NEXUS_VERTEX_BASE_URL` | `https://aiplatform.googleapis.com` | Vertex 上游基地址覆盖 |
-| `NEXUS_VERTEX_PROXY_TIMEOUT` | `5m` | Vertex 兼容代理上游超时 |
+| `NEXUS_VERTEX_API_KEY` | — | 显式注册 `vertex` 后端后使用。发布者路径需要配置 `preset: gemini` 和 `endpoints.gemini: https://aiplatform.googleapis.com/v1/publishers/google`。 |
 | `NEXUS_GEMINI_API_KEYS` | - | 逗号分隔的多 key 列表，Gemini API 代理支持 429 自动切换 |
 | `NEXUS_GEMINI_API_KEY` | - | Gemini API 透明代理单 key（`/v1beta/models/*`） |
-| `GEMINI_API_KEY` | - | 当 `NEXUS_GEMINI_API_KEYS` 和 `NEXUS_GEMINI_API_KEY` 均未设置时的回退 key |
-| `NEXUS_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | Gemini API 上游基地址覆盖 |
-| `NEXUS_GEMINI_PROXY_TIMEOUT` | `5m` | Gemini API 透明代理上游超时 |
+| `GEMINI_API_KEY` | — | 官方 Gemini API Key，注册表会合并并去重各环境变量中的密钥。 |
+| `NEXUS_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini API 上游基地址覆盖 |
+| `NEXUS_GEMINI_TIMEOUT` | `3m` | Gemini API 透明代理上游超时 |
 
 **示例：带密码保护的局域网共享**
 ```bash
@@ -159,24 +147,6 @@ NEXUS_VERBOSE=1 ./nexus
 # 日志将包含完整的请求体和 API 响应内容
 ```
 
-### 协议兼容说明（重要）
-
--   **Codex 路径采用 stream-first**：当 `provider=codex` 时，优先保证流式兼容能力。
--   **Codex `/v1/responses` 行为**：底层是 responses 流式上游，建议客户端使用流式模式。当前实现中即使 `stream=false`，codex 也可能返回 SSE。
--   **Codex 参数过滤**：为避免上游 4xx，代理会过滤上游不支持参数（例如 `temperature`、`top_p`、`max_output_tokens`）。
--   **过滤透明化**：被过滤参数会通过响应头 `X-Nexus-Codex-Filtered-Params` 返回。
--   **Codex 过滤头语义**：仅当实际发生过滤时才返回 `X-Nexus-Codex-Filtered-Params`；未过滤时该响应头缺省。
--   **Responses 兼容标记**：`X-Nexus-Responses-Compat: request_id_smuggled` 表示 `conversation` / `previous_response_id` 已编码进 upstream `requestId` 并在最终响应中还原。
--   **Responses 非 2xx 错误映射**：`/v1/responses` 在 non-stream 与 stream preflight 场景下，都会将 upstream 非 2xx 归一为 OpenAI 风格错误结构（`error.message/type/code`）。
--   **Gemini-3 搜索**：在 Google antigravity upstream 下，Gemini-3 系列搜索按“明确不支持”处理（见 `docs/gemini-search-support.md`）。
-
-#### Responses 兼容响应头矩阵
-
-| Endpoint | 触发条件 | 响应头 | 含义 |
-| --- | --- | --- | --- |
-| `/v1/responses` | 请求包含 `conversation` 和/或 `previous_response_id`，且 requestId smuggling 成功 | `X-Nexus-Responses-Compat: request_id_smuggled` | 兼容字段通过 upstream `requestId` 透传，并已在 OpenAI 兼容响应中还原 |
-| `/v1/responses` | 无兼容字段，或无需/未走 smuggling | _(无该头)_ | 未使用兼容字段 smuggling 路径 |
-
 ### 🔐 仪表盘安全
 
 当设置了 `NEXUS_ADMIN_PASSWORD` 时，Dashboard 和 `/api/*` 端点会启用 HTTP Basic 认证：
@@ -186,57 +156,15 @@ NEXUS_VERBOSE=1 ./nexus
 
 如果未设置，Dashboard 可以无需认证直接访问（本地开发默认行为）。
 
-### 💡 无头服务器/Docker 部署
+### 无头服务与 Docker 配置
 
-> **⚠️ OAuth 限制**：Google 的 Antigravity OAuth 客户端只允许 `localhost` 回调。这意味着 OAuth 登录必须在运行 nexus 的机器上完成。这是 Antigravity OAuth 客户端的安全特性，而非 Bug。
-
-**远程服务器或 Docker 容器部署步骤：**
-
-1. **先在本地完成 OAuth**：
-   ```bash
-   # 在有浏览器的本地机器上
-   ./nexus
-   # 访问 http://localhost:8086，完成 OAuth 登录
-   ```
-
-2. **将数据库复制到服务器**：
-   ```bash
-   # 数据库包含你的认证会话
-   scp nexus.db user@your-server:/path/to/nexus/
-   
-   # Docker 部署：先创建目录并设置正确权限
-   mkdir -p ~/.oauth-llm-nexus
-   cp nexus.db ~/.oauth-llm-nexus/
-   # 如果目录被 root 创建，修复权限：
-   # sudo chown -R $(id -u):$(id -g) ~/.oauth-llm-nexus/
-   ```
-
-3. **在服务器上启动 nexus**：
-   ```bash
-   # 原生方式
-   HOST=0.0.0.0 NEXUS_ADMIN_PASSWORD=yourpassword ./nexus
-   
-   # Docker（数据库已在 ~/.oauth-llm-nexus/）
-   docker-compose up -d
-   ```
-
-你的认证会话会被自动读取。Token 刷新在后台自动进行。
+将上游密钥传入服务进程的环境。可以用 `NEXUS_PROVIDERS_FILE` 指定注册清单，`providers: []` 会启动一个没有后端的控制台。自定义主清单如需合并另一份兼容 API 配置，可显式设置 `NEXUS_OPENAI_COMPAT_PROVIDERS_FILE`。
 
 ## 📖 使用方法
 
-### 1. 打开仪表盘
+打开 `/ui`，在「后端」中配置已注册的 Provider，再从 `GET /v1/models` 选一个对话模型。使用 Gemini 时，可为 `gemini` 后端添加官方 Developer API 密钥，或在启动前设置 `NEXUS_GEMINI_API_KEY`。在「接入」中创建客户端密钥，供 SDK 使用。
 
-在浏览器中访问 `http://localhost:8086`。
-
-### 2. 链接账号
-
-点击 "Add Account" 并使用你的 Google 账号登录（必须有 Gemini/Cloud Code 访问权限）。
-
-### 3. 获取 API Key
-
-从仪表盘复制你的 API Key (`sk-xxxxxxxx...`)。
-
-### 4. 配置客户端
+### 配置客户端
 
 **OpenAI SDK / 兼容应用（Cursor、Continue 等）**：
 ```
@@ -258,7 +186,7 @@ from google import genai
 
 client = genai.Client(
     api_key="sk-xxx",
-    http_options={"base_url": "http://localhost:8086/genai"}
+    http_options={"base_url": "http://localhost:8086"}
 )
 
 response = client.models.generate_content(
@@ -280,74 +208,18 @@ export GEMINI_API_KEY="sk-your-nexus-key"
 
 完整步骤见：[docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
 
-## 🗺️ 模型映射
+## 模型路由
 
-OAuth-LLM-Nexus 支持可配置的模型路由。通过 Dashboard 配置映射或编辑 `config/model_routes.yaml`：
+路由把客户端别名绑定到上游模型。可在 `/ui` 创建绑定，或用 `config/model_routes.yaml` 初始化新库。将示例中的目标替换为当前后端实际提供的模型 ID。
 
 ```yaml
 routes:
-  - client: gpt-4o
-    provider: google
-    target: gemini-3-pro-high
-  - client: claude-sonnet-4-5
-    provider: google
-    target: claude-sonnet-4-5
+  - client: team-chat
+    provider: gemini
+    target: your-gemini-model-id
 ```
 
-不在路由表中的模型会直接透传（如原生 Gemini 模型）。
-
-## 🎯 用户级配额路由
-
-默认情况下，所有请求使用 **Primary（主账号）** 的配额。你可以使用 `X-Nexus-Account` 请求头将特定请求路由到不同账号：
-
-```bash
-# 通过邮箱指定账号
-curl -X POST http://localhost:8086/v1/chat/completions \
-  -H "Authorization: Bearer sk-xxx" \
-  -H "X-Nexus-Account: user@example.com" \
-  -H "Content-Type: application/json" \
-  -d '{"model": "gpt-4o", "messages": [{"role": "user", "content": "你好"}]}'
-```
-
-**使用场景**：
-- **团队配额隔离**：为不同团队成员分配不同账号
-- **项目级路由**：为不同项目使用独立账号  
-- **速率限制管理**：跨多个账号分散高并发工作负载
-
-| 请求头 | 值 | 描述 |
-|:-------|:------|:------------|
-| `X-Nexus-Account` | 邮箱或账号 ID | 路由到指定账号而非主账号 |
-
-> **注意**：指定的账号必须已在 Dashboard 中链接且处于活跃状态。如果找不到，请求将返回 401 Unauthorized。
-
-## 🛠️ 工具
-
-### 快速配额检查
-
-检查**本地已登录 Antigravity 账号**的实时配额（非 Nexus 中链接的账号）：
-
-```bash
-# 安装依赖
-pip install requests
-
-# 运行配额检查
-python3 scripts/antigravity_quota.py
-
-# 输出格式
-python3 scripts/antigravity_quota.py --json    # JSON 输出
-python3 scripts/antigravity_quota.py --raw     # 原始 API 响应
-```
-
-此脚本从本地 Antigravity 安装读取凭证，显示所有可用模型的精确配额百分比。
-
-## 🏗️ 架构
-
-```mermaid
-graph LR
-    Client["客户端应用<br/>(Claude Code, Cursor)"] -->|OpenAI/Anthropic 协议| Proxy[OAuth-LLM-Nexus]
-    Proxy -->|v1internal 协议| Google[Google Cloud Code API]
-    Proxy --OAuth 流程--> Users[Google 账号]
-```
+未显式绑定的模型从可用后端目录发现。`pinned` 只使用首个绑定。旧库中的未注册绑定可在管理端查看和修正。公开模型列表只展示当前客户端获准使用、且有可用后端的别名和模型。
 
 ## 🍺 Homebrew 服务
 
@@ -384,23 +256,19 @@ brew services restart oauth-llm-nexus
    - `~/.config/nexus/model_routes.yaml`
    - `/etc/nexus/model_routes.yaml`
 
-2. **仪表盘样式**：仪表盘使用 Tailwind CSS CDN。如果 CDN 被阻止，将显示基础样式的回退提示信息。
+2. **控制台资源** 已嵌入二进制文件。
 
 ## 📝 API 端点
 
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway 控制台 UI（后端与模型、多后端矩阵、四协议测试台、接入与日志） |
-| `GET /` | - | 经典仪表盘 UI（OAuth 账号与路由管理） |
+| `GET /ui` | - | Gateway 控制台 UI（后端与模型、多后端矩阵、模型测试台、接入与日志） |
+| `GET /` | — | 跳转到 `/ui` 控制台 |
 | `POST /v1/chat/completions` | OpenAI | 聊天补全 |
 | `POST /v1/responses` | OpenAI | Responses API（支持跨后端 `previous_response_id` 会话桥接） |
 | `GET /v1/models` | OpenAI | 列出模型 |
-| `GET /v1/codex/quota` | OpenAI | Codex 配额与账号信息 |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API（亦支持 `POST /v1/messages`） |
 | `GET /anthropic/v1/models` | Anthropic | 列出 Claude 模型 |
-| `POST /genai/v1beta/models/{model}:generateContent` | GenAI | 生成内容 |
-| `POST /genai/v1beta/models/{model}:streamGenerateContent` | GenAI | 流式生成内容 |
-| `GET /genai/v1beta/models` | GenAI | 列出可用模型 |
 | `POST /v1/publishers/google/models/{model}:generateContent` | Vertex AI | 透明代理到 Vertex `generateContent` |
 | `POST /v1/publishers/google/models/{model}:streamGenerateContent` | Vertex AI | 透明代理到 Vertex `streamGenerateContent` |
 | `POST /v1/publishers/google/models/{model}:countTokens` | Vertex AI | 透明代理到 Vertex `countTokens` |
@@ -412,7 +280,6 @@ brew services restart oauth-llm-nexus
 | `POST /v1beta/models/{model}:embedContent` | Gemini API | 单条向量嵌入 |
 | `POST /v1beta/models/{model}:batchEmbedContents` | Gemini API | 批量向量嵌入 |
 | `POST /v1beta/openai/chat/completions` | Gemini API | `/v1beta` 下 OpenAI Chat 兼容入口 |
-| `GET /api/accounts` | 内部 | 列出已链接账号 |
 | `GET /api/model-routes` | 内部 | 列出模型路由 |
 | `GET /api/gateway/providers` | 内部 | 列出聚合网关后端、每把 Key 健康状态、冷却、实时统计及缓存模型 |
 | `PATCH /api/gateway/providers/{id}` | 内部 | 热更新后端开关（`enabled`/`free_only`/`include_non_chat`/`prefer`/`key_strategy`）与密钥池 |
@@ -424,8 +291,17 @@ brew services restart oauth-llm-nexus
 | `POST /api/gateway/select` | 内部 | 运行时将客户端模型切换到指定后端 |
 | `PUT /api/gateway/policy` | 内部 | 更新模型路由策略（`failover` \| `pinned`） |
 | `POST /api/gateway/cooldown/clear` | 内部 | 清除后端及每把 Key 的冷却状态 |
-| `POST /api/gateway/test` | 内部 | 四协议在线兼容性探针（Chat / Responses / Anthropic / Gemini） |
+| `GET /api/gateway/test/plan?model=…&provider=…` | 内部 | 解析可用后端与原始模型 ID，返回类型和适用测试 |
+| `POST /api/gateway/test` | 内部 | 按模型选择对话、向量或重排测试。可用 `protocol` 指定其中一项 |
 | `GET /monitor` | 内部 | 请求监控面板 |
+
+### 后端目录与模型测试
+
+`GET /api/gateway/providers` 和后端刷新接口都返回 `model_entries`。每个条目含原始 ID、`kind`、`operations`、`type_source`、`test_profiles` 及可追溯的日期。`models` 保留同序的 ID 列表。“可用后端”先按对话、向量、重排、图像、语音、视频、审核及其他类型分组。组内按在供、已公告下线、状态待确认、已下线排序。同状态优先按本后端上架日期倒序，缺少时用厂商上线日期，两者未知时排在有日期的模型后。最后按 ID 自然升序，再按原始 ID 打破平局。路由仍使用配置的优先级。
+
+对话模型可测四协议，向量测试核对两条向量的索引、维度和数值，重排测试核对两篇文档的相关性顺序。手动输入接受路由别名，后端详情按该后端的原始 ID 测试。请求示例为 `{"model":"my-search","protocol":"auto"}`。显式指定不适用的协议或模式会返回 HTTP 422 和 `not_applicable`。私有后端可在对应的 `providers.yaml` 条目用 `model_capabilities: {internal-v2: [embedding]}` 声明原始 ID 的操作。类型待确认的模型留在目录中。
+
+日期对象包含 `date` 和 `source`。`released_on` 表示厂商上线，`listed_on` 表示当前后端上架，`retires_on` 保留该后端公布的计划或最早日期。界面按官方精度显示日期，未知字段留空。OpenRouter 的 `expiration_date` 单独标为后端弃用。官方日历按实际 API 主机和原始模型 ID 匹配。私有后端自己公布的日期标明其目录来源。[Google 下线日历](https://aistudio.google.com/docs/deprecations) · [Anthropic 模型字段](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter 字段定义](https://openrouter.ai/docs/guides/overview/models)
 
 ### 请求与响应头
 
@@ -433,12 +309,11 @@ brew services restart oauth-llm-nexus
 |:-------|:---------|:------------|
 | `Authorization` | 请求（必需） | API key，格式 `Bearer sk-xxx` |
 | `X-Nexus-Provider` | 请求（可选） | 强制指定上游后端（如 `openai`、`openrouter`、`nvidia`、`amd`、`ollama`、`deepseek`、`gemini` 等） |
-| `X-Nexus-Account` | 请求（可选） | 通过邮箱或 ID 路由到指定遗留 OAuth 账号 |
 | `X-Request-ID` | 请求（可选） | 自定义请求 ID 用于追踪 |
 | `X-Nexus-Provider` | 响应 | 实际命中的上游后端 ID |
 | `X-Nexus-Upstream-Model` | 响应 | 实际发送到上游的模型名 |
-| `X-Nexus-Route` | 响应 | 路由执行模式（`passthrough`、`translated:<proto>` 或 `legacy-oauth`） |
-| `X-Nexus-Route-Source` | 响应 | 路由决策来源（`header`、`prefix`、`db`、`catalog`、`legacy-default`） |
+| `X-Nexus-Route` | 响应 | 路由执行模式（`passthrough`、`translated:<proto>`） |
+| `X-Nexus-Route-Source` | 响应 | 路由决策来源（`header`、`prefix`、`db`、`catalog`） |
 
 ## 🔀 多后端 API 聚合网关
 
