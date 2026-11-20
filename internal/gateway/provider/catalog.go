@@ -2,9 +2,9 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,18 +15,32 @@ import (
 
 // ModelInfo describes a model discovered from or configured on a provider.
 type ModelInfo struct {
-	ID         string `json:"id"`
-	ProviderID string `json:"provider_id"`
-	OwnedBy    string `json:"owned_by,omitempty"`
-	Static     bool   `json:"static,omitempty"`
+	ID           string      `json:"id"`
+	ProviderID   string      `json:"provider_id"`
+	OwnedBy      string      `json:"owned_by,omitempty"`
+	Static       bool        `json:"static,omitempty"`
+	Kind         ModelKind   `json:"kind"`
+	Operations   []ModelKind `json:"operations,omitempty"`
+	TypeSource   string      `json:"type_source"`
+	TestProfiles []string    `json:"test_profiles"`
+	ReleasedOn   *ModelDate  `json:"released_on,omitempty"`
+	ListedOn     *ModelDate  `json:"listed_on,omitempty"`
+	RetiresOn    *ModelDate  `json:"retires_on,omitempty"`
+	Created      int64       `json:"created,omitempty"`
+	Status       string      `json:"status,omitempty"`
 }
 
 type catalogEntry struct {
-	models       []ModelInfo
-	embedModels  []ModelInfo // embedding-capable models kept apart from chat routing
-	rerankModels []ModelInfo
-	fetchedAt    time.Time
-	lastErr      string
+	models    []ModelInfo
+	inventory []ModelInfo
+	byID      map[string]ModelInfo
+	fetchedAt time.Time
+	lastErr   string
+}
+
+type staticCatalog struct {
+	provider *Provider
+	entries  []ModelInfo
 }
 
 // Catalog caches per-provider discovered model lists with configurable TTL.
@@ -35,7 +49,7 @@ type Catalog struct {
 	client       *http.Client
 	ttl          time.Duration
 	entries      map[string]*catalogEntry
-	staticModels map[string][]string
+	staticModels map[string]staticCatalog
 	refreshLocks map[string]*sync.Mutex
 }
 
@@ -48,7 +62,7 @@ func NewCatalog(client *http.Client) *Catalog {
 		client:       client,
 		ttl:          10 * time.Minute,
 		entries:      make(map[string]*catalogEntry),
-		staticModels: make(map[string][]string),
+		staticModels: make(map[string]staticCatalog),
 		refreshLocks: make(map[string]*sync.Mutex),
 	}
 }
@@ -71,10 +85,10 @@ func (c *Catalog) providerLock(providerID string) *sync.Mutex {
 func (c *Catalog) SetStaticModels(providers []*Provider) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.staticModels = make(map[string][]string, len(providers))
+	c.staticModels = make(map[string]staticCatalog, len(providers))
 	for _, p := range providers {
-		if len(p.StaticModels) > 0 && !p.NoChat { // aux-only models stay out of chat catalogs
-			c.staticModels[p.ID] = append([]string(nil), p.StaticModels...)
+		if p != nil && len(p.StaticModels) > 0 {
+			c.staticModels[p.ID] = staticCatalog{p, p.staticInventory()}
 		}
 	}
 }
@@ -131,7 +145,7 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 	urlStr, proto := p.ModelsListURL()
 	if urlStr == "" {
 		c.mu.RLock()
-		staticList := c.staticInfoLocked(p.ID)
+		staticList := slices.Clone(c.staticInfoLocked(p.ID))
 		c.mu.RUnlock()
 		return staticList, nil
 	}
@@ -194,13 +208,21 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 		if p.Keys != nil {
 			p.Keys.MarkSuccess(key)
 		}
-		parsed := parseModelsResponse(p.ID, proto, p.IsFreeOnly(), p.IsIncludeNonChat(), body)
+		inventory, err := parseInventory(p, proto, body)
+		if err != nil {
+			return c.recordError(p.ID, err), err
+		}
+		parsed := routingModels(p, inventory)
+		byID := make(map[string]ModelInfo, len(inventory))
+		for _, m := range inventory {
+			byID[m.ID] = m
+		}
 		c.mu.Lock()
 		c.entries[p.ID] = &catalogEntry{
-			models:       parsed,
-			embedModels:  parseEmbeddingModels(p.ID, proto, p.IsFreeOnly(), body),
-			rerankModels: parseRerankModels(p.ID, body),
-			fetchedAt:    time.Now(),
+			models:    parsed,
+			inventory: inventory,
+			byID:      byID,
+			fetchedAt: time.Now(),
 		}
 		merged := mergeModelInfoLists(parsed, c.staticInfoLocked(p.ID))
 		c.mu.Unlock()
@@ -302,17 +324,11 @@ func (c *Catalog) recordError(providerID string, err error) []ModelInfo {
 }
 
 func (c *Catalog) staticInfoLocked(providerID string) []ModelInfo {
-	raw := c.staticModels[providerID]
-	out := make([]ModelInfo, 0, len(raw))
-	for _, id := range raw {
-		out = append(out, ModelInfo{
-			ID:         id,
-			ProviderID: providerID,
-			OwnedBy:    providerID,
-			Static:     true,
-		})
+	v, ok := c.staticModels[providerID]
+	if !ok {
+		return nil
 	}
-	return out
+	return routingModels(v.provider, v.entries)
 }
 
 type openAIModelCatalogItem struct {
@@ -324,90 +340,20 @@ type openAIModelCatalogItem struct {
 	} `json:"architecture,omitempty"`
 }
 
-func parseModelsResponse(providerID string, proto ir.Protocol, freeOnly, includeNonChat bool, body []byte) []ModelInfo {
-	if proto == ir.ProtoGemini {
-		var gemResp struct {
-			Models []struct {
-				Name                       string   `json:"name"`
-				SupportedGenerationMethods []string `json:"supportedGenerationMethods,omitempty"`
-			} `json:"models"`
-		}
-		if json.Unmarshal(body, &gemResp) == nil && len(gemResp.Models) > 0 {
-			out := make([]ModelInfo, 0, len(gemResp.Models))
-			for _, m := range gemResp.Models {
-				id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
-				if id == "" {
-					continue
-				}
-				if !includeNonChat {
-					if !IsChatCapableModel(providerID, id) {
-						continue
-					}
-					if len(m.SupportedGenerationMethods) > 0 && !supportsGenerateContent(m.SupportedGenerationMethods) {
-						continue
-					}
-				}
-				out = append(out, ModelInfo{
-					ID:         id,
-					ProviderID: providerID,
-					OwnedBy:    "google",
-				})
-			}
-			return out
-		}
-	}
-
-	var oaiResp struct {
-		Data   []openAIModelCatalogItem `json:"data"`
-		Models []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	if json.Unmarshal(body, &oaiResp) != nil {
+func routingModels(p *Provider, entries []ModelInfo) []ModelInfo {
+	if p.NoChat {
 		return nil
 	}
-	out := make([]ModelInfo, 0, len(oaiResp.Data)+len(oaiResp.Models))
-	for _, m := range oaiResp.Data {
-		if m.ID == "" {
-			continue
-		}
-		if !includeNonChat && !IsChatCapableModel(providerID, m.ID) {
-			continue
-		}
-		if freeOnly && !isCatalogItemFree(m) {
-			continue
-		}
-		owned := m.OwnedBy
-		if owned == "" {
-			owned = providerID
-		}
-		out = append(out, ModelInfo{
-			ID:         m.ID,
-			ProviderID: providerID,
-			OwnedBy:    owned,
-		})
+	if p.IsIncludeNonChat() {
+		return entries
 	}
-	for _, m := range oaiResp.Models {
-		id := m.ID
-		if id == "" {
-			id = m.Name
+	out := make([]ModelInfo, 0, len(entries))
+	for _, m := range entries {
+		// Opaque IDs remain discoverable for ordinary clients. Automatic tests require
+		// affirmative evidence of an operation and do not infer chat from this view.
+		if slices.Contains(m.Operations, Chat) || (m.Kind == Unknown && m.TypeSource == "unknown") {
+			out = append(out, m)
 		}
-		id = strings.TrimPrefix(strings.TrimSpace(id), "models/")
-		if id == "" {
-			continue
-		}
-		if !includeNonChat && !IsChatCapableModel(providerID, id) {
-			continue
-		}
-		if freeOnly && !hasFreeSuffixOrRouter(id) {
-			continue
-		}
-		out = append(out, ModelInfo{
-			ID:         id,
-			ProviderID: providerID,
-			OwnedBy:    providerID,
-		})
 	}
 	return out
 }
@@ -467,15 +413,6 @@ func IsChatCapableModel(providerID, modelID string) bool {
 	return !IsEmbeddingModel(lower)
 }
 
-func supportsGenerateContent(methods []string) bool {
-	for _, m := range methods {
-		if strings.EqualFold(strings.TrimSpace(m), "generateContent") {
-			return true
-		}
-	}
-	return false
-}
-
 func parseRetryAfterHeader(h http.Header) time.Duration {
 	raw := strings.TrimSpace(h.Get("Retry-After"))
 	if raw == "" {
@@ -499,21 +436,8 @@ func parseRetryAfterHeader(h http.Header) time.Duration {
 	return 0
 }
 
-// isCatalogItemFree filters catalog entries (e.g., OpenRouter /models) to zero-cost text models.
+// isCatalogItemFree filters catalog entries (e.g., OpenRouter /models) to zero-cost models.
 func isCatalogItemFree(m openAIModelCatalogItem) bool {
-	if m.Architecture != nil && len(m.Architecture.OutputModalities) > 0 {
-		hasText := false
-		for _, mod := range m.Architecture.OutputModalities {
-			if strings.EqualFold(strings.TrimSpace(mod), "text") {
-				hasText = true
-				break
-			}
-		}
-		if !hasText {
-			return false
-		}
-	}
-
 	if hasFreeSuffixOrRouter(m.ID) && len(m.Pricing) == 0 {
 		return true
 	}
@@ -530,7 +454,7 @@ func isCatalogItemFree(m openAIModelCatalogItem) bool {
 	if !hasPrompt || !hasComp || promptPrice != 0 || compPrice != 0 {
 		return false
 	}
-	for _, extraKey := range []string{"request", "internal_reasoning", "image", "image_output"} {
+	for _, extraKey := range []string{"request", "internal_reasoning", "image", "image_output", "audio", "audio_output", "embeddings", "rerank"} {
 		raw, exists := m.Pricing[extraKey]
 		if !exists || raw == nil {
 			continue

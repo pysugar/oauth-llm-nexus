@@ -1,0 +1,128 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+)
+
+func TestInventoryKindsAndSources(t *testing.T) {
+	p := &Provider{ID: "local", Endpoints: Endpoints{OpenAIChat: "https://example.invalid/v1"}, ModelCapabilities: map[string][]string{"private": {"rerank", "embedding"}, "opaque-denied": {"unknown"}}}
+	body := []byte(`{"data":[
+		{"id":"private","architecture":{"output_modalities":["text"]}},
+		{"id":"opaque-denied","capabilities":["chat"]},
+		{"id":"vision-assistant","architecture":{"input_modalities":["image","text"],"output_modalities":["text"]}},
+		{"id":"gpt-4-imager","architecture":{"output_modalities":["image"]}},
+		{"id":"text-embedding-3-small","created":1234567890},
+		{"id":"opaque","created":1234567890,"shutdown_date":"garbage"},
+		{"id":"ranker","endpoints":["/v1/rerank"]},
+		{"id":"model-audio","architecture":{"output_modalities":["audio"]}},
+		{"id":"embedding-vendor/name-with-embed","capabilities":["chat"],"architecture":{"output_modalities":["text"]}}
+	]}`)
+	items, err := parseInventory(p, ir.ProtoOpenAIChat, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ModelKind{Embedding, Unknown, Chat, Image, Embedding, Unknown, Rerank, Audio, Chat}
+	for i, m := range items {
+		if m.Kind != want[i] {
+			t.Fatalf("%s: got %s, want %s", m.ID, m.Kind, want[i])
+		}
+		if m.ReleasedOn != nil || m.RetiresOn != nil {
+			t.Fatalf("unexpected date for %s: %+v", m.ID, m)
+		}
+		if slices.Contains(m.TestProfiles, "gemini") != (m.Kind == Chat) {
+			t.Fatalf("wrong profiles for %s: %v", m.ID, m.TestProfiles)
+		}
+	}
+	if !slices.Equal(items[0].TestProfiles, []string{"embeddings", "rerank"}) || items[0].TypeSource != "config" {
+		t.Fatal(items[0])
+	}
+	g, err := parseInventory(p, ir.ProtoGemini, []byte(`{"models":[{"name":"models/private-vector","supportedGenerationMethods":["embedContent","batchEmbedContents"]},{"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent"]}]}`))
+	if nameKind("custom", "gemini-arbitrary-private-task") != Unknown || nameKind("custom", "gpt-3.5-turbo-instruct") != Other {
+		t.Fatal("unconfirmed model promoted to chat")
+	}
+	if err != nil || g[0].Kind != Embedding || g[1].Kind != Image {
+		t.Fatalf("Gemini kinds %+v: %v", g, err)
+	}
+}
+
+func TestInventoryOrderAndOfficialDates(t *testing.T) {
+	items := []map[string]any{
+		{"id": "model-10"}, {"id": "Model-2"}, {"id": "model-2"}, {"id": "model-02"},
+		{"id": "dated-old", "release_date": "2020-01-01"}, {"id": "dated-new", "listed_at": "2024-02-03"},
+		{"id": "dated-soon", "shutdown_date": "2099-01-01"}, {"id": "retired", "lifecycle": "retired"},
+		{"id": "rerank-2"}, {"id": "text-embedding-3-large"}, {"id": "opaque"},
+	}
+	caps := map[string][]string{}
+	for _, m := range items[:8] {
+		caps[m["id"].(string)] = []string{"chat"}
+	}
+	p := &Provider{ID: "backend", NoKey: true, Enabled: true, Endpoints: Endpoints{OpenAIChat: "https://private.invalid/v1"}, ModelCapabilities: caps, StaticModels: []string{"static", "model-2"}}
+	caps["static"] = []string{"chat"}
+	client := mockClient(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": items})
+	})
+	cat := NewRegistryWithProviders(client, p).Catalog()
+	want := []string{"dated-new", "dated-old", "Model-2", "model-02", "model-2", "model-10", "dated-soon", "static", "retired", "text-embedding-3-large", "rerank-2", "opaque"}
+	for i := 0; i < 3; i++ {
+		if _, err := cat.Refresh(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := cat.ModelEntries(p)
+		var ids []string
+		for _, m := range got {
+			ids = append(ids, m.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Fatalf("refresh %d: %v", i, ids)
+		}
+		if got[0].ListedOn.Source != "provider:backend/models" || got[1].ReleasedOn.Date != "2020-01-01" || got[6].RetiresOn.Date != "2099-01-01" {
+			t.Fatal(got)
+		}
+		slices.Reverse(items)
+	}
+	for _, tc := range []struct {
+		host, id, release, retire string
+		earliest                  bool
+	}{
+		{"generativelanguage.googleapis.com", "gemini-embedding-001", "2025-07-14", "2028-05-14", true},
+		{"api.voyageai.com", "rerank-2.5", "2025-08-11", "", false},
+		{"api.openai.com", "gpt-4.1-mini-2025-04-14", "2025-04-14", "2027-01-14", false},
+		{"private.invalid", "gpt-4.1-mini-2025-04-14", "", "", false},
+	} {
+		p := &Provider{ID: "custom-registration", Endpoints: Endpoints{OpenAIChat: "https://" + tc.host + "/v1"}}
+		m := cat.ModelDetails(p, tc.id)
+		if tc.release == "" {
+			if m.ReleasedOn != nil || m.RetiresOn != nil {
+				t.Fatal(m)
+			}
+			continue
+		}
+		if m.ReleasedOn == nil || m.ReleasedOn.Date != tc.release || m.ReleasedOn.Source == "" {
+			t.Fatal(m)
+		}
+		if tc.retire != "" && (m.RetiresOn == nil || m.RetiresOn.Date != tc.retire || m.RetiresOn.Earliest != tc.earliest) {
+			t.Fatal(m)
+		}
+	}
+}
+
+func TestInventoryRuntimeDateSemantics(t *testing.T) {
+	const body = `{"data":[{"id":"sample","created":1704067200,"created_at":"2024-01-02T08:30:00Z","expiration_date":"2030-03-04","retires_at":"bad"},{"id":"epoch","created_at":"1970-01-01T00:00:00Z"}]}`
+	for _, host := range []string{"openrouter.ai", "api.anthropic.com", "api.openai.com", "mirror.invalid"} {
+		p := &Provider{ID: "custom", Endpoints: Endpoints{OpenAIChat: "https://" + host + "/v1"}}
+		ms, err := parseInventory(p, ir.ProtoOpenAIChat, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := ms[0]
+		if (m.ListedOn != nil) != (host == "openrouter.ai") || (m.ReleasedOn != nil) != (host == "api.anthropic.com") || (m.RetiresOn != nil) != (host == "openrouter.ai") || ms[1].ReleasedOn != nil || m.Created != 1704067200 {
+			t.Fatalf("%s: %+v", host, m)
+		}
+	}
+}

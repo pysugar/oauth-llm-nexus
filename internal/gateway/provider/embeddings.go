@@ -2,7 +2,7 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -54,7 +54,7 @@ func (c *Catalog) EmbeddingModels(ctx context.Context, p *Provider) []ModelInfo 
 	if c == nil || p == nil || !p.Available() {
 		return nil
 	}
-	return c.auxModels(ctx, p, IsEmbeddingModel, func(e *catalogEntry) []ModelInfo { return e.embedModels })
+	return c.auxModels(ctx, p, Embedding)
 }
 
 // RerankModels returns cached rerank models for p (discovered or static).
@@ -62,22 +62,21 @@ func (c *Catalog) RerankModels(ctx context.Context, p *Provider) []ModelInfo {
 	if c == nil || p == nil || !p.Available() {
 		return nil
 	}
-	return c.auxModels(ctx, p, IsRerankModel, func(e *catalogEntry) []ModelInfo { return e.rerankModels })
+	return c.auxModels(ctx, p, Rerank)
 }
 
-func (c *Catalog) auxModels(ctx context.Context, p *Provider, is func(string) bool, pick func(*catalogEntry) []ModelInfo) []ModelInfo {
-	var out []ModelInfo
-	if !p.NoChat {
-		_ = c.EnsureFresh(ctx, p)
-		c.mu.RLock()
-		if ent := c.entries[p.ID]; ent != nil {
-			out = append(out, pick(ent)...)
-		}
-		c.mu.RUnlock()
+func (c *Catalog) auxModels(ctx context.Context, p *Provider, kind ModelKind) []ModelInfo {
+	c.EnsureFresh(ctx, p)
+	c.mu.RLock()
+	var entries []ModelInfo
+	if e := c.entries[p.ID]; e != nil {
+		entries = e.inventory
 	}
-	for _, id := range p.StaticModels {
-		if is(id) {
-			out = append(out, ModelInfo{ID: id, ProviderID: p.ID, Static: true})
+	c.mu.RUnlock()
+	var out []ModelInfo
+	for _, m := range mergeModelInfoLists(entries, p.staticInventory()) {
+		if slices.Contains(m.Operations, kind) {
+			out = append(out, m)
 		}
 	}
 	return out
@@ -113,98 +112,6 @@ func matchAux(list []ModelInfo, clientModel string) (string, bool, bool) {
 // case-insensitive, then canonical (CanonicalModelID) matching.
 func (c *Catalog) MatchEmbeddingModel(ctx context.Context, p *Provider, clientModel string) (upstreamID string, exact bool, ok bool) {
 	return matchAux(c.EmbeddingModels(ctx, p), clientModel)
-}
-
-// parseEmbeddingModels extracts embedding-capable models from a provider `/models` response body.
-func parseEmbeddingModels(providerID string, proto ir.Protocol, freeOnly bool, body []byte) []ModelInfo {
-	if proto == ir.ProtoGemini {
-		var gemResp struct {
-			Models []struct {
-				Name                       string   `json:"name"`
-				SupportedGenerationMethods []string `json:"supportedGenerationMethods,omitempty"`
-			} `json:"models"`
-		}
-		if json.Unmarshal(body, &gemResp) != nil {
-			return nil
-		}
-		var out []ModelInfo
-		for _, m := range gemResp.Models {
-			id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
-			if id == "" {
-				continue
-			}
-			if !supportsEmbedContent(m.SupportedGenerationMethods) && !IsEmbeddingModel(id) {
-				continue
-			}
-			out = append(out, ModelInfo{ID: id, ProviderID: providerID, OwnedBy: "google"})
-		}
-		return out
-	}
-
-	var oaiResp struct {
-		Data   []openAIModelCatalogItem `json:"data"`
-		Models []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	if json.Unmarshal(body, &oaiResp) != nil {
-		return nil
-	}
-	var out []ModelInfo
-	for _, m := range oaiResp.Data {
-		if m.ID == "" || !IsEmbeddingModel(m.ID) {
-			continue
-		}
-		if freeOnly && !isCatalogItemFree(m) {
-			continue
-		}
-		owned := m.OwnedBy
-		if owned == "" {
-			owned = providerID
-		}
-		out = append(out, ModelInfo{ID: m.ID, ProviderID: providerID, OwnedBy: owned})
-	}
-	for _, m := range oaiResp.Models {
-		id := m.ID
-		if id == "" {
-			id = m.Name
-		}
-		id = strings.TrimPrefix(strings.TrimSpace(id), "models/")
-		if id == "" || !IsEmbeddingModel(id) {
-			continue
-		}
-		out = append(out, ModelInfo{ID: id, ProviderID: providerID, OwnedBy: providerID})
-	}
-	return out
-}
-
-func supportsEmbedContent(methods []string) bool {
-	for _, m := range methods {
-		if m == "embedContent" || m == "batchEmbedContents" {
-			return true
-		}
-	}
-	return false
-}
-
-// parseRerankModels extracts rerank models from an OpenAI-style `/models` response body.
-func parseRerankModels(providerID string, body []byte) []ModelInfo {
-	var resp struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &resp) != nil {
-		return nil
-	}
-	var out []ModelInfo
-	for _, m := range resp.Data {
-		if IsRerankModel(m.ID) {
-			out = append(out, ModelInfo{ID: m.ID, ProviderID: providerID})
-		}
-	}
-	return out
 }
 
 // SupportsRerank reports whether p has an OpenAI-style base URL for `/rerank`.

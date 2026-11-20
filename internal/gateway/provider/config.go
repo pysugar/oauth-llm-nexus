@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -40,10 +41,11 @@ type ProviderYAML struct {
 	FirstToken     string            `yaml:"first_token_timeout,omitempty"`
 	NoChat         *bool             `yaml:"no_chat,omitempty"`
 	// ResponsesStateful marks a Responses backend that keeps turns server-side.
-	ResponsesStateful *bool             `yaml:"responses_stateful,omitempty"`
-	Models            []string          `yaml:"models,omitempty"`
-	ModelAliases      map[string]string `yaml:"model_aliases,omitempty"`
-	Quirks            *QuirksYAML       `yaml:"quirks,omitempty"`
+	ResponsesStateful *bool               `yaml:"responses_stateful,omitempty"`
+	Models            []string            `yaml:"models,omitempty"`
+	ModelCapabilities map[string][]string `yaml:"model_capabilities,omitempty"`
+	ModelAliases      map[string]string   `yaml:"model_aliases,omitempty"`
+	Quirks            *QuirksYAML         `yaml:"quirks,omitempty"`
 	// Unredacted skips privacy masking for this provider (default true for the ollama preset).
 	Unredacted *bool `yaml:"unredacted,omitempty"`
 	// ExtraBody adds top-level fields to every inference body sent to this provider; a field
@@ -113,12 +115,16 @@ func NewRegistryWithProviders(client *http.Client, providers ...*Provider) *Regi
 		reg.byID[p.ID] = p
 		reg.order = append(reg.order, p.ID)
 	}
+	reg.catalog.SetStaticModels(providers)
 	return reg
 }
 
 // Reload reloads providers from config/providers.yaml, config/openai_compat_providers.yaml, and env vars.
 func (r *Registry) Reload() error {
 	providers, err := loadAllProviders()
+	if err != nil {
+		return err
+	}
 
 	r.mu.Lock()
 	r.order = r.order[:0]
@@ -132,7 +138,7 @@ func (r *Registry) Reload() error {
 	if r.catalog != nil {
 		r.catalog.SetStaticModels(providers)
 	}
-	return err
+	return nil
 }
 
 // HTTPClient returns the shared HTTP client for upstream requests.
@@ -187,22 +193,22 @@ func (r *Registry) Available() []*Provider {
 
 func loadAllProviders() ([]*Provider, error) {
 	var configs []ProviderYAML
-	var loadErr error
-
+	primaryOverride := strings.TrimSpace(os.Getenv("NEXUS_PROVIDERS_FILE"))
 	path := findConfigPath("NEXUS_PROVIDERS_FILE", filepath.Join("config", "providers.yaml"))
-	if raw, err := os.ReadFile(path); err == nil {
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
 		var fc ProviderFileConfig
-		if uerr := yaml.Unmarshal(raw, &fc); uerr != nil {
-			loadErr = uerr
-		} else {
-			configs = fc.Providers
+		if err := yaml.Unmarshal(raw, &fc); err != nil {
+			return nil, fmt.Errorf("read provider configuration %s: %w", path, err)
 		}
-	}
-
-	if len(configs) == 0 {
+		configs = fc.Providers
+	case os.IsNotExist(err) && primaryOverride == "":
 		for _, id := range DefaultPresetOrder {
 			configs = append(configs, ProviderYAML{ID: id, Preset: id})
 		}
+	default:
+		return nil, err
 	}
 
 	seen := make(map[string]bool, len(configs))
@@ -211,19 +217,23 @@ func loadAllProviders() ([]*Provider, error) {
 	}
 
 	// Backward-compatible import of any extra providers declared in config/openai_compat_providers.yaml.
-	compatPath := findConfigPath("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE", filepath.Join("config", "openai_compat_providers.yaml"))
-	if raw, err := os.ReadFile(compatPath); err == nil {
-		var legacy struct {
-			Providers []ProviderYAML `yaml:"providers"`
-		}
-		if yaml.Unmarshal(raw, &legacy) == nil {
-			for _, lp := range legacy.Providers {
-				id := strings.ToLower(strings.TrimSpace(lp.ID))
+	if primaryOverride == "" || strings.TrimSpace(os.Getenv("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE")) != "" {
+		compatPath := findConfigPath("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE", filepath.Join("config", "openai_compat_providers.yaml"))
+		raw, err := os.ReadFile(compatPath)
+		if err == nil {
+			var compat ProviderFileConfig
+			if err := yaml.Unmarshal(raw, &compat); err != nil {
+				return nil, fmt.Errorf("read provider configuration %s: %w", compatPath, err)
+			}
+			for _, entry := range compat.Providers {
+				id := strings.ToLower(strings.TrimSpace(entry.ID))
 				if id != "" && !seen[id] {
 					seen[id] = true
-					configs = append(configs, lp)
+					configs = append(configs, entry)
 				}
 			}
+		} else if !os.IsNotExist(err) || strings.TrimSpace(os.Getenv("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE")) != "" {
+			return nil, err
 		}
 	}
 
@@ -234,7 +244,7 @@ func loadAllProviders() ([]*Provider, error) {
 			result = append(result, p)
 		}
 	}
-	return result, loadErr
+	return result, nil
 }
 
 func findConfigPath(envKey, defaultRel string) string {
@@ -267,14 +277,15 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 	preset, hasPreset := GetPreset(presetName)
 
 	p := &Provider{
-		ID:            id,
-		Preset:        presetName,
-		DisplayName:   strings.ToUpper(id),
-		Enabled:       true,
-		AuthMode:      "bearer",
-		Timeout:       180 * time.Second,
-		StaticHeaders: make(map[string]string),
-		ModelAliases:  make(map[string]string),
+		ID:                id,
+		Preset:            presetName,
+		ModelCapabilities: cfg.ModelCapabilities,
+		DisplayName:       strings.ToUpper(id),
+		Enabled:           true,
+		AuthMode:          "bearer",
+		Timeout:           180 * time.Second,
+		StaticHeaders:     make(map[string]string),
+		ModelAliases:      make(map[string]string),
 	}
 
 	if hasPreset {

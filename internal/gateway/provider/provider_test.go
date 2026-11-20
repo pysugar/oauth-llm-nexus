@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -409,5 +411,37 @@ func TestNativeResponsesMatrix(t *testing.T) {
 	reg, _ = NewRegistry()
 	if p, _ := reg.Get("ollama"); p.Endpoints.OpenAIResponses != "http://host.docker.internal:11434/v1" {
 		t.Fatalf("base URL override must move the Responses endpoint too, got %q", p.Endpoints.OpenAIResponses)
+	}
+}
+
+func TestExplicitProviderFileControlsMembership(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "providers.yaml")
+	t.Setenv("NEXUS_PROVIDERS_FILE", path)
+	t.Setenv("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE", "")
+	if err := os.WriteFile(path, []byte("providers: []\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := NewRegistry()
+	if err != nil || len(reg.List()) != 0 {
+		t.Fatalf("empty list: %v, %d providers", err, len(reg.List()))
+	}
+	if err := os.WriteFile(path, []byte("providers:\n- id: google\n  preset: gemini\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := reg.Get("google"); !ok || p.EndpointFor(ir.ProtoGemini) == "" || len(reg.List()) != 1 {
+		t.Fatal("explicit Gemini API preset was not registered")
+	}
+	if err := os.WriteFile(path, []byte("providers: ["), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Reload(); err == nil || !reg.Has("google") || len(reg.List()) != 1 {
+		t.Fatal("invalid configuration replaced previous registry")
+	}
+	t.Setenv("NEXUS_PROVIDERS_FILE", path+".missing")
+	if _, err := NewRegistry(); err == nil {
+		t.Fatal("missing explicit configuration enabled default providers")
 	}
 }

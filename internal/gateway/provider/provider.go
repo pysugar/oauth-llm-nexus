@@ -43,6 +43,7 @@ type Provider struct {
 	FirstTokenTimeout time.Duration
 	Quirks            codec.Quirks
 	StaticModels      []string
+	ModelCapabilities map[string][]string
 	NoChat            bool // embeddings/rerank only (e.g. Voyage): never a chat/messages target
 	ResponsesStateful bool // keeps Responses turns server-side (previous_response_id forwarded as is)
 	ModelAliases      map[string]string
@@ -244,7 +245,7 @@ func (p *Provider) HasCredentials() bool {
 
 // Available returns true when the provider is enabled and ready to serve requests.
 func (p *Provider) Available() bool {
-	return p != nil && p.IsEnabled() && p.HasCredentials()
+	return p != nil && p.IsEnabled() && p.BaseURL() != "" && p.HasCredentials()
 }
 
 // IsNative reports whether protocol proto is configured as a native passthrough target.
