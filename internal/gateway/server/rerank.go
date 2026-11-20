@@ -44,7 +44,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	var plan *router.Plan
 	ge := checkCallerModel(caller, req.Model)
 	if ge == nil {
-		plan, ge = s.Router.ResolveRerank(r.Context(), req.Model, r.Header.Get("X-Nexus-Provider"))
+		plan, ge = resolveRequestPlan(r, req.Model, s.Router.ResolveRerank)
 	}
 	if ge == nil {
 		ge = applyCallerPolicy(caller, plan)

@@ -6,19 +6,18 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 )
 
-// stateToken is used to protect against CSRF attacks
-var stateToken string
-
-func init() {
+// Allocate OAuth state only if a legacy login handler is explicitly used.
+var stateToken = sync.OnceValue(func() string {
 	b := make([]byte, 16)
 	rand.Read(b)
-	stateToken = hex.EncodeToString(b)
-}
+	return hex.EncodeToString(b)
+})
 
 // HandleLoginWithDB initiates the Google OAuth flow using a temporary callback server.
 // Uses port 51121 (Antigravity IDE standard) if available, falls back to random high port.
@@ -37,7 +36,7 @@ func HandleLoginWithDB(db *gorm.DB) http.HandlerFunc {
 		config := GetOAuthConfig(redirectURL)
 
 		// Build auth URL
-		url := config.AuthCodeURL(stateToken, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+		url := config.AuthCodeURL(stateToken(), oauth2.AccessTypeOffline, oauth2.ApprovalForce)
 
 		log.Printf("[OAuth] Starting OAuth flow, callback on port %d", port)
 		log.Printf("[OAuth] Auth URL: %s", url)
@@ -78,11 +77,11 @@ func HandleLogin(w http.ResponseWriter, r *http.Request) {
 	redirectURL := fmt.Sprintf("%s://%s/auth/google/callback", scheme, host)
 
 	config := GetOAuthConfig(redirectURL)
-	url := config.AuthCodeURL(stateToken, oauth2.AccessTypeOffline, oauth2.ApprovalForce)
+	url := config.AuthCodeURL(stateToken(), oauth2.AccessTypeOffline, oauth2.ApprovalForce)
 	http.Redirect(w, r, url, http.StatusTemporaryRedirect)
 }
 
 // GetStateToken returns the current CSRF state token for validation.
 func GetStateToken() string {
-	return stateToken
+	return stateToken()
 }

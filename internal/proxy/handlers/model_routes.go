@@ -44,7 +44,6 @@ func CreateModelRouteHandler(database *gorm.DB) http.HandlerFunc {
 			return
 		}
 
-		// Default to "google" provider if not specified
 		route.TargetProvider = db.NormalizeProvider(route.TargetProvider)
 		if err := db.ValidateRouteProvider(route.ClientModel, route.TargetProvider); err != nil {
 			writeModelRouteError(w, err.Error(), http.StatusUnprocessableEntity)

@@ -9,7 +9,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"gorm.io/gorm"
 )
 
 // Candidate represents a resolved upstream backend attempt target for a request.
@@ -21,54 +20,63 @@ type Candidate struct {
 	Cooling       bool // provider is in cooldown: tried only after every healthy candidate
 }
 
-// Plan holds ordered gateway candidates and optional legacy OAuth delegation info.
+// Plan holds ordered gateway candidates for a model.
 type Plan struct {
-	ClientModel            string
-	Strategy               string
-	Forced                 bool
-	Candidates             []Candidate
-	LegacyProvider         string
-	LegacyModel            string
-	LegacyFallbackProvider string
-	LegacyFallbackModel    string
-	SkippedReasons         []string
+	ClientModel    string
+	Strategy       string
+	Forced         bool
+	Candidates     []Candidate
+	SkippedReasons []string
 }
 
 // Router resolves incoming model identifiers into ordered upstream Candidates and failover Plans.
 type Router struct {
-	Registry        *provider.Registry
-	Cooldown        *Cooldown
-	DB              *gorm.DB
-	LegacyAvailable func(providerID string) bool
+	Registry *provider.Registry
+	Cooldown *Cooldown
 }
 
-// New constructs a Router backed by reg, cd, and optional sqlite database.
-func New(reg *provider.Registry, cd *Cooldown, database *gorm.DB) *Router {
+// New constructs a Router over registered API providers.
+func New(reg *provider.Registry, cd *Cooldown) *Router {
 	if cd == nil {
 		cd = NewCooldown()
 	}
-	return &Router{
-		Registry: reg,
-		Cooldown: cd,
-		DB:       database,
-	}
+	return &Router{Registry: reg, Cooldown: cd}
 }
 
-// IsLegacyAvailable reports whether legacy OAuth/AI-Studio providerID has usable runtime credentials.
-func (r *Router) IsLegacyAvailable(providerID string) bool {
-	norm := db.NormalizeProvider(providerID)
-	if r != nil && r.LegacyAvailable != nil {
-		return r.LegacyAvailable(norm)
+// ConfiguredRoutes returns the bindings eligible under the strategy and whether discovery
+// may supply candidates when none of those bindings is usable.
+func (r *Router) ConfiguredRoutes(routes []models.ModelRoute, strategy string) ([]models.ModelRoute, bool) {
+	if len(routes) == 0 {
+		return nil, true
 	}
-	if norm == "google" {
-		return r != nil && r.DB != nil && db.HasActiveOAuthAccounts(r.DB)
+	if strategy == models.StrategyPinned {
+		return routes[:1], false
 	}
-	return isLegacyOAuthProvider(norm)
+	for _, route := range routes {
+		if r.Registry.Has(route.TargetProvider) {
+			return routes, false
+		}
+	}
+	return routes, true
 }
 
 // Resolve builds an execution Plan for clientModel, honoring explicit header/prefix overrides,
 // DB route priorities + policy ("failover" | "pinned"), and exact catalog model discovery.
 func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, clientModel, headerProvider, r.Registry.Catalog())
+}
+
+// ResolveTest applies normal route precedence to the complete provider inventory, including auxiliary models.
+func (r *Router) ResolveTest(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, clientModel, headerProvider, provider.InventoryLookup{Catalog: r.Registry.Catalog()})
+}
+
+type modelLookup interface {
+	HasExactModel(context.Context, *provider.Provider, string) bool
+	MatchCanonicalModel(context.Context, *provider.Provider, string) (string, bool)
+}
+
+func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string, catalog modelLookup) (*Plan, *ir.GatewayError) {
 	rawModel := strings.TrimSpace(clientModel)
 	if rawModel == "" {
 		return nil, ir.NewError(400, "missing_model", "model is required")
@@ -79,7 +87,7 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 	bareModel := rawModel
 
 	if overrideProvider == "" {
-		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok && r.shouldTreatAsProviderPrefix(ctx, rawModel, pfx, rest) {
+		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok && r.shouldTreatAsProviderPrefix(ctx, rawModel, pfx, rest, catalog) {
 			overrideProvider = pfx
 			bareModel = rest
 			overrideSource = "prefix"
@@ -88,7 +96,7 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 
 	// 1. Explicit provider override via X-Nexus-Provider or <provider>/<model>.
 	if overrideProvider != "" {
-		return r.resolveExplicit(ctx, rawModel, bareModel, overrideProvider, overrideSource)
+		return r.resolveExplicit(ctx, rawModel, bareModel, overrideProvider, overrideSource, catalog)
 	}
 
 	// 2. Explicit DB ModelRoute candidates sorted by (priority ASC, id ASC).
@@ -99,43 +107,20 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 		Strategy:    strategy,
 	}
 
+	routes, useCatalog := r.ConfiguredRoutes(routes, strategy)
 	if len(routes) > 0 {
-		// If the highest-priority route targets a legacy OAuth provider, delegate directly
-		// only when it is pinned or available (and no available gateway candidate follows it).
-		firstProv := db.NormalizeProvider(routes[0].TargetProvider)
-		if isLegacyOAuthProvider(firstProv) && !r.Registry.Has(firstProv) {
-			legacyReady := r.IsLegacyAvailable(firstProv)
-			if strategy == models.StrategyPinned || (legacyReady && !r.hasAnyAvailableGatewayCandidate(routes[1:])) {
-				plan.LegacyProvider = firstProv
-				plan.LegacyModel = routes[0].TargetModel
-				return plan, nil
-			}
-		}
-
 		var availableCandidates []Candidate
 		var coolingCandidates []Candidate
 
 		for _, route := range routes {
 			provID := db.NormalizeProvider(route.TargetProvider)
-			if isLegacyOAuthProvider(provID) && !r.Registry.Has(provID) {
-				if r.IsLegacyAvailable(provID) {
-					if plan.LegacyFallbackProvider == "" {
-						plan.LegacyFallbackProvider = provID
-						plan.LegacyFallbackModel = route.TargetModel
-					}
-				} else {
-					plan.SkippedReasons = append(plan.SkippedReasons, provID+": no active OAuth/legacy credentials")
-				}
-				continue
-			}
-
 			p, ok := r.Registry.Get(provID)
 			if !ok {
 				plan.SkippedReasons = append(plan.SkippedReasons, provID+": not registered")
 				continue
 			}
 			if !p.Available() {
-				plan.SkippedReasons = append(plan.SkippedReasons, provID+": disabled or missing credentials")
+				plan.SkippedReasons = append(plan.SkippedReasons, provID+": disabled or missing endpoint/credentials")
 				continue
 			}
 
@@ -176,15 +161,8 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 			return nil, ir.NewError(503, "all_backends_cooling_down",
 				fmt.Sprintf("all configured backends for %q are temporarily in cooldown (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
 		}
-		if plan.LegacyFallbackProvider != "" {
-			plan.LegacyProvider = plan.LegacyFallbackProvider
-			plan.LegacyModel = plan.LegacyFallbackModel
-			return plan, nil
-		}
-		// Only stop here if DB explicitly named gateway backends that failed readiness;
-		// if only inactive legacy routes (e.g. seeded google OAuth without accounts) were skipped,
-		// fall through to Catalog discovery so configured API backends can still serve the model.
-		if len(plan.SkippedReasons) > 0 && r.hasAnyConfiguredGatewayRoute(routes) {
+		// A stale failover binding may still name a model in a registered provider's catalog.
+		if !useCatalog {
 			return nil, ir.NewError(503, "no_available_backend",
 				fmt.Sprintf("no configured backend available for %q (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
 		}
@@ -194,7 +172,7 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 	// Exact model ID matches are preferred; canonical normalization (CanonicalModelID) kicks in
 	// when the caller passes an un-namespaced alias such as "deepseek-r1".
 	if r.Registry != nil && r.Registry.Catalog() != nil {
-		resolved, ge := r.resolveCatalogCandidates(ctx, rawModel, plan)
+		resolved, ge := r.resolveCatalogCandidates(ctx, rawModel, plan, catalog)
 		if ge != nil {
 			return nil, ge
 		}
@@ -203,12 +181,6 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 		}
 	}
 
-	// 4. Legacy OAuth fallback when active OAuth accounts exist in DB (e.g., native Gemini OAuth models).
-	if r.IsLegacyAvailable("google") {
-		plan.LegacyProvider = "google"
-		plan.LegacyModel = rawModel
-		return plan, nil
-	}
 	if len(plan.SkippedReasons) > 0 {
 		return nil, ir.NewError(503, "no_available_backend",
 			fmt.Sprintf("no configured backend available for %q (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
@@ -218,8 +190,7 @@ func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string
 		fmt.Sprintf("model %q was not found in configured routes or discovered provider catalogs", rawModel))
 }
 
-func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan) (*Plan, *ir.GatewayError) {
-	cat := r.Registry.Catalog()
+func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan, cat modelLookup) (*Plan, *ir.GatewayError) {
 	providers := r.Registry.Available()
 
 	var exactAvail, exactCool []Candidate
@@ -281,28 +252,14 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 	return nil, nil
 }
 
-func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provID, source string) (*Plan, *ir.GatewayError) {
-	if isLegacyOAuthProvider(provID) && (r.Registry == nil || !r.Registry.Has(provID)) {
-		target := db.GetModelRoute(rawModel, provID)
-		if target == "" {
-			target = bareModel
-		}
-		return &Plan{
-			ClientModel:    rawModel,
-			Strategy:       models.StrategyPinned,
-			Forced:         true,
-			LegacyProvider: provID,
-			LegacyModel:    target,
-		}, nil
-	}
-
+func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provID, source string, catalog modelLookup) (*Plan, *ir.GatewayError) {
 	p, ok := r.Registry.Get(provID)
 	if !ok {
 		return nil, ir.NewError(404, "unknown_provider", fmt.Sprintf("unknown provider %q", provID))
 	}
 	if !p.Available() {
 		return nil, ir.NewError(503, "provider_unavailable",
-			fmt.Sprintf("provider %q is disabled or has no credentials configured", p.ID))
+			fmt.Sprintf("provider %q is disabled or lacks an endpoint or credentials", p.ID))
 	}
 
 	targetModel := ""
@@ -314,7 +271,7 @@ func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provI
 		candidateModel := bareModel
 		if bareModel == rawModel {
 			if pfx, rest, hasPfx := r.splitProviderPrefix(rawModel); hasPfx && pfx == p.ID && r.Registry.Catalog() != nil {
-				if !r.Registry.Catalog().HasExactModel(ctx, p, rawModel) && r.Registry.Catalog().HasExactModel(ctx, p, rest) {
+				if !catalog.HasExactModel(ctx, p, rawModel) && catalog.HasExactModel(ctx, p, rest) {
 					candidateModel = rest
 				}
 			}
@@ -337,22 +294,9 @@ func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provI
 // shouldTreatAsProviderPrefix disambiguates explicit `<provider>/<model>` routing prefixes
 // from upstream vendor-namespaced model IDs (such as `nvidia/nemotron-...`, `nvidia/...:free`,
 // `google/gemma-...`, `openai/gpt-oss-...`, or `deepseek/...`).
-func (r *Router) shouldTreatAsProviderPrefix(ctx context.Context, rawModel, pfx, rest string) bool {
+func (r *Router) shouldTreatAsProviderPrefix(ctx context.Context, rawModel, pfx, rest string, catalog modelLookup) bool {
 	if len(db.GetModelCandidates(rawModel)) > 0 {
 		return false
-	}
-
-	if isLegacyOAuthProvider(pfx) && (r.Registry == nil || !r.Registry.Has(pfx)) {
-		if db.GetModelRoute(rawModel, pfx) != "" || db.GetModelRoute(rest, pfx) != "" {
-			return true
-		}
-		if r.hasCatalogModel(ctx, rawModel) {
-			return false
-		}
-		if r.DB == nil || !db.HasActiveOAuthAccounts(r.DB) {
-			return false
-		}
-		return true
 	}
 
 	if r.Registry == nil {
@@ -366,31 +310,31 @@ func (r *Router) shouldTreatAsProviderPrefix(ctx context.Context, rawModel, pfx,
 		return true
 	}
 	if !p.Available() {
-		if r.hasCatalogModel(ctx, rawModel) {
+		if r.hasCatalogModel(ctx, rawModel, catalog) {
 			return false
 		}
 		return true
 	}
 	if r.Registry.Catalog() != nil {
-		if r.Registry.Catalog().HasExactModel(ctx, p, rawModel) {
+		if catalog.HasExactModel(ctx, p, rawModel) {
 			return false
 		}
-		if r.Registry.Catalog().HasExactModel(ctx, p, rest) {
+		if catalog.HasExactModel(ctx, p, rest) {
 			return true
 		}
-		if r.hasCatalogModel(ctx, rawModel) {
+		if r.hasCatalogModel(ctx, rawModel, catalog) {
 			return false
 		}
 	}
 	return true
 }
 
-func (r *Router) hasCatalogModel(ctx context.Context, modelID string) bool {
+func (r *Router) hasCatalogModel(ctx context.Context, modelID string, catalog modelLookup) bool {
 	if r.Registry == nil || r.Registry.Catalog() == nil {
 		return false
 	}
 	for _, p := range r.Registry.Available() {
-		if r.Registry.Catalog().HasExactModel(ctx, p, modelID) {
+		if catalog.HasExactModel(ctx, p, modelID) {
 			return true
 		}
 	}
@@ -407,40 +351,8 @@ func (r *Router) splitProviderPrefix(model string) (providerID, bareModel string
 	if rest == "" {
 		return "", "", false
 	}
-	if (r.Registry != nil && r.Registry.Has(prefix)) || isLegacyOAuthProvider(prefix) {
+	if r.Registry != nil && r.Registry.Has(prefix) {
 		return prefix, rest, true
 	}
 	return "", "", false
-}
-
-func (r *Router) hasAnyAvailableGatewayCandidate(routes []models.ModelRoute) bool {
-	if r.Registry == nil {
-		return false
-	}
-	for _, route := range routes {
-		p, ok := r.Registry.Get(db.NormalizeProvider(route.TargetProvider))
-		if ok && p.Available() {
-			return true
-		}
-	}
-	return false
-}
-
-func (r *Router) hasAnyConfiguredGatewayRoute(routes []models.ModelRoute) bool {
-	for _, route := range routes {
-		provID := db.NormalizeProvider(route.TargetProvider)
-		if !isLegacyOAuthProvider(provID) || (r.Registry != nil && r.Registry.Has(provID)) {
-			return true
-		}
-	}
-	return false
-}
-
-func isLegacyOAuthProvider(id string) bool {
-	switch id {
-	case "google", "codex", "vertex":
-		return true
-	default:
-		return false
-	}
 }

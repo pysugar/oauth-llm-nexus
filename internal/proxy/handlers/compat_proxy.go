@@ -1,78 +1,103 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
-	"github.com/pysugar/oauth-llm-nexus/internal/providers/catalog"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
-	"github.com/pysugar/oauth-llm-nexus/internal/upstream/openaicompat"
+	"github.com/pysugar/oauth-llm-nexus/internal/upstream/keyproxy"
 )
 
-// genericCompatForwarder is the interface used by the generic transparent proxy.
-type genericCompatForwarder interface {
-	ForwardRequest(
-		ctx context.Context,
-		method string,
-		subpath string,
-		incomingQuery url.Values,
-		incomingHeaders http.Header,
-		body []byte,
-	) (*http.Response, error)
-}
-
-// newGenericCompatForwarder is a factory var to allow injection in tests.
-var newGenericCompatForwarder = func(info catalog.ProviderInfo, apiKey string, timeout time.Duration) genericCompatForwarder {
-	p := openaicompat.NewProvider(info.ID, apiKey, info.BaseURL, info.RootURL, timeout, info.StaticHeaders)
-	if info.AuthMode == catalog.AuthModeNone {
-		p.SetAllowEmptyKey(true)
-	}
-	return p
-}
-
-// GenericCompatProxyHandler returns an http.HandlerFunc that transparently forwards
-// any request under /{provider}/* to the configured upstream, replacing only the
-// Authorization header. The sub-path (everything after /{provider}) is appended to
-// the provider's RootURL (BaseURL with version suffix stripped).
-func GenericCompatProxyHandler() http.HandlerFunc {
+// GenericCompatProxyHandler forwards a provider-prefixed path using current registry state.
+func GenericCompatProxyHandler(reg *provider.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		providerID := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
-		if providerID == "" {
-			writeOpenAIError(w, "Missing provider path parameter", http.StatusBadRequest)
+		id := chi.URLParam(r, "provider")
+		p, ok := reg.Get(id)
+		if !ok {
+			http.NotFound(w, r)
 			return
 		}
+		subpath := strings.TrimPrefix(r.URL.EscapedPath(), "/"+id)
+		forwardRegisteredRequest(w, r, reg, p, keyproxy.DeriveRootURL(p.BaseURL()), subpath)
+	}
+}
 
-		// subpath = everything after /{providerID}, e.g. /v1/messages
-		subpath := strings.TrimPrefix(r.URL.Path, "/"+providerID)
-		if subpath == "" {
-			subpath = "/"
-		}
-
-		bodyBytes, err := io.ReadAll(r.Body)
-		if err != nil {
-			writeOpenAIError(w, "Failed to read request body", http.StatusBadRequest)
+// VertexPublisherProxyHandler serves the publisher alias for an explicitly registered Vertex endpoint.
+func VertexPublisherProxyHandler(reg *provider.Registry) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := reg.Get("vertex")
+		if !ok || p.Endpoints.Gemini == "" {
+			http.NotFound(w, r)
 			return
 		}
-
-		requestID := GetOrGenerateRequestID(r)
-		if !forwardGenericCompatRequest(w, r, providerID, subpath, bodyBytes, requestID) {
-			writeOpenAIError(w, "Unknown OpenAI-compatible provider: "+providerID, http.StatusUnprocessableEntity)
+		suffix := strings.TrimPrefix(r.URL.EscapedPath(), "/v1/publishers/google")
+		_, action, ok := strings.Cut(suffix, ":")
+		if !ok || (action != "generateContent" && action != "streamGenerateContent" && action != "countTokens") {
+			writeOpenAIError(w, "Unsupported Vertex model action", http.StatusBadRequest)
+			return
 		}
+		forwardRegisteredRequest(w, r, reg, p, strings.TrimRight(p.Endpoints.Gemini, "/"), suffix)
+	}
+}
+
+func forwardRegisteredRequest(w http.ResponseWriter, r *http.Request, reg *provider.Registry, p *provider.Provider, base, subpath string) {
+	if !p.Available() || base == "" {
+		writeOpenAIError(w, "Provider is unavailable: "+p.ID, http.StatusServiceUnavailable)
+		return
+	}
+	ctx := r.Context()
+	if p.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.Timeout)
+		defer cancel()
+	}
+	up, err := http.NewRequestWithContext(ctx, r.Method, base+subpath, r.Body)
+	if err != nil {
+		writeOpenAIError(w, "Invalid upstream configuration", http.StatusBadGateway)
+		return
+	}
+	up.ContentLength = r.ContentLength
+	query := r.URL.Query()
+	query.Del("key")
+	up.URL.RawQuery = query.Encode()
+	keyproxy.CopyForwardHeaders(up.Header, r.Header)
+	key := ""
+	if p.Keys != nil {
+		key = p.Keys.Acquire()
+	}
+	if key == "" && !p.NoKey && (p.Keys == nil || !p.Keys.IsNoKey()) {
+		writeOpenAIError(w, "Provider has no available key: "+p.ID, http.StatusServiceUnavailable)
+		return
+	}
+	// For transparent paths the configured auth mode determines the upstream credential.
+	p.ApplyHeaders(up, ir.ProtoOpenAIChat, key)
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		up.Header.Set("Content-Type", ct)
+	}
+	resp, err := reg.HTTPClient().Do(up)
+	if err != nil {
+		writeOpenAIError(w, "Provider request failed", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if err := keyproxy.CopyResponse(w, resp); err != nil {
+		log.Printf("Provider response copy failed: provider=%s err=%v", p.ID, err)
 	}
 }
 
 // GenericCompatProxyHandlerWithMonitor wraps GenericCompatProxyHandler with request logging.
-func GenericCompatProxyHandlerWithMonitor(pm *monitor.ProxyMonitor) http.HandlerFunc {
-	baseHandler := GenericCompatProxyHandler()
+func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.ProxyMonitor) http.HandlerFunc {
+	baseHandler := GenericCompatProxyHandler(reg)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if pm == nil || !pm.IsEnabled() {
 			baseHandler(w, r)
@@ -83,7 +108,7 @@ func GenericCompatProxyHandlerWithMonitor(pm *monitor.ProxyMonitor) http.Handler
 		providerID := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
 
 		bodyBytes, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(strings.NewReader(string(bodyBytes)))
+		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
 		// Extract model and stream flag – works for both OpenAI and Anthropic request bodies.
 		var req struct {
@@ -135,45 +160,6 @@ func GenericCompatProxyHandlerWithMonitor(pm *monitor.ProxyMonitor) http.Handler
 			ResponseBody: respBody,
 		})
 	}
-}
-
-// forwardGenericCompatRequest does the actual transparent forwarding.
-// Returns false if the provider is unknown/not registered.
-func forwardGenericCompatRequest(
-	w http.ResponseWriter,
-	r *http.Request,
-	providerID string,
-	subpath string,
-	bodyBytes []byte,
-	requestID string,
-) bool {
-	providerID = strings.ToLower(strings.TrimSpace(providerID))
-	if !catalog.IsOpenAICompatProvider(providerID) {
-		return false
-	}
-
-	info, apiKey, timeout, ok := catalog.GetRuntimeProvider(providerID)
-	if !ok || !info.Enabled {
-		writeOpenAIError(w, "OpenAI-compatible provider is disabled: "+providerID, http.StatusServiceUnavailable)
-		return true
-	}
-	if !info.RuntimeEnabled {
-		writeOpenAIError(w, fmt.Sprintf("OpenAI-compatible provider %s is not enabled (missing API key or base URL)", providerID), http.StatusServiceUnavailable)
-		return true
-	}
-
-	proxy := newGenericCompatForwarder(info, apiKey, timeout)
-	resp, err := proxy.ForwardRequest(r.Context(), r.Method, subpath, r.URL.Query(), r.Header, bodyBytes)
-	if err != nil {
-		writeOpenAIError(w, "Generic compat upstream error: "+err.Error(), http.StatusBadGateway)
-		return true
-	}
-	defer resp.Body.Close()
-
-	if err := openaicompat.CopyResponse(w, resp); err != nil {
-		log.Printf("❌ [%s] Generic compat proxy response copy error: provider=%s path=%s err=%v", requestID, providerID, subpath, err)
-	}
-	return true
 }
 
 // extractUsageTokens parses token usage from either OpenAI or Anthropic response body.

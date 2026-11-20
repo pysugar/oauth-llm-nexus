@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -38,10 +37,6 @@ type clientKeyRequest struct {
 	Disabled         *bool     `json:"disabled"`
 }
 
-// legacyOnlyProviders are delegation targets served by legacy OAuth handlers rather than the
-// gateway registry; they are valid allowlist entries even when not registered.
-var legacyOnlyProviders = []string{"google", "codex", "vertex", "gemini"}
-
 func (s *Server) clientKeyDTO(row models.ClientKey) adminClientKeyDTO {
 	caller := clientkey.ToCaller(row)
 	dto := adminClientKeyDTO{
@@ -70,7 +65,7 @@ func nonNil(list []string) []string {
 
 func (s *Server) validateAllowedProviders(ids []string) error {
 	for _, id := range clientkey.NormalizeProviders(ids) {
-		if (s.Registry != nil && s.Registry.Has(id)) || slices.Contains(legacyOnlyProviders, id) {
+		if s.Registry != nil && s.Registry.Has(id) {
 			continue
 		}
 		return fmt.Errorf("unknown provider %q in allowed_providers", id)

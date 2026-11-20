@@ -4,19 +4,17 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/util"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -45,7 +43,7 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 	}
 
 	// Auto-migrate all models
-	if err := db.AutoMigrate(&models.Account{}, &models.Config{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}); err != nil {
+	if err := db.AutoMigrate(&models.Config{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}); err != nil {
 		return nil, err
 	}
 
@@ -54,9 +52,6 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 
 	// Ensure model routes are seeded from YAML if empty
 	ensureModelRoutes(db)
-
-	// Ensure default model configurations (OpenAI/Anthropic)
-	ensureDefaultModels(db)
 
 	return db, nil
 }
@@ -144,7 +139,6 @@ func ensureModelRoutes(db *gorm.DB) {
 	homeDir, _ := os.UserHomeDir()
 	configPaths := []string{
 		"config/model_routes.yaml",
-		"./config/model_routes.yaml",
 		"/etc/nexus/model_routes.yaml",
 		"/opt/homebrew/etc/nexus/model_routes.yaml",
 		"/usr/local/etc/nexus/model_routes.yaml",
@@ -168,37 +162,23 @@ func ensureModelRoutes(db *gorm.DB) {
 	}
 
 	if data == nil {
-		remoteURL := "https://raw.githubusercontent.com/pysugar/oauth-llm-nexus/refs/heads/main/config/model_routes.yaml"
-		log.Printf("📥 Fetching default model routes from: %s", remoteURL)
-
-		client := &http.Client{Timeout: 10 * time.Second}
-		resp, err := client.Get(remoteURL)
-		if err == nil && resp.StatusCode == http.StatusOK {
-			defer resp.Body.Close()
-			data, _ = io.ReadAll(resp.Body)
-		} else {
-			if err != nil {
-				log.Printf("⚠️ Remote fetch failed: %v", err)
-			} else {
-				log.Printf("⚠️ Remote response error: %d", resp.StatusCode)
-			}
-		}
-	}
-
-	if data == nil {
-		log.Printf("⚠️ No model_routes.yaml found (local or remote), using empty mappings")
+		loadModelRouteCache(db)
 		return
 	}
 
 	var config YAMLConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		log.Printf("❌ Failed to parse model_routes.yaml: %v", err)
+		loadModelRouteCache(db)
 		return
 	}
 
-	// Insert routes into database
+	// Only seed targets declared in the active provider configuration.
 	for _, route := range config.Routes {
 		provider := NormalizeProvider(route.Provider)
+		if err := ValidateRouteProvider(route.Client, provider); err != nil {
+			continue
+		}
 		db.Create(&models.ModelRoute{
 			ClientModel:    route.Client,
 			TargetProvider: provider,
@@ -208,7 +188,6 @@ func ensureModelRoutes(db *gorm.DB) {
 		})
 	}
 
-	log.Printf("✅ Seeded %d model routes from YAML", len(config.Routes))
 	loadModelRouteCache(db)
 }
 
@@ -302,12 +281,12 @@ func ResolveModel(clientModel, targetProvider string) string {
 // ResolveModelWithProvider returns (targetModel, provider) for a given client model.
 // Deprecated: prefer ResolveModelWithProviderForProtocol to enforce protocol/provider compatibility.
 // This helper is retained for compatibility with tests and probe endpoints.
-// If route validation fails, it falls back to (clientModel, "google").
+// An invalid binding has no target provider.
 func ResolveModelWithProvider(clientModel string) (targetModel, provider string) {
 	targetModel, provider, err := ResolveModelWithProviderForProtocol(clientModel, "")
 	if err != nil {
-		log.Printf("⚠️ Model routing invalid for %s: %v (fallback to google passthrough)", clientModel, err)
-		return clientModel, "google"
+		log.Printf("⚠️ Model routing invalid for %s: %v", clientModel, err)
+		return clientModel, ""
 	}
 	return targetModel, provider
 }
@@ -323,7 +302,6 @@ func ResolveModelWithProviderForProtocol(clientModel string, protocol string) (t
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
 
-	provider = "google"
 	targetModel = clientModel
 
 	if prov, ok := providerRouteCache[clientModel]; ok {
@@ -390,7 +368,7 @@ func GetAllModelCandidates() map[string][]models.ModelRoute {
 
 // SelectModelProvider promotes targetProvider to Priority 0 for clientModel and shifts other
 // candidates down in deterministic order, creating the route if it does not yet exist.
-func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel string) error {
+func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, strategy string) error {
 	clientModel = strings.TrimSpace(clientModel)
 	targetProvider = NormalizeProvider(targetProvider)
 	if clientModel == "" || targetProvider == "" {
@@ -447,6 +425,9 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel s
 				return err
 			}
 		}
+		if strategy != "" {
+			return saveModelPolicy(tx, clientModel, strategy)
+		}
 		return nil
 	})
 	if err != nil {
@@ -479,41 +460,52 @@ func GetAllModelPolicies() map[string]string {
 
 // SetModelPolicy persists the routing strategy for clientModel and updates the cache.
 func SetModelPolicy(db *gorm.DB, clientModel, strategy string) error {
-	clientModel = strings.TrimSpace(clientModel)
-	if clientModel == "" {
-		return fmt.Errorf("client_model is required")
-	}
-	norm := strings.ToLower(strings.TrimSpace(strategy))
-	if !models.ValidStrategy(norm) {
-		return fmt.Errorf("invalid strategy %q (must be failover, pinned, rotate, usage or fastest)", strategy)
-	}
-
-	var existing models.ModelPolicy
-	res := db.Where("client_model = ?", clientModel).First(&existing)
-	if res.Error == nil {
-		if err := db.Model(&existing).Update("strategy", norm).Error; err != nil {
-			return err
-		}
-	} else {
-		if err := db.Create(&models.ModelPolicy{
-			ClientModel: clientModel,
-			Strategy:    norm,
-		}).Error; err != nil {
-			return err
-		}
+	if err := saveModelPolicy(db, clientModel, strategy); err != nil {
+		return err
 	}
 	loadModelRouteCache(db)
 	return nil
 }
 
-// HasActiveOAuthAccounts returns true when at least one active legacy OAuth account exists.
-func HasActiveOAuthAccounts(db *gorm.DB) bool {
-	if db == nil || !db.Migrator().HasTable(&models.Account{}) {
-		return false
+func saveModelPolicy(tx *gorm.DB, clientModel, strategy string) error {
+	clientModel = strings.TrimSpace(clientModel)
+	strategy = strings.ToLower(strings.TrimSpace(strategy))
+	if clientModel == "" || !models.ValidStrategy(strategy) {
+		return fmt.Errorf("invalid client model or routing strategy %q", strategy)
 	}
-	var count int64
-	db.Model(&models.Account{}).Where("is_active = ?", true).Count(&count)
-	return count > 0
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "client_model"}},
+		DoUpdates: clause.AssignmentColumns([]string{"strategy", "updated_at"}),
+	}).Create(&models.ModelPolicy{ClientModel: clientModel, Strategy: strategy}).Error
+}
+
+// SyncModelFailover appends discovered bindings and commits the routing policy atomically.
+func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.ModelRoute) error {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := saveModelPolicy(tx, client, strategy); err != nil {
+			return err
+		}
+		var last int
+		if err := tx.Model(&models.ModelRoute{}).Where("client_model = ?", client).
+			Select("COALESCE(MAX(priority), 0)").Scan(&last).Error; err != nil {
+			return err
+		}
+		for _, row := range routes {
+			row.Priority = last + 1
+			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "client_model"}, {Name: "target_provider"}}, DoNothing: true}).Create(&row)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected > 0 {
+				last++
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		loadModelRouteCache(db)
+	}
+	return err
 }
 
 // CreateModelRoute creates a new route and refreshes cache

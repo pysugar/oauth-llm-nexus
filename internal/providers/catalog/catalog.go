@@ -11,13 +11,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pysugar/oauth-llm-nexus/internal/upstream/keyproxy"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	CapabilityOpenAIChat         = "openai.chat"
-	CapabilityOpenAIResponses    = "openai.responses"
-	CapabilityAnthropicMessages  = "anthropic.messages"
+	CapabilityOpenAIChat        = "openai.chat"
+	CapabilityOpenAIResponses   = "openai.responses"
+	CapabilityAnthropicMessages = "anthropic.messages"
 
 	ModelScopeAllModels         = "all_models"
 	ModelScopeUnknownPrefixOnly = "unknown_prefix_only"
@@ -46,19 +47,19 @@ type ProviderConfig struct {
 }
 
 type ProviderInfo struct {
-	ID             string            `json:"id"`
-	Enabled        bool              `json:"enabled"`
-	RuntimeEnabled bool              `json:"runtime_enabled"`
-	BaseURL        string            `json:"base_url"`
+	ID             string `json:"id"`
+	Enabled        bool   `json:"enabled"`
+	RuntimeEnabled bool   `json:"runtime_enabled"`
+	BaseURL        string `json:"base_url"`
 	// RootURL is BaseURL with the trailing version segment (/v1, /v2, etc.) stripped.
 	// Used by the generic transparent proxy to forward arbitrary sub-paths.
-	RootURL        string            `json:"root_url,omitempty"`
-	AuthMode       string            `json:"auth_mode"`
-	ModelScope     string            `json:"model_scope"`
-	Capabilities   []string          `json:"capabilities"`
-	StaticHeaders  map[string]string `json:"static_headers,omitempty"`
-	APIKeyEnv      string            `json:"api_key_env,omitempty"`
-	BaseURLEnv     string            `json:"base_url_env,omitempty"`
+	RootURL       string            `json:"root_url,omitempty"`
+	AuthMode      string            `json:"auth_mode"`
+	ModelScope    string            `json:"model_scope"`
+	Capabilities  []string          `json:"capabilities"`
+	StaticHeaders map[string]string `json:"static_headers,omitempty"`
+	APIKeyEnv     string            `json:"api_key_env,omitempty"`
+	BaseURLEnv    string            `json:"base_url_env,omitempty"`
 }
 
 type runtimeProvider struct {
@@ -145,7 +146,7 @@ func RegisterGatewayProviders(specs []GatewayProviderSpec) {
 		}
 		rootURL := strings.TrimRight(strings.TrimSpace(s.RootURL), "/")
 		if rootURL == "" {
-			rootURL = deriveRootURL(strings.TrimSpace(s.BaseURL))
+			rootURL = keyproxy.DeriveRootURL(strings.TrimSpace(s.BaseURL))
 		}
 		timeout := s.Timeout
 		if timeout <= 0 {
@@ -469,7 +470,7 @@ func normalizeConfig(cfg ProviderConfig) (runtimeProvider, bool) {
 		Enabled:        enabled,
 		RuntimeEnabled: enabled && strings.TrimSpace(baseURL) != "" && apiKey != "",
 		BaseURL:        strings.TrimSpace(baseURL),
-		RootURL:        deriveRootURL(strings.TrimSpace(baseURL)),
+		RootURL:        keyproxy.DeriveRootURL(strings.TrimSpace(baseURL)),
 		AuthMode:       authMode,
 		ModelScope:     modelScope,
 		Capabilities:   capabilities,
@@ -519,20 +520,6 @@ func normalizeHeaders(headers map[string]string) map[string]string {
 
 func normalizeProviderID(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
-}
-
-// deriveRootURL strips the trailing version segment (/v1, /v1beta, /v2, etc.) from a base URL.
-// Example: https://openrouter.ai/api/v1 → https://openrouter.ai/api
-func deriveRootURL(baseURL string) string {
-	if baseURL == "" {
-		return baseURL
-	}
-	re := regexp.MustCompile(`/v\d+[a-z0-9]*$`)
-	root := re.ReplaceAllString(strings.TrimRight(baseURL, "/"), "")
-	if root == "" {
-		return baseURL
-	}
-	return root
 }
 
 func providerEnvName(id, suffix string) string {

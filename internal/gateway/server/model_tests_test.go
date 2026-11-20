@@ -1,0 +1,207 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+)
+
+func TestModelTestSelectionAndDispatch(t *testing.T) {
+	_, gdb := setupTestServer(t, &mockUpstreamBehavior{})
+	var posts []string
+	client := &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.WriteString(`{"data":[{"id":"shared"},{"id":"gpt-image-1"},{"id":"opaque"},{"id":"v","endpoints":["/v1/embeddings"]},{"id":"model-2","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]}`)
+		case http.MethodPost:
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			posts = append(posts, r.URL.Host+r.URL.Path+" "+body["model"].(string))
+			switch r.URL.Path {
+			case "/v1/embeddings":
+				if in, ok := body["input"].([]any); !ok || len(in) != 2 {
+					t.Fatalf("bad embedding sample: %v", body)
+				}
+				_, _ = w.WriteString(openAIEmbeddingResponse("v", 2))
+			case "/v1/rerank":
+				if docs, ok := body["documents"].([]any); !ok || len(docs) != 2 || body["top_n"] != float64(2) {
+					t.Fatalf("bad rerank sample: %v", body)
+				}
+				_, _ = w.WriteString(`{"data":[{"index":1,"relevance_score":0.99},{"index":0,"relevance_score":0.01}]}`)
+			default:
+				t.Fatalf("unexpected inference %s", r.URL.Path)
+			}
+		}
+		return w.Result(), nil
+	})}
+	p := &provider.Provider{ID: "primary", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "http://primary/v1"}, ModelCapabilities: map[string][]string{"shared": {"rerank"}}}
+	q := &provider.Provider{ID: "secondary", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "http://secondary/v1"}, ModelCapabilities: map[string][]string{"shared": {"chat"}}}
+	srv := New(provider.NewRegistryWithProviders(client, p, q), gdb, nil)
+	for i, target := range []string{"primary", "secondary"} {
+		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "alias", TargetModel: "shared", TargetProvider: target, Priority: i, IsActive: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getPlan := func(model, pin string) modelTestPlan {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/gateway/test/plan?"+url.Values{"model": {model}, "provider": {pin}}.Encode(), nil)
+		w := httptest.NewRecorder()
+		srv.HandleGatewayTestPlan(w, req)
+		var plan modelTestPlan
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &plan) != nil {
+			t.Fatal(w.Body.String())
+		}
+		return plan
+	}
+	probe := func(req gatewayTestRequest, wantHTTP int) gatewayTestResponse {
+		t.Helper()
+		payload, _ := json.Marshal(req)
+		w := httptest.NewRecorder()
+		srv.HandleGatewayTest(w, httptest.NewRequest("POST", "/api/gateway/test", bytes.NewReader(payload)))
+		var res gatewayTestResponse
+		if w.Code != wantHTTP || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+			t.Fatalf("status %d, %s", w.Code, w.Body.String())
+		}
+		return res
+	}
+	auto := getPlan("alias", "")
+	pinned := getPlan("alias", "secondary")
+	if auto.Provider != "primary" || auto.UpstreamModel != "shared" || !slices.Equal(auto.Profiles, []string{"rerank"}) || pinned.Kind != provider.Chat || len(pinned.Profiles) != 4 {
+		t.Fatalf("auto %+v, pinned %+v", auto, pinned)
+	}
+	for _, model := range []string{"v", "alias", "gpt-image-1", "opaque"} {
+		for _, proto := range []string{"openai-chat", "openai-responses", "anthropic", "gemini"} {
+			res := probe(gatewayTestRequest{Model: model, Protocol: proto}, 422)
+			if res.OK || res.Code != "not_applicable" || res.RequestPayload != "" {
+				t.Fatal(res)
+			}
+		}
+	}
+	if r := probe(gatewayTestRequest{Model: "v", Stream: true}, 422); r.Code != "not_applicable" {
+		t.Fatal(r)
+	}
+	if r := probe(gatewayTestRequest{Model: "alias", ExpectedProvider: "secondary", Protocol: "rerank"}, 409); r.Code != "test_target_changed" {
+		t.Fatal(r)
+	}
+	if len(posts) != 0 {
+		t.Fatalf("rejected probes sent %v", posts)
+	}
+	for _, model := range []string{"alias", "v"} {
+		res := probe(gatewayTestRequest{Model: model}, 200)
+		if !res.OK || res.Provider != "primary" || res.Text == "" {
+			t.Fatal(res)
+		}
+	}
+	if !slices.Equal(posts, []string{"primary/v1/rerank shared", "primary/v1/embeddings v"}) {
+		t.Fatal(posts)
+	}
+	if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "v", TargetModel: "shared", TargetProvider: "primary", IsActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if res := probe(gatewayTestRequest{Model: "v", Provider: "primary", Protocol: "embeddings"}, 422); res.UpstreamModel != "shared" {
+		t.Fatal(res)
+	}
+	if res := probe(gatewayTestRequest{Model: "v", Provider: "primary", Protocol: "embeddings", Native: true}, 200); !res.OK || res.UpstreamModel != "v" {
+		t.Fatal(res)
+	}
+	dto := srv.buildProviderDTO(p, nil)
+	for i, entry := range dto.ModelEntries {
+		if dto.Models[i] != entry.ID {
+			t.Fatal(dto.Models)
+		}
+	}
+	if dto.ModelCount != 5 || len(dto.Models) != len(dto.ModelEntries) {
+		t.Fatal(dto.Models)
+	}
+}
+
+func TestProbeChecksActualOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		protocol            ir.Protocol
+		body                string
+		stream, tools, pass bool
+	}{
+		{"two_embeddings", testEmbeddings, `{"data":[{"index":1,"embedding":[0]},{"index":0,"embedding":[0.5]}]}`, false, false, true},
+		{"duplicate_index", testEmbeddings, `{"data":[{"index":0,"embedding":[1]},{"index":0,"embedding":[2]}]}`, false, false, false},
+		{"missing_coordinate", testEmbeddings, `{"data":[{"index":0,"embedding":[null]},{"index":1,"embedding":[0]}]}`, false, false, false},
+		{"dimension_mismatch", testEmbeddings, `{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[1,2]}]}`, false, false, false},
+		{"correct_rerank", testRerank, `{"results":[{"index":1,"relevance_score":0.9},{"index":0,"relevance_score":0.1}]}`, false, false, true},
+		{"repeated_rerank", testRerank, `{"results":[{"index":1,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`, false, false, false},
+		{"wrong_winner", testRerank, `{"results":[{"index":0,"relevance_score":0.9},{"index":1,"relevance_score":0.1}]}`, false, false, false},
+		{"empty_success", ir.ProtoOpenAIChat, `{"choices":[]}`, false, false, false},
+		{"only_thoughts", ir.ProtoGemini, `{"candidates":[{"content":{"parts":[{"thought":true,"text":"hmm"}]}}]}`, false, false, false},
+		{"anthropic_tool", ir.ProtoAnthropic, `{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Tokyo"}}]}`, false, true, true},
+		{"false_tool", ir.ProtoOpenAIChat, `{"choices":[{"message":{"content":"get_weather({city:Tokyo})"}}]}`, false, true, false},
+		{"incomplete_stream", ir.ProtoOpenAIChat, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n", true, false, false},
+		{"stream_error", ir.ProtoOpenAIChat, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: {\"error\":{\"message\":\"offline\"}}\n\n", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := gatewayTestResponse{OK: true, StatusCode: 200}
+			checkTestResponse(tc.protocol, []byte(tc.body), tc.stream, tc.tools, &res)
+			if res.OK != tc.pass || (!res.OK && res.Error == "") {
+				t.Fatalf("%+v", res)
+			}
+		})
+	}
+}
+
+func TestModelListDatesAndGeminiMethods(t *testing.T) {
+	_, gdb := setupTestServer(t, &mockUpstreamBehavior{})
+	p := &provider.Provider{ID: "gemini", Enabled: true, NoKey: true, IncludeNonChat: true, Endpoints: provider.Endpoints{Gemini: "https://generativelanguage.googleapis.com/v1beta"}}
+	client := &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		_, _ = w.WriteString(`{"models":[{"name":"models/vision","supportedGenerationMethods":["generateContent"],"created":1600000000},{"name":"models/gemini-embedding-001","supportedGenerationMethods":["embedContent"]},{"name":"models/unknown"}]}`)
+		return w.Result(), nil
+	})}
+	srv := New(provider.NewRegistryWithProviders(client, p), gdb, nil)
+	list := func(handler http.HandlerFunc, key string) []map[string]any {
+		w := httptest.NewRecorder()
+		handler(w, httptest.NewRequest("GET", "/", nil))
+		var env map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal(env[key], &rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	openai := list(srv.HandleOpenAIModelsList, "data")
+	if openai[0]["created"] != float64(1600000000) || openai[1]["created"] != nil {
+		t.Fatal(openai)
+	}
+	anth := list(srv.HandleAnthropicModelsList, "data")
+	for _, m := range anth {
+		if m["id"] == "gemini-embedding-001" && m["created_at"] != "2025-07-14T00:00:00Z" {
+			t.Fatal(m)
+		}
+		if m["id"] == "unknown" && m["created_at"] != nil {
+			t.Fatal(m)
+		}
+	}
+	gem := list(srv.HandleGeminiModelsList, "models")
+	if len(gem) != 2 {
+		t.Fatal(gem)
+	}
+	for _, m := range gem {
+		methods := m["supportedGenerationMethods"].([]any)
+		if strings.Contains(m["name"].(string), "embedding") && !slices.Equal(methods, []any{"embedContent", "batchEmbedContents"}) {
+			t.Fatal(m)
+		}
+	}
+}

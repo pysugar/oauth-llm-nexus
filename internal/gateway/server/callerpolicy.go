@@ -39,9 +39,7 @@ func checkCallerDirect(c *clientkey.Caller, providerID, model string) *ir.Gatewa
 	return nil
 }
 
-// applyCallerPolicy removes plan targets the caller may not reach: gateway candidates and the
-// legacy OAuth delegation targets (google/codex/vertex). When only a permitted legacy fallback
-// remains it is promoted to the primary delegate. It returns a 403 when nothing permitted is left.
+// applyCallerPolicy keeps only registered candidates permitted by the client key.
 func applyCallerPolicy(c *clientkey.Caller, plan *router.Plan) *ir.GatewayError {
 	if plan == nil || c == nil || len(c.AllowedProviders) == 0 {
 		return nil
@@ -62,24 +60,11 @@ func applyCallerPolicy(c *clientkey.Caller, plan *router.Plan) *ir.GatewayError 
 		}
 	}
 	plan.Candidates = kept
-	if plan.LegacyProvider != "" && !c.AllowsProvider(plan.LegacyProvider) {
-		deny(plan.LegacyProvider)
-		plan.LegacyProvider, plan.LegacyModel = "", ""
-	}
-	if plan.LegacyFallbackProvider != "" && !c.AllowsProvider(plan.LegacyFallbackProvider) {
-		deny(plan.LegacyFallbackProvider)
-		plan.LegacyFallbackProvider, plan.LegacyFallbackModel = "", ""
-	}
 	for _, id := range denied {
 		plan.SkippedReasons = append(plan.SkippedReasons, id+": not allowed for API key "+c.Name)
 	}
 
-	if len(plan.Candidates) > 0 || plan.LegacyProvider != "" {
-		return nil
-	}
-	if plan.LegacyFallbackProvider != "" {
-		plan.LegacyProvider, plan.LegacyModel = plan.LegacyFallbackProvider, plan.LegacyFallbackModel
-		plan.LegacyFallbackProvider, plan.LegacyFallbackModel = "", ""
+	if len(plan.Candidates) > 0 {
 		return nil
 	}
 	return callerDenied(fmt.Sprintf("API key %q is not allowed to use any backend resolved for model %q (resolved: %s; allowed: %s)",

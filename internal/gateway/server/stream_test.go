@@ -82,7 +82,7 @@ func setupStreamServer(t *testing.T, a, b streamScript, mutate func(pa, pb *prov
 	if mutate != nil {
 		mutate(pa, pb)
 	}
-	srv := New(provider.NewRegistryWithProviders(client, pa, pb), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, pa, pb), gdb, nil)
 	srv.Stream = &StreamPolicy{
 		KeepaliveAfter: 150 * time.Millisecond, KeepaliveEvery: 150 * time.Millisecond,
 		AnthropicPingEvery: time.Minute, HoldMax: 3 * time.Second, HoldMaxBytes: 1 << 20,

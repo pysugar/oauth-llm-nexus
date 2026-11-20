@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
@@ -37,7 +38,6 @@ type Server struct {
 	Metrics   *Metrics
 	DB        *gorm.DB
 	Monitor   *monitor.ProxyMonitor
-	Legacy    LegacyHandlers
 
 	// Stream overrides DefaultStreamPolicy (tests shrink the timers).
 	Stream *StreamPolicy
@@ -59,11 +59,10 @@ type Server struct {
 	overridesMu sync.Mutex // serializes read-modify-write of persisted provider overrides
 }
 
-// New creates a gateway Server initialized with reg, database, proxy monitor, and legacy OAuth delegates.
-func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor, legacy LegacyHandlers) *Server {
+// New creates a gateway Server initialized with the provider registry, database and proxy monitor.
+func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *Server {
 	cd := router.NewCooldown()
-	rtr := router.New(reg, cd, database)
-	rtr.LegacyAvailable = legacy.Available
+	rtr := router.New(reg, cd)
 	return &Server{
 		Registry:  reg,
 		Router:    rtr,
@@ -72,7 +71,6 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor, le
 		Metrics:   NewMetrics(),
 		DB:        database,
 		Monitor:   pm,
-		Legacy:    legacy,
 	}
 }
 
@@ -109,9 +107,19 @@ func (s *Server) HandleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	case "streamGenerateContent":
 		s.handleInference(w, r, ir.ProtoGemini, modelID, true, true)
 	default:
-		// Non-generation actions (countTokens, embedContent, batchEmbedContents, etc.):
-		// forward via configured gateway Gemini provider first (supports custom base URL & key ring),
-		// falling back to the legacy Gemini AI Studio proxy if initialized. Both always reach Gemini.
+		// Native auxiliary actions use the registered Gemini API key ring.
+		if modelID == "" || action == "" {
+			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(400, "invalid_action", "a model and Gemini action are required"))
+			return
+		}
+		if id := strings.TrimSpace(r.Header.Get("X-Nexus-Provider")); id != "" && (!s.Registry.Has(id) || !strings.EqualFold(id, "gemini")) {
+			status, code := http.StatusBadRequest, "unsupported_action"
+			if !s.Registry.Has(id) {
+				status, code = http.StatusNotFound, "unknown_provider"
+			}
+			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(status, code, "native Gemini actions require the gemini provider"))
+			return
+		}
 		if ge := checkCallerDirect(clientkey.FromContext(r.Context()), "gemini", modelID); ge != nil {
 			s.recordError(r, "", modelID, ge.HTTPStatus, 0, ge.Message) // denied before any upstream: not a provider error
 			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
@@ -120,12 +128,8 @@ func (s *Server) HandleGeminiModels(w http.ResponseWriter, r *http.Request) {
 		if s.forwardGeminiProviderAction(w, r, modelID, action) {
 			return
 		}
-		if s.Legacy.GeminiAIStudio != nil {
-			s.Legacy.GeminiAIStudio.ServeHTTP(w, r)
-			return
-		}
 		s.writeError(w, codecs.MustFor(ir.ProtoGemini),
-			ir.NewError(501, "unsupported_action", "unsupported Gemini model action: "+action))
+			ir.NewError(503, "provider_unavailable", "the Gemini API provider is unavailable"))
 	}
 }
 
@@ -133,16 +137,13 @@ func sanitizeUpstreamQuery(rawQuery string) string {
 	if strings.TrimSpace(rawQuery) == "" {
 		return ""
 	}
-	q, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return rawQuery
-	}
+	q, _ := url.ParseQuery(rawQuery)
 	q.Del("key")
 	return q.Encode()
 }
 
 func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Request, modelID, action string) bool {
-	if s.Registry == nil || modelID == "" || action == "" {
+	if s.Registry == nil || modelID == "" || (action == "" && r.Method != http.MethodGet) {
 		return false
 	}
 	p, ok := s.Registry.Get("gemini")
@@ -158,7 +159,10 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(400, "read_body_failed", err.Error()))
 		return true
 	}
-	targetURL := base + "/models/" + url.PathEscape(modelID) + ":" + url.PathEscape(action)
+	targetURL := base + "/models/" + url.PathEscape(modelID)
+	if action != "" {
+		targetURL += ":" + url.PathEscape(action)
+	}
 	if cleanQuery := sanitizeUpstreamQuery(r.URL.RawQuery); cleanQuery != "" {
 		targetURL += "?" + cleanQuery
 	}
@@ -173,6 +177,9 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		key = p.Keys.Acquire()
 	}
 
+	if key == "" && !p.NoKey && (p.Keys == nil || !p.Keys.IsNoKey()) {
+		return false
+	}
 	for keyTry := 0; keyTry < maxKeys; keyTry++ {
 		if key != "" {
 			tried[key] = true
@@ -249,7 +256,7 @@ func (s *Server) handleInference(
 	}
 
 	// Privacy masking runs on the client-protocol body before anything parses or forwards it, so
-	// passthrough, translation and legacy delegation all see the masked body (fail closed).
+	// passthrough and translation see the masked body (fail closed).
 	plainBody := rawBody
 	maskedBody, hits, ge := s.maskBody(rawBody)
 	if ge != nil {
@@ -272,13 +279,12 @@ func (s *Server) handleInference(
 	}
 	ci.Session = sessionID(r, irReq)
 
-	// Client key allowlists: the model alias is checked before routing, providers (including
-	// legacy OAuth delegation targets) are filtered from the resolved plan before any upstream call.
+	// Client key allowlists: the model alias is checked before routing, providers are filtered from the resolved plan before any upstream call.
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
 	ge = checkCallerModel(caller, irReq.Model)
 	if ge == nil {
-		plan, ge = s.Router.Resolve(r.Context(), irReq.Model, r.Header.Get("X-Nexus-Provider"))
+		plan, ge = resolveRequestPlan(r, irReq.Model, s.Router.Resolve)
 	}
 	if ge == nil {
 		ge = applyCallerPolicy(caller, plan)
@@ -296,21 +302,6 @@ func (s *Server) handleInference(
 		return
 	}
 
-	// Delegate to legacy OAuth handlers when resolved to google/codex/vertex.
-	if plan.LegacyProvider != "" {
-		r.Body = io.NopCloser(bytes.NewReader(rawBody))
-		if s.delegateLegacy(w, r, clientProto, plan) {
-			s.recordSuccess(r, plan.LegacyProvider, irReq.Model, http.StatusOK, time.Since(startTime), ir.Usage{})
-			return
-		}
-		errMsg := ir.NewError(503, "legacy_provider_unavailable",
-			"legacy OAuth provider "+plan.LegacyProvider+" is unavailable for protocol "+string(clientProto))
-		s.recordError(r, plan.LegacyProvider, irReq.Model, errMsg.HTTPStatus, time.Since(startTime), errMsg.Message)
-		s.logMonitorError(r, clientProto, irReq.Model, plan.LegacyProvider, rawBody, errMsg.HTTPStatus, startTime, errMsg.Message)
-		s.writeError(w, clientCodec, errMsg)
-		return
-	}
-
 	// Execute ordered gateway candidate attempts with pre-commit key rotation & failover.
 	// Streaming clients share one clientStream across failover candidates so keepalives can be
 	// sent while attempts are held, and a later candidate can stream into the same response.
@@ -319,21 +310,6 @@ func (s *Server) handleInference(
 	}
 	result, ge := s.executePlan(w, r, clientProto, clientCodec, irReq, rawBody, plain, plan, startTime)
 	if ge != nil {
-		// Fall back to legacy OAuth if all gateway candidates failed and a legacy candidate follows.
-		if cs, ok := w.(*clientStream); ok && cs.headersSent {
-			// Headers (keepalives) are out: a legacy handler cannot write its own response.
-		} else if plan.LegacyFallbackProvider != "" {
-			r.Body = io.NopCloser(bytes.NewReader(rawBody))
-			fallbackPlan := &router.Plan{
-				ClientModel:    plan.ClientModel,
-				LegacyProvider: plan.LegacyFallbackProvider,
-				LegacyModel:    plan.LegacyFallbackModel,
-			}
-			if s.delegateLegacy(w, r, clientProto, fallbackPlan) {
-				s.recordSuccess(r, plan.LegacyFallbackProvider, irReq.Model, http.StatusOK, time.Since(startTime), ir.Usage{})
-				return
-			}
-		}
 		ge = explainEmptyReply(ge, irReq)
 		s.recordError(r, result.ProviderID, irReq.Model, ge.HTTPStatus, time.Since(startTime), ge.Message)
 		s.logMonitorError(r, clientProto, irReq.Model, result.ProviderID, rawBody, ge.HTTPStatus, startTime, ge.Message)
@@ -379,7 +355,6 @@ func readBodyLimited(rc io.ReadCloser, limit int64) ([]byte, error) {
 
 func parseGeminiModelsPath(method, path string) (model string, action string, isList bool, isGetModel bool) {
 	trimmed := strings.TrimPrefix(path, "/v1beta")
-	trimmed = strings.TrimPrefix(trimmed, "/genai/v1beta")
 	for strings.HasPrefix(trimmed, "/models") {
 		next := strings.TrimPrefix(trimmed, "/models")
 		if next == "" || next == "/" || strings.HasPrefix(next, "/") {
@@ -408,23 +383,27 @@ func parseGeminiModelsPath(method, path string) (model string, action string, is
 }
 
 func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, modelID string) {
-	for _, p := range s.Registry.Available() {
-		models := s.Registry.Catalog().EnsureFresh(r.Context(), p)
-		for _, m := range models {
-			if m.ID == modelID {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"name":        "models/" + m.ID,
-					"displayName": m.ID,
-					"provider":    p.ID,
-				})
+	ctx := r.Context()
+	caller := clientkey.FromContext(ctx)
+	if ge := checkCallerModel(caller, modelID); ge != nil {
+		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
+		return
+	}
+	for _, m := range s.collectModels(ctx, false) {
+		if m.ID == modelID {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"name": "models/" + m.ID, "displayName": m.ID, "provider": m.Provider, "supportedGenerationMethods": m.geminiMethods()})
+			return
+		}
+	}
+	// The chat catalog omits embedding models. Preserve their official metadata for Gemini SDKs.
+	routes := db.GetModelCandidates(modelID)
+	if _, useCatalog := s.Router.ConfiguredRoutes(routes, db.GetModelPolicy(modelID)); useCatalog && caller.AllowsProvider("gemini") {
+		if p, ok := s.Registry.Get("gemini"); ok && p.Available() {
+			if _, exact, _ := s.Registry.Catalog().MatchEmbeddingModel(ctx, p, modelID); exact && s.forwardGeminiProviderAction(w, r, modelID, "") {
 				return
 			}
 		}
-	}
-	if s.Legacy.GeminiAIStudio != nil {
-		s.Legacy.GeminiAIStudio.ServeHTTP(w, r)
-		return
 	}
 	s.writeError(w, codecs.MustFor(ir.ProtoGemini),
 		ir.NewError(404, "model_not_found", "model "+modelID+" not found"))

@@ -2,63 +2,14 @@ package handlers
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/pysugar/oauth-llm-nexus/internal/providers/catalog"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
-
-// fakeGenericCompatForwarder implements genericCompatForwarder for tests.
-type fakeGenericCompatForwarder struct {
-	capturedSubpath string
-	resp            *http.Response
-	err             error
-}
-
-func (f *fakeGenericCompatForwarder) ForwardRequest(
-	_ context.Context,
-	_ string,
-	subpath string,
-	_ url.Values,
-	_ http.Header,
-	_ []byte,
-) (*http.Response, error) {
-	f.capturedSubpath = subpath
-	return f.resp, f.err
-}
-
-func setupGenericCompatCatalogForTest(t *testing.T) {
-	t.Helper()
-	catalog.ResetForTest()
-	t.Cleanup(catalog.ResetForTest)
-
-	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "openai_compat_providers.yaml")
-	cfg := `providers:
-  - id: openrouter
-    enabled: true
-    base_url: https://openrouter.ai/api/v1
-    auth_mode: bearer
-    model_scope: all_models
-    capabilities: [openai.chat, anthropic.messages]
-`
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-	t.Setenv("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE", cfgPath)
-	t.Setenv("NEXUS_OPENROUTER_API_KEY", "or-test-key")
-	if err := catalog.InitFromEnvAndConfig(); err != nil {
-		t.Fatalf("init catalog: %v", err)
-	}
-}
 
 func makeGenericRequest(method, path, provider string, body string) *http.Request {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -68,108 +19,84 @@ func makeGenericRequest(method, path, provider string, body string) *http.Reques
 	return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 }
 
-func TestGenericCompatProxy_ChatCompletions(t *testing.T) {
-	setupGenericCompatCatalogForTest(t)
-
-	fake := &fakeGenericCompatForwarder{
-		resp: &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"id":"1","choices":[{"message":{"role":"assistant","content":"hi"}}]}`)),
-		},
+func TestGenericCompatProxyUsesLiveRegistry(t *testing.T) {
+	var calls int
+	var wantPath, wantKey string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != wantPath || r.Header.Get("Authorization") != "Bearer "+wantKey ||
+			r.Header.Get("X-Api-Key") != "" || r.Header.Get("X-Goog-Api-Key") != "" ||
+			r.URL.Query().Has("key") || r.URL.Query().Get("mode") != "test" {
+			t.Error("upstream path, credentials or query did not match the registered configuration")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer up.Close()
+	p := &provider.Provider{ID: "custom", Enabled: true, Endpoints: provider.Endpoints{OpenAIChat: up.URL + "/api/v1"}, Keys: provider.NewKeyRing(false, "mock-first")}
+	reg := provider.NewRegistryWithProviders(up.Client(), p)
+	handler := GenericCompatProxyHandlerWithMonitor(reg, nil)
+	request := func(id, path string, want int) {
+		t.Helper()
+		req := makeGenericRequest(http.MethodPost, "/"+id+path+"?key=gateway-test&mode=test", id, "{}")
+		req.Header.Set("X-Api-Key", "gateway-test")
+		req.Header.Set("X-Goog-Api-Key", "gateway-test")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s %s: got %d want %d", id, path, rec.Code, want)
+		}
 	}
-	origFactory := newGenericCompatForwarder
-	newGenericCompatForwarder = func(_ catalog.ProviderInfo, _ string, _ time.Duration) genericCompatForwarder {
-		return fake
+	wantPath, wantKey = "/api/v1/chat/completions", "mock-first"
+	request("custom", "/v1/chat/completions", 200)
+	off := false
+	if _, err := p.ApplyRuntimePatch(&off, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { newGenericCompatForwarder = origFactory })
-
-	req := makeGenericRequest(http.MethodPost, "/openrouter/v1/chat/completions", "openrouter",
-		`{"model":"openai/gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`)
-	rec := httptest.NewRecorder()
-	GenericCompatProxyHandler().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	request("custom", "/v1/messages", 503)
+	request("google", "/v1/messages", 404)
+	on := true
+	p.Keys.RemoveByMasked(p.Keys.MaskedKeys()[0])
+	if _, err := p.ApplyRuntimePatch(&on, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
 	}
-	if fake.capturedSubpath != "/v1/chat/completions" {
-		t.Fatalf("expected subpath /v1/chat/completions, got %q", fake.capturedSubpath)
+	request("custom", "/v1/messages", 503)
+	if _, err := p.ApplyRuntimePatch(nil, nil, nil, nil, "mock-second"); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestGenericCompatProxy_AnthropicMessages(t *testing.T) {
-	setupGenericCompatCatalogForTest(t)
-
-	fake := &fakeGenericCompatForwarder{
-		resp: &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"text","text":"hi"}]}`)),
-		},
-	}
-	origFactory := newGenericCompatForwarder
-	newGenericCompatForwarder = func(_ catalog.ProviderInfo, _ string, _ time.Duration) genericCompatForwarder {
-		return fake
-	}
-	t.Cleanup(func() { newGenericCompatForwarder = origFactory })
-
-	req := makeGenericRequest(http.MethodPost, "/openrouter/v1/messages", "openrouter",
-		`{"model":"claude-3-5-sonnet","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
-	rec := httptest.NewRecorder()
-	GenericCompatProxyHandler().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-	}
-	if fake.capturedSubpath != "/v1/messages" {
-		t.Fatalf("expected subpath /v1/messages, got %q", fake.capturedSubpath)
+	wantPath, wantKey = "/api/v1/messages", "mock-second"
+	request("custom", "/v1/messages", 200)
+	if calls != 2 {
+		t.Errorf("got %d upstream requests", calls)
 	}
 }
 
-func TestGenericCompatProxy_UnknownProvider(t *testing.T) {
-	catalog.ResetForTest()
-	t.Cleanup(catalog.ResetForTest)
-
-	req := makeGenericRequest(http.MethodPost, "/unknown/v1/chat/completions", "unknown",
-		`{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`)
-	rec := httptest.NewRecorder()
-	GenericCompatProxyHandler().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422, got %d body=%s", rec.Code, rec.Body.String())
+func TestRegisteredVertexPublisher(t *testing.T) {
+	var calls int
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/v1/publishers/google/models/sample:countTokens" || r.Header.Get("x-goog-api-key") != "vertex-fixture" || r.URL.Query().Has("key") {
+			t.Error("unexpected Vertex forwarding configuration")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer up.Close()
+	p := &provider.Provider{ID: "vertex", Enabled: true, Endpoints: provider.Endpoints{Gemini: up.URL + "/v1/publishers/google"}, AuthMode: "x-goog-api-key", Keys: provider.NewKeyRing(false, "vertex-fixture")}
+	handler := VertexPublisherProxyHandler(provider.NewRegistryWithProviders(up.Client(), p))
+	call := func(want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/publishers/google/models/sample:countTokens?key=gateway-test", strings.NewReader("{}")))
+		if rec.Code != want {
+			t.Fatalf("got %d want %d", rec.Code, want)
+		}
 	}
-}
-
-func TestGenericCompatProxy_ProviderRuntimeDisabled(t *testing.T) {
-	catalog.ResetForTest()
-	t.Cleanup(catalog.ResetForTest)
-
-	tmpDir := t.TempDir()
-	cfgPath := filepath.Join(tmpDir, "openai_compat_providers.yaml")
-	// openrouter enabled but no API key → RuntimeEnabled=false
-	cfg := `providers:
-  - id: openrouter
-    enabled: true
-    base_url: https://openrouter.ai/api/v1
-    auth_mode: bearer
-    model_scope: all_models
-    capabilities: [openai.chat]
-`
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
+	call(200)
+	off := false
+	if _, err := p.ApplyRuntimePatch(&off, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("NEXUS_OPENAI_COMPAT_PROVIDERS_FILE", cfgPath)
-	// Intentionally NOT setting NEXUS_OPENROUTER_API_KEY
-	if err := catalog.InitFromEnvAndConfig(); err != nil {
-		t.Fatalf("init catalog: %v", err)
-	}
-
-	req := makeGenericRequest(http.MethodPost, "/openrouter/v1/chat/completions", "openrouter",
-		`{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`)
-	rec := httptest.NewRecorder()
-	GenericCompatProxyHandler().ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503, got %d body=%s", rec.Code, rec.Body.String())
+	call(503)
+	if calls != 1 {
+		t.Fatal("disabled provider received a request")
 	}
 }

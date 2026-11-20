@@ -6,22 +6,35 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 )
 
+const (
+	testTimeout                = 45 * time.Second
+	testEmbeddings ir.Protocol = "embeddings"
+	testRerank     ir.Protocol = "rerank"
+)
+
 type gatewayTestRequest struct {
-	Protocol string `json:"protocol"`
-	Model    string `json:"model"`
-	Provider string `json:"provider,omitempty"`
-	Prompt   string `json:"prompt,omitempty"`
-	Stream   bool   `json:"stream,omitempty"`
-	Tools    bool   `json:"tools,omitempty"`
+	Native           bool   `json:"native,omitempty"`
+	ExpectedProvider string `json:"expected_provider,omitempty"`
+	ExpectedModel    string `json:"expected_model,omitempty"`
+	Protocol         string `json:"protocol"`
+	Model            string `json:"model"`
+	Provider         string `json:"provider,omitempty"`
+	Prompt           string `json:"prompt,omitempty"`
+	Stream           bool   `json:"stream,omitempty"`
+	Tools            bool   `json:"tools,omitempty"`
 }
 
 type gatewayTestResponse struct {
+	Kind              string `json:"kind,omitempty"`
+	Code              string `json:"code,omitempty"`
 	OK                bool   `json:"ok"`
 	Protocol          string `json:"protocol"`
 	Path              string `json:"path"`
@@ -75,6 +88,32 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	plan, ge := s.modelTestPlan(ctx, req.Model, req.Provider, req.Native)
+	res := gatewayTestResponse{Model: req.Model, RequestedProvider: req.Provider, Protocol: string(proto)}
+	if ge != nil {
+		res.Code, res.StatusCode, res.Error = ge.Code, ge.HTTPStatus, ge.Message
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	res.Kind, res.Provider, res.UpstreamModel = string(plan.Kind), plan.Provider, plan.UpstreamModel
+	if (req.ExpectedProvider != "" && req.ExpectedProvider != plan.Provider) || (req.ExpectedModel != "" && req.ExpectedModel != plan.UpstreamModel) {
+		res.Code, res.StatusCode, res.Error = "test_target_changed", 409, "the test target changed; select the model again"
+		writeJSON(w, http.StatusConflict, res)
+		return
+	}
+	if proto == "" && len(plan.Profiles) > 0 {
+		proto = ir.Protocol(plan.Profiles[0])
+	}
+	res.Protocol = string(proto)
+	aux := proto == testEmbeddings || proto == testRerank
+	if !slices.Contains(plan.Profiles, string(proto)) || (aux && (req.Stream || req.Tools)) {
+		res.Code, res.StatusCode, res.Error = "not_applicable", 422, "the selected test or mode does not apply to this model"
+		writeJSON(w, http.StatusUnprocessableEntity, res)
+		return
+	}
+
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
 		if req.Tools {
@@ -84,14 +123,13 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	path, payload, err := buildTestPayload(proto, req.Model, prompt, req.Stream, req.Tools)
+	path, payload, err := buildTestPayload(proto, plan, prompt, req.Stream, req.Tools)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-	defer cancel()
+	ctx = context.WithValue(ctx, probeTargetKey{}, plan)
 
 	subReq := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload)).WithContext(ctx)
 	subReq.Header.Set("Content-Type", "application/json")
@@ -105,6 +143,10 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 	rec := httptest.NewRecorder()
 	start := time.Now()
 	switch proto {
+	case testEmbeddings:
+		s.HandleOpenAIEmbeddings(rec, subReq)
+	case testRerank:
+		s.HandleRerank(rec, subReq)
 	case ir.ProtoOpenAIChat:
 		s.HandleOpenAIChat(rec, subReq)
 	case ir.ProtoOpenAIResp:
@@ -117,7 +159,8 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 	durMS := time.Since(start).Milliseconds()
 
 	rawBody := rec.Body.Bytes()
-	res := gatewayTestResponse{
+	res = gatewayTestResponse{
+		Kind:              string(plan.Kind),
 		OK:                rec.Code >= 200 && rec.Code < 300,
 		Protocol:          string(proto),
 		Path:              path,
@@ -133,7 +176,13 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 		Snippet:           truncateText(strings.TrimSpace(string(rawBody)), 4096),
 	}
 
-	extractGatewayTestDetails(proto, rawBody, &res)
+	if res.Provider == "" {
+		res.Provider = plan.Provider
+	}
+	if res.UpstreamModel == "" {
+		res.UpstreamModel = plan.UpstreamModel
+	}
+	checkTestResponse(proto, rawBody, req.Stream, req.Tools, &res)
 	if res.OK {
 		if res.Provider != "" {
 			res.Summary = "HTTP " + itoa(res.StatusCode) + " via " + res.Provider
@@ -153,7 +202,13 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 
 func normalizeTestProtocol(raw string) (ir.Protocol, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "openai-chat", "openai_chat", "chat", "openai":
+	case "", "auto":
+		return "", nil
+	case "embeddings", "embedding":
+		return testEmbeddings, nil
+	case "rerank":
+		return testRerank, nil
+	case "openai-chat", "openai_chat", "chat", "openai":
 		return ir.ProtoOpenAIChat, nil
 	case "openai-responses", "openai_responses", "responses":
 		return ir.ProtoOpenAIResp, nil
@@ -166,7 +221,8 @@ func normalizeTestProtocol(raw string) (ir.Protocol, error) {
 	}
 }
 
-func buildTestPayload(proto ir.Protocol, model, prompt string, stream, withTools bool) (string, []byte, error) {
+func buildTestPayload(proto ir.Protocol, plan *modelTestPlan, prompt string, stream, withTools bool) (string, []byte, error) {
+	model := plan.Model
 	toolParams := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -176,6 +232,16 @@ func buildTestPayload(proto ir.Protocol, model, prompt string, stream, withTools
 	}
 
 	switch proto {
+	case testEmbeddings:
+		b, err := json.Marshal(map[string]any{"model": model, "input": []string{"An apple is a fruit.", "A bicycle has two wheels."}, "input_type": "query"})
+		return "/v1/embeddings", b, err
+	case testRerank:
+		limit := "top_n"
+		if plan.candidate.Provider.Preset == "voyage" || plan.Provider == "voyage" {
+			limit = "top_k"
+		}
+		b, err := json.Marshal(map[string]any{limit: 2, "model": model, "query": "What is the capital of France?", "documents": []string{"Bicycles have two wheels.", "Paris is the capital of France."}})
+		return "/v1/rerank", b, err
 	case ir.ProtoOpenAIChat:
 		body := map[string]any{
 			"model":      model,
@@ -252,181 +318,10 @@ func buildTestPayload(proto ir.Protocol, model, prompt string, stream, withTools
 			}}
 		}
 		b, err := json.Marshal(body)
-		return "/v1beta/models/" + model + ":" + action, b, err
+		return "/v1beta/models/" + url.PathEscape(model) + ":" + action, b, err
 
 	default:
 		return "", nil, ir.NewError(400, "unsupported_protocol", "unsupported protocol")
-	}
-}
-
-func extractGatewayTestDetails(proto ir.Protocol, rawBody []byte, res *gatewayTestResponse) {
-	var m map[string]any
-	if json.Unmarshal(rawBody, &m) != nil || m == nil {
-		if res.OK {
-			if sseText := extractSSEText(rawBody); sseText != "" {
-				res.Text = truncateText(sseText, 240)
-				return
-			}
-		}
-		if !res.OK && res.Error == "" {
-			res.Error = truncateText(strings.TrimSpace(string(rawBody)), 240)
-		}
-		return
-	}
-
-	if errObj, ok := m["error"].(map[string]any); ok {
-		if msg, ok := errObj["message"].(string); ok && msg != "" {
-			res.Error = truncateText(msg, 240)
-		}
-	}
-	if res.Error == "" {
-		if msg, ok := m["message"].(string); ok && !res.OK {
-			res.Error = truncateText(msg, 240)
-		}
-	}
-	if u, ok := m["usage"]; ok {
-		res.Usage = u
-	} else if u, ok := m["usageMetadata"]; ok {
-		res.Usage = u
-	}
-
-	switch proto {
-	case ir.ProtoOpenAIChat:
-		if choices, ok := m["choices"].([]any); ok && len(choices) > 0 {
-			if c0, ok := choices[0].(map[string]any); ok {
-				if fr, ok := c0["finish_reason"].(string); ok {
-					res.FinishReason = fr
-				}
-				if msg, ok := c0["message"].(map[string]any); ok {
-					var parts []string
-					if content, ok := msg["content"].(string); ok && content != "" {
-						parts = append(parts, content)
-					} else if rc, ok := msg["reasoning_content"].(string); ok && rc != "" {
-						parts = append(parts, rc)
-					}
-					if tcs, ok := msg["tool_calls"].([]any); ok {
-						for _, rawTC := range tcs {
-							if tc, ok := rawTC.(map[string]any); ok {
-								if fn, ok := tc["function"].(map[string]any); ok {
-									name, _ := fn["name"].(string)
-									args, _ := fn["arguments"].(string)
-									parts = append(parts, "[tool_call: "+name+"("+args+")]")
-								}
-							}
-						}
-					}
-					if len(parts) > 0 {
-						res.Text = truncateText(strings.Join(parts, " "), 320)
-					}
-				}
-			}
-		}
-
-	case ir.ProtoOpenAIResp:
-		if st, ok := m["status"].(string); ok {
-			res.FinishReason = st
-		}
-		if ot, ok := m["output_text"].(string); ok && ot != "" {
-			res.Text = truncateText(ot, 240)
-			return
-		}
-		if out, ok := m["output"].([]any); ok {
-			var parts []string
-			for _, item := range out {
-				obj, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if objType, _ := obj["type"].(string); objType == "function_call" {
-					name, _ := obj["name"].(string)
-					args, _ := obj["arguments"].(string)
-					parts = append(parts, "[tool_call: "+name+"("+args+")]")
-					continue
-				}
-				if content, ok := obj["content"].([]any); ok {
-					for _, c := range content {
-						cm, ok := c.(map[string]any)
-						if !ok {
-							continue
-						}
-						if t, ok := cm["text"].(string); ok && t != "" {
-							parts = append(parts, t)
-						}
-					}
-				}
-			}
-			if len(parts) > 0 {
-				res.Text = truncateText(strings.Join(parts, " "), 320)
-			}
-		}
-
-	case ir.ProtoAnthropic:
-		if sr, ok := m["stop_reason"].(string); ok {
-			res.FinishReason = sr
-		}
-		if content, ok := m["content"].([]any); ok {
-			var parts []string
-			for _, item := range content {
-				cm, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if cmType, _ := cm["type"].(string); cmType == "tool_use" {
-					name, _ := cm["name"].(string)
-					inputJSON, _ := json.Marshal(cm["input"])
-					parts = append(parts, "[tool_use: "+name+"("+string(inputJSON)+")]")
-					continue
-				}
-				if t, ok := cm["text"].(string); ok && t != "" {
-					parts = append(parts, t)
-				} else if th, ok := cm["thinking"].(string); ok && th != "" && len(parts) == 0 {
-					parts = append(parts, th)
-				}
-			}
-			if len(parts) > 0 {
-				res.Text = truncateText(strings.Join(parts, " "), 320)
-			}
-		}
-
-	case ir.ProtoGemini:
-		if cands, ok := m["candidates"].([]any); ok && len(cands) > 0 {
-			if c0, ok := cands[0].(map[string]any); ok {
-				if fr, ok := c0["finishReason"].(string); ok {
-					res.FinishReason = fr
-				}
-				if content, ok := c0["content"].(map[string]any); ok {
-					if parts, ok := content["parts"].([]any); ok {
-						var texts []string
-						var thoughts []string
-						for _, p := range parts {
-							pm, ok := p.(map[string]any)
-							if !ok {
-								continue
-							}
-							if fc, ok := pm["functionCall"].(map[string]any); ok {
-								name, _ := fc["name"].(string)
-								argsJSON, _ := json.Marshal(fc["args"])
-								texts = append(texts, "[functionCall: "+name+"("+string(argsJSON)+")]")
-								continue
-							}
-							if t, ok := pm["text"].(string); ok && t != "" {
-								if isThought, _ := pm["thought"].(bool); isThought {
-									thoughts = append(thoughts, t)
-								} else {
-									texts = append(texts, t)
-								}
-							}
-						}
-						if len(texts) == 0 && len(thoughts) > 0 {
-							texts = thoughts
-						}
-						if len(texts) > 0 {
-							res.Text = truncateText(strings.Join(texts, " "), 320)
-						}
-					}
-				}
-			}
-		}
 	}
 }
 
@@ -436,106 +331,6 @@ func truncateText(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
-}
-
-func extractSSEText(raw []byte) string {
-	var out strings.Builder
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if payload == "" || payload == "[DONE]" {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal([]byte(payload), &m) != nil {
-			continue
-		}
-		// Chat completions SSE delta
-		if choices, ok := m["choices"].([]any); ok && len(choices) > 0 {
-			if c0, ok := choices[0].(map[string]any); ok {
-				if delta, ok := c0["delta"].(map[string]any); ok {
-					if content, ok := delta["content"].(string); ok {
-						out.WriteString(content)
-					}
-					if tcs, ok := delta["tool_calls"].([]any); ok {
-						for _, rawTC := range tcs {
-							if tc, ok := rawTC.(map[string]any); ok {
-								if fn, ok := tc["function"].(map[string]any); ok {
-									if name, _ := fn["name"].(string); name != "" {
-										out.WriteString("[tool_call: " + name + "] ")
-									}
-									if args, _ := fn["arguments"].(string); args != "" {
-										out.WriteString(args)
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-		// Responses SSE delta
-		if t, _ := m["type"].(string); t == "response.output_text.delta" {
-			if delta, ok := m["delta"].(string); ok {
-				out.WriteString(delta)
-			}
-		} else if t == "response.output_item.added" {
-			if item, ok := m["item"].(map[string]any); ok && item["type"] == "function_call" {
-				if name, _ := item["name"].(string); name != "" {
-					out.WriteString("[tool_call: " + name + "] ")
-				}
-			}
-		} else if t == "response.function_call_arguments.delta" {
-			if delta, ok := m["delta"].(string); ok {
-				out.WriteString(delta)
-			}
-		}
-		// Anthropic SSE delta
-		if t, _ := m["type"].(string); t == "content_block_delta" {
-			if delta, ok := m["delta"].(map[string]any); ok {
-				if text, ok := delta["text"].(string); ok {
-					out.WriteString(text)
-				}
-				if pjson, ok := delta["partial_json"].(string); ok {
-					out.WriteString(pjson)
-				}
-			}
-		} else if t == "content_block_start" {
-			if cb, ok := m["content_block"].(map[string]any); ok && cb["type"] == "tool_use" {
-				if name, _ := cb["name"].(string); name != "" {
-					out.WriteString("[tool_use: " + name + "] ")
-				}
-			}
-		}
-		// Gemini SSE chunk
-		if cands, ok := m["candidates"].([]any); ok && len(cands) > 0 {
-			if c0, ok := cands[0].(map[string]any); ok {
-				if content, ok := c0["content"].(map[string]any); ok {
-					if parts, ok := content["parts"].([]any); ok {
-						for _, p := range parts {
-							pm, ok := p.(map[string]any)
-							if !ok {
-								continue
-							}
-							if fc, ok := pm["functionCall"].(map[string]any); ok {
-								name, _ := fc["name"].(string)
-								argsJSON, _ := json.Marshal(fc["args"])
-								out.WriteString("[functionCall: " + name + "(" + string(argsJSON) + ")] ")
-								continue
-							}
-							if text, ok := pm["text"].(string); ok && text != "" {
-								out.WriteString(text)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	return out.String()
 }
 
 func itoa(n int) string {

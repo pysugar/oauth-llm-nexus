@@ -23,11 +23,6 @@ services:
       # If container creates it as root, fix with: sudo chown -R $(id -u):$(id -g) ~/.oauth-llm-nexus
       - ~/.oauth-llm-nexus:/home/nexus
       
-      # Optional: Map entire home directory for Config Inspector support
-      # This allows the container to access your local IDE configs (.cursor/, .zed/, etc.)
-      # Uncomment the line below and comment out the line above to enable:
-      # - ~/:/home/nexus
-      
       # Optional: Custom model routes
       # - ./config/model_routes.yaml:/etc/nexus/model_routes.yaml:ro
     environment:

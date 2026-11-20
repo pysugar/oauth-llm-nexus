@@ -47,7 +47,7 @@ func TestRerankAndVoyageEmbeddings(t *testing.T) {
 		Quirks:       codec.Quirks{EmbeddingInputType: true},
 		Keys:         provider.NewKeyRing(false, "voy-key"),
 	}
-	srv := New(provider.NewRegistryWithProviders(client, voy), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, voy), gdb, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(`{"model":"rerank-2.5","query":"what eats seeds","documents":["a stone","a magpie"],"top_k":1}`))
 	rec := httptest.NewRecorder()

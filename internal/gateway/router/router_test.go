@@ -86,6 +86,11 @@ func newRouterTestDB(t *testing.T) *gorm.DB {
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	db.RefreshModelRouteCache(gdb)
 	return gdb
 }
@@ -94,7 +99,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
 	cd := NewCooldown()
-	r := New(reg, cd, gdb)
+	r := New(reg, cd)
 
 	// Explicit <provider>/<model> prefix handles nested slashes like openrouter/anthropic/claude.
 	plan, ge := r.Resolve(context.Background(), "openrouter/anthropic/claude-sonnet-4.5", "")
@@ -192,12 +197,12 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 		t.Fatalf("expected nvidia/nemotron-3.5-super-vl:free on openrouter, got %+v", plan.Candidates)
 	}
 
-	// Vendor-namespaced "google/gemma-4-31b-it" must route to nvidia catalog rather than legacy google OAuth.
+	// Preserve the upstream vendor namespace when only NVIDIA advertises the full model ID.
 	plan, ge = r.Resolve(context.Background(), "google/gemma-4-31b-it", "")
 	if ge != nil {
 		t.Fatalf("resolve google/gemma-4-31b-it failed: %v", ge)
 	}
-	if plan.LegacyProvider != "" || len(plan.Candidates) != 1 ||
+	if len(plan.Candidates) != 1 ||
 		plan.Candidates[0].Provider.ID != "nvidia" ||
 		plan.Candidates[0].UpstreamModel != "google/gemma-4-31b-it" {
 		t.Fatalf("expected google/gemma-4-31b-it on nvidia, got %+v", plan)
@@ -222,7 +227,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 		t.Fatalf("expected 410 to failover without cooldown: %+v", act)
 	}
 
-	// Seeded legacy google route should fall through to catalog gateway backend when google OAuth is unavailable.
+	// A stale failover binding can be served by a registered API catalog containing the same model.
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
 		ClientModel: "Gemma-4-31B-IT", TargetProvider: "google", TargetModel: "Gemma-4-31B-IT", Priority: 0, IsActive: true,
 	})
@@ -230,7 +235,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	if ge != nil {
 		t.Fatalf("expected inactive google route to fall through to amd catalog, got %v", ge)
 	}
-	if plan.LegacyProvider != "" || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "amd" {
+	if len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "amd" {
 		t.Fatalf("expected amd catalog candidate when google OAuth unavailable, got %+v", plan)
 	}
 }
@@ -282,9 +287,9 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 	}
 
 	// Verify bare canonical ID "gemma-4-31b-it" fans out to BOTH nvidia and amd with native IDs.
-	gdb := newRouterTestDB(t)
+	newRouterTestDB(t)
 	reg := newMockRegistry(t)
-	r := New(reg, NewCooldown(), gdb)
+	r := New(reg, NewCooldown())
 	plan, ge := r.Resolve(context.Background(), "gemma-4-31b-it", "")
 	if ge != nil {
 		t.Fatalf("canonical resolve failed: %v", ge)
@@ -293,5 +298,36 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 		plan.Candidates[0].Provider.ID != "nvidia" || plan.Candidates[0].UpstreamModel != "google/gemma-4-31b-it" ||
 		plan.Candidates[1].Provider.ID != "amd" || plan.Candidates[1].UpstreamModel != "Gemma-4-31B-IT" {
 		t.Fatalf("expected canonical fan-out to nvidia and amd native IDs, got %+v", plan.Candidates)
+	}
+}
+
+func TestPinnedUnavailablePrimary(t *testing.T) {
+	gdb := newRouterTestDB(t)
+	reg := newMockRegistry(t)
+	r := New(reg, NewCooldown())
+	for i, id := range []string{"openrouter", "amd"} {
+		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "shared-model", TargetProvider: id, TargetModel: "shared-model", Priority: i, IsActive: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SetModelPolicy(gdb, "shared-model", models.StrategyPinned); err != nil {
+		t.Fatal(err)
+	}
+	primary, _ := reg.Get("openrouter")
+	off := false
+	if _, err := primary.ApplyRuntimePatch(&off, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, resolve := range []func(context.Context, string, string) (*Plan, *ir.GatewayError){r.Resolve, r.ResolveEmbedding, r.ResolveRerank} {
+		if plan, ge := resolve(context.Background(), "shared-model", ""); plan != nil || ge == nil || ge.HTTPStatus != 503 {
+			t.Fatalf("unavailable pin resolved: plan=%v err=%v", plan, ge)
+		}
+	}
+	if err := db.SetModelPolicy(gdb, "shared-model", models.StrategyFailover); err != nil {
+		t.Fatal(err)
+	}
+	plan, ge := r.Resolve(context.Background(), "shared-model", "")
+	if ge != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "amd" {
+		t.Fatalf("failover: %+v %v", plan, ge)
 	}
 }

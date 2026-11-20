@@ -142,7 +142,7 @@ func setupEmbeddingServer(t *testing.T, capt *embedCapture) (*Server, *gorm.DB) 
 		Keys:      provider.NewKeyRing(false, "gem-key"),
 	}
 	reg := provider.NewRegistryWithProviders(client, oai, nv, gem)
-	return New(reg, gdb, nil, LegacyHandlers{}), gdb
+	return New(reg, gdb, nil), gdb
 }
 
 func postEmbeddings(t *testing.T, srv *Server, body string, header map[string]string) *httptest.ResponseRecorder {

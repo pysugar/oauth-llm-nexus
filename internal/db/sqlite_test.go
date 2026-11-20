@@ -5,6 +5,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
 )
 
@@ -23,10 +24,13 @@ func newTestDB(t *testing.T) *gorm.DB {
 func TestResolveModelWithProvider_DeterministicOrder(t *testing.T) {
 	db := newTestDB(t)
 
+	SetProviderRegistry(provider.NewRegistryWithProviders(nil, &provider.Provider{ID: "gemini"}, &provider.Provider{ID: "openai"}))
+	t.Cleanup(func() { SetProviderRegistry(nil) })
+
 	// First active row (id ASC) should win for duplicated client_model.
 	if err := db.Create(&models.ModelRoute{
 		ClientModel:    "gpt-4",
-		TargetProvider: "google",
+		TargetProvider: "gemini",
 		TargetModel:    "gemini-3-flash",
 		IsActive:       true,
 	}).Error; err != nil {
@@ -34,7 +38,7 @@ func TestResolveModelWithProvider_DeterministicOrder(t *testing.T) {
 	}
 	if err := db.Create(&models.ModelRoute{
 		ClientModel:    "gpt-4",
-		TargetProvider: "codex",
+		TargetProvider: "openai",
 		TargetModel:    "gpt-5.2",
 		IsActive:       true,
 	}).Error; err != nil {
@@ -44,12 +48,12 @@ func TestResolveModelWithProvider_DeterministicOrder(t *testing.T) {
 	loadModelRouteCache(db)
 
 	target, provider := ResolveModelWithProvider("gpt-4")
-	if provider != "google" || target != "gemini-3-flash" {
-		t.Fatalf("expected first-row google mapping, got provider=%s target=%s", provider, target)
+	if provider != "gemini" || target != "gemini-3-flash" {
+		t.Fatalf("expected first-row gemini mapping, got provider=%s target=%s", provider, target)
 	}
 }
 
-func TestResolveModelWithProviderForProtocol_RejectsIncompatibleProvider(t *testing.T) {
+func TestResolveModelWithProviderForProtocol_RejectsUnregisteredProvider(t *testing.T) {
 	db := newTestDB(t)
 	if err := db.Create(&models.ModelRoute{
 		ClientModel:    "gemini-3-flash-preview",
@@ -91,7 +95,7 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 		t.Fatalf("expected nvidia (priority 1) before deepseek (priority 10), got %+v", cands)
 	}
 
-	if err := SelectModelProvider(db, "deepseek-r1", "deepseek", ""); err != nil {
+	if err := SelectModelProvider(db, "deepseek-r1", "deepseek", "", ""); err != nil {
 		t.Fatalf("SelectModelProvider failed: %v", err)
 	}
 	cands = GetModelCandidates("deepseek-r1")
@@ -99,7 +103,7 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 		t.Fatalf("expected deepseek promoted to priority 0, got %+v", cands)
 	}
 
-	if err := SelectModelProvider(db, "deepseek-r1", "amd", "amd/deepseek-r1"); err != nil {
+	if err := SelectModelProvider(db, "deepseek-r1", "amd", "amd/deepseek-r1", ""); err != nil {
 		t.Fatalf("SelectModelProvider insert failed: %v", err)
 	}
 	cands = GetModelCandidates("deepseek-r1")

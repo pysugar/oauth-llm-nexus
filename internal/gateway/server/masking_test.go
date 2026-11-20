@@ -80,7 +80,7 @@ func setupMaskServer(t *testing.T, up *upstreamCapture, mutate func(*provider.Pr
 	if mutate != nil {
 		mutate(pa)
 	}
-	srv := New(provider.NewRegistryWithProviders(client, pa), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, pa), gdb, nil)
 	srv.Stream = &StreamPolicy{KeepaliveAfter: time.Second, KeepaliveEvery: time.Second,
 		AnthropicPingEvery: time.Minute, HoldMax: 3 * time.Second, HoldMaxBytes: 1 << 20}
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "a", TargetModel: "m", IsActive: true})

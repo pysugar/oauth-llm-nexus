@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -35,6 +37,7 @@ type adminProviderDTO struct {
 	Endpoints      provider.Endpoints         `json:"endpoints"`
 	Cooldown       *router.CooldownInfo       `json:"cooldown,omitempty"`
 	Stats          *ProviderMetricSnapshot    `json:"stats,omitempty"`
+	ModelEntries   []provider.ModelInfo       `json:"model_entries"`
 	ModelCount     int                        `json:"model_count"`
 	CatalogFetched string                     `json:"catalog_fetched_at,omitempty"`
 	CatalogError   string                     `json:"catalog_error,omitempty"`
@@ -46,18 +49,18 @@ type adminProviderDTO struct {
 }
 
 type adminCandidateDTO struct {
-	ID          uint                 `json:"id,omitempty"`
-	Provider    string               `json:"provider"`
-	TargetModel string               `json:"target_model"`
-	Priority    int                  `json:"priority"`
-	Source      string               `json:"source"`
-	MatchKind   string               `json:"match_kind,omitempty"`
-	Available   bool                 `json:"available"`
-	Legacy      bool                 `json:"legacy,omitempty"`
-	FreeOnly    bool                 `json:"free_only,omitempty"`
-	Native      []string             `json:"native,omitempty"`
-	LatencyMS   int64                `json:"latency_ms,omitempty"`
-	Cooldown    *router.CooldownInfo `json:"cooldown,omitempty"`
+	ID           uint                 `json:"id,omitempty"`
+	Provider     string               `json:"provider"`
+	TargetModel  string               `json:"target_model"`
+	Priority     int                  `json:"priority"`
+	Source       string               `json:"source"`
+	MatchKind    string               `json:"match_kind,omitempty"`
+	Available    bool                 `json:"available"`
+	Unregistered bool                 `json:"unregistered,omitempty"`
+	FreeOnly     bool                 `json:"free_only,omitempty"`
+	Native       []string             `json:"native,omitempty"`
+	LatencyMS    int64                `json:"latency_ms,omitempty"`
+	Cooldown     *router.CooldownInfo `json:"cooldown,omitempty"`
 }
 
 type adminModelViewDTO struct {
@@ -130,7 +133,8 @@ func (s *Server) buildProviderDTO(p *provider.Provider, cooldowns map[string]rou
 		dto.Cooldown = &cdCopy
 	}
 	if s.Registry.Catalog() != nil {
-		catModels, fetchedAt, lastErr := s.Registry.Catalog().Snapshot(p.ID)
+		catModels, fetchedAt, lastErr := s.Registry.Catalog().ModelEntries(p)
+		dto.ModelEntries = catModels
 		dto.ModelCount = len(catModels)
 		if !fetchedAt.IsZero() {
 			dto.CatalogFetched = fetchedAt.UTC().Format(time.RFC3339)
@@ -303,23 +307,26 @@ func (s *Server) HandleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	catModels, err := s.Registry.Catalog().Refresh(r.Context(), p)
+	_, err := s.Registry.Catalog().Refresh(r.Context(), p)
+	catModels, _, _ := s.Registry.Catalog().ModelEntries(p)
 	ids := make([]string, 0, len(catModels))
 	for _, m := range catModels {
 		ids = append(ids, m.ID)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"provider": id,
-			"error":    err.Error(),
-			"models":   ids,
+			"provider":      id,
+			"error":         err.Error(),
+			"models":        ids,
+			"model_entries": catModels,
 		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"provider":    id,
-		"model_count": len(ids),
-		"models":      ids,
+		"provider":      id,
+		"model_count":   len(ids),
+		"models":        ids,
+		"model_entries": catModels,
 	})
 }
 
@@ -375,6 +382,7 @@ func (s *Server) HandleSelectModelBackend(w http.ResponseWriter, r *http.Request
 		ClientModel   string `json:"client_model"`
 		Provider      string `json:"provider"`
 		TargetModel   string `json:"target_model"`
+		Strategy      string `json:"strategy"`
 		ClearCooldown *bool  `json:"clear_cooldown"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -388,16 +396,21 @@ func (s *Server) HandleSelectModelBackend(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if !s.Registry.Has(provID) && provID != "google" && provID != "codex" && provID != "vertex" {
+	p, ok := s.Registry.Get(provID)
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown provider: " + provID})
 		return
 	}
-	if err := db.ValidateRouteProvider(client, provID); err != nil {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	if !p.Available() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "provider unavailable: " + provID})
+		return
+	}
+	if body.Strategy != "" && !models.ValidStrategy(body.Strategy) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid routing strategy"})
 		return
 	}
 
-	if err := db.SelectModelProvider(s.DB, client, provID, body.TargetModel); err != nil {
+	if err := db.SelectModelProvider(s.DB, client, provID, body.TargetModel, body.Strategy); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -465,7 +478,10 @@ func (s *Server) HandleSyncModelFailover(w http.ResponseWriter, r *http.Request)
 		Strategy    string   `json:"strategy"`
 		Providers   []string `json:"providers"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&body)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON"})
+		return
+	}
 	client := resolveClientModelParam(r, body.ClientModel)
 	if client == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model is required"})
@@ -476,47 +492,43 @@ func (s *Server) HandleSyncModelFailover(w http.ResponseWriter, r *http.Request)
 	if strategy == "" {
 		strategy = models.StrategyFailover
 	}
-	if err := db.SetModelPolicy(s.DB, client, strategy); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	if !models.ValidStrategy(strategy) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid routing strategy"})
 		return
 	}
-
-	view := s.buildModelView(r, client)
 	allowed := make(map[string]bool, len(body.Providers))
-	for _, pid := range body.Providers {
-		allowed[db.NormalizeProvider(pid)] = true
+	for _, id := range body.Providers {
+		p, ok := s.Registry.Get(id)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown provider: " + id})
+			return
+		}
+		if !p.Available() {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "provider unavailable: " + p.ID})
+			return
+		}
+		allowed[p.ID] = true
 	}
-
-	existing := make(map[string]bool)
-	nextPriority := 1
-	for _, c := range view.Candidates {
-		if c.Source == "db" {
-			existing[c.Provider] = true
-			if c.Priority >= nextPriority {
-				nextPriority = c.Priority + 1
-			}
+	var additions []models.ModelRoute
+	matched := make(map[string]bool)
+	for _, c := range s.buildModelView(r, client).Candidates {
+		if !c.Available || (len(allowed) > 0 && !allowed[c.Provider]) {
+			continue
+		}
+		matched[c.Provider] = true
+		if c.Source == "catalog" {
+			additions = append(additions, models.ModelRoute{ClientModel: client, TargetProvider: c.Provider, TargetModel: c.TargetModel, IsActive: true})
 		}
 	}
-
-	for _, c := range view.Candidates {
-		if c.Source == "db" || c.Legacy || !c.Available || existing[c.Provider] {
-			continue
+	for _, id := range body.Providers {
+		if !matched[db.NormalizeProvider(id)] {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "provider has no binding or catalog match for model: " + id})
+			return
 		}
-		if len(allowed) > 0 && !allowed[c.Provider] {
-			continue
-		}
-		if err := db.ValidateRouteProvider(client, c.Provider); err != nil {
-			continue
-		}
-		_ = db.CreateModelRoute(s.DB, &models.ModelRoute{
-			ClientModel:    client,
-			TargetProvider: c.Provider,
-			TargetModel:    c.TargetModel,
-			Priority:       nextPriority,
-			IsActive:       true,
-		})
-		existing[c.Provider] = true
-		nextPriority++
+	}
+	if err := db.SyncModelFailover(s.DB, client, strategy, additions); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
 	}
 
 	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
@@ -569,12 +581,16 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(dbModelNames)
 	for _, clientName := range dbModelNames {
-		acc := getOrCreate(clientName)
-		if acc.primary == "" {
-			acc.primary = clientName
-		}
 		for _, rt := range groupedRoutes[clientName] {
 			provID := db.NormalizeProvider(rt.TargetProvider)
+			p, ok := s.Registry.Get(provID)
+			if !ok || !p.Available() {
+				continue
+			}
+			acc := getOrCreate(clientName)
+			if acc.primary == "" {
+				acc.primary = clientName
+			}
 			dto := s.makeCandidateDTO(rt.ID, provID, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
 			if _, exists := acc.byProv[provID]; !exists {
 				acc.provOrder = append(acc.provOrder, provID)
@@ -632,22 +648,11 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 		}
 
 		backends := make([]adminCandidateDTO, 0, len(acc.provOrder))
-		activeProv := ""
 		for _, pid := range acc.provOrder {
-			cand := acc.byProv[pid]
-			if activeProv == "" && cand.Available && cand.Cooldown == nil {
-				activeProv = pid
-			}
-			backends = append(backends, cand)
+			backends = append(backends, acc.byProv[pid])
 		}
-		if activeProv == "" {
-			for _, cand := range backends {
-				if cand.Available {
-					activeProv = cand.Provider
-					break
-				}
-			}
-		}
+		strategy := db.GetModelPolicy(primary)
+		activeProv := s.activeBackend(groupedRoutes[primary], strategy, backends, cooldowns)
 
 		if query != "" && !matrixEntryMatchesQuery(acc.canonID, primary, raws, backends, query) {
 			continue
@@ -658,7 +663,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			DisplayName:    db.InferDisplayName(primary),
 			PrimaryModel:   primary,
 			ActiveProvider: activeProv,
-			Strategy:       db.GetModelPolicy(primary),
+			Strategy:       strategy,
 			BackendCount:   len(backends),
 			MultiBackend:   multi,
 			RawIDs:         raws,
@@ -713,11 +718,8 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 		for _, proto := range p.Native {
 			dto.Native = append(dto.Native, string(proto))
 		}
-	} else if provID == "google" || provID == "codex" || provID == "vertex" {
-		dto.Legacy = true
-		if s.Router != nil {
-			dto.Available = s.Router.IsLegacyAvailable(provID)
-		}
+	} else {
+		dto.Unregistered = true
 	}
 	if snap := s.Metrics.ProviderSnapshot(provID); snap != nil && snap.EWMALatencyMS > 0 {
 		dto.LatencyMS = snap.EWMALatencyMS
@@ -744,19 +746,20 @@ func (s *Server) buildModelViewWithData(client string, routes []models.ModelRout
 		Candidates:  make([]adminCandidateDTO, 0),
 	}
 
+	availableCount := 0
 	seenProv := make(map[string]bool)
 	for _, rt := range routes {
 		provID := db.NormalizeProvider(rt.TargetProvider)
 		seenProv[provID] = true
 		dto := s.makeCandidateDTO(rt.ID, provID, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
-		if view.ActiveProvider == "" && dto.Available && dto.Cooldown == nil {
-			view.ActiveProvider = provID
+		if dto.Available {
+			availableCount++
 		}
 		view.Candidates = append(view.Candidates, dto)
 	}
 
 	// Surface exact and canonical catalog-discovered providers not already explicitly configured in DB routes.
-	for _, p := range s.Registry.List() {
+	for _, p := range s.Registry.Available() {
 		if seenProv[p.ID] || s.Registry.Catalog() == nil {
 			continue
 		}
@@ -769,22 +772,35 @@ func (s *Server) buildModelViewWithData(client string, routes []models.ModelRout
 			matchKind = "exact"
 		}
 		dto := s.makeCandidateDTO(0, p.ID, p.MapModel(upstreamID), 100, "catalog", matchKind, cooldowns)
-		if view.ActiveProvider == "" && dto.Available && dto.Cooldown == nil {
-			view.ActiveProvider = p.ID
-		}
+		availableCount++
 		view.Candidates = append(view.Candidates, dto)
 	}
 
-	view.MultiBackend = len(view.Candidates) >= 2
-	if view.ActiveProvider == "" {
-		for _, cand := range view.Candidates {
-			if cand.Available {
-				view.ActiveProvider = cand.Provider
-				break
+	view.MultiBackend = availableCount >= 2
+	view.ActiveProvider = s.activeBackend(routes, strategy, view.Candidates, cooldowns)
+	return view
+}
+
+// activeBackend follows configured priority and pinned semantics using cached catalog candidates.
+func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO, cooldowns map[string]router.CooldownInfo) string {
+	eligible, useCatalog := s.Router.ConfiguredRoutes(routes, strategy)
+	for _, rt := range eligible {
+		p, ok := s.Registry.Get(rt.TargetProvider)
+		if !ok || !p.Available() {
+			continue
+		}
+		if _, cooling := cooldowns[p.ID]; !cooling || strategy == models.StrategyPinned {
+			return p.ID
+		}
+	}
+	if useCatalog {
+		for _, c := range candidates {
+			if c.Available && c.Cooldown == nil {
+				return c.Provider
 			}
 		}
 	}
-	return view
+	return ""
 }
 
 func resolveClientModelParam(r *http.Request, bodyVal string) string {

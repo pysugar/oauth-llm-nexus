@@ -62,7 +62,7 @@ func TestProviderOverridesPersistAcrossRestart(t *testing.T) {
 		return rec.Result(), nil
 	})}
 
-	srv := New(provider.NewRegistryWithProviders(noNet, newOverrideTestProvider()), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(noNet, newOverrideTestProvider()), gdb, nil)
 	rec := patchProvider(t, srv, "openrouter", `{"enabled":false,"free_only":false,"prefer":"anthropic","key_strategy":"rr","add_api_key":"`+uiKeyC+`","remove_api_key":"sk-e...2222"}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"persisted_override":true`) {
 		t.Fatalf("patch failed (%d): %s", rec.Code, rec.Body.String())
@@ -92,7 +92,7 @@ func TestProviderOverridesPersistAcrossRestart(t *testing.T) {
 	}
 
 	// Removing a UI-added key drops it from the stored list instead of fingerprinting it.
-	srv2 := New(reg2, gdb, nil, LegacyHandlers{})
+	srv2 := New(reg2, gdb, nil)
 	if rec := patchProvider(t, srv2, "openrouter", `{"remove_api_key":"sk-u...3333"}`); rec.Code != http.StatusOK {
 		t.Fatalf("remove ui key failed: %s", rec.Body.String())
 	}

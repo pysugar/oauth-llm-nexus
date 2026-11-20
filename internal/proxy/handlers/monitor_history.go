@@ -143,7 +143,7 @@ var monitorHistoryHTML = `<!DOCTYPE html>
         <div class="pagination" id="pagination"></div>
 
         <div class="footer">
-            <a href="/">Dashboard</a> • <a href="/monitor">Live Monitor</a> • <a href="/tools">Config Inspector</a> • <span style="color:#cbd5e1;font-weight:bold;">{{VERSION}}</span>
+            <a href="/ui">Gateway Console</a> • <a href="/monitor">Live Monitor</a> • <span style="color:#cbd5e1;font-weight:bold;">{{VERSION}}</span>
         </div>
     </div>
 

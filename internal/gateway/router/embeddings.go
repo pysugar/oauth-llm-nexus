@@ -54,10 +54,6 @@ func (r *Router) resolveAux(ctx context.Context, clientModel, headerProvider str
 		return nil, ge
 	}
 	if plan != nil {
-		if plan.LegacyProvider != "" && plan.Forced {
-			return nil, ir.NewError(400, kind.name+"_unsupported",
-				fmt.Sprintf("provider %q does not support %s", plan.LegacyProvider, kind.name))
-		}
 		if len(plan.Candidates) > 0 {
 			kept := plan.Candidates[:0:0]
 			for _, c := range plan.Candidates {

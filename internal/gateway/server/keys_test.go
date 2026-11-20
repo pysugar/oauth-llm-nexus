@@ -129,20 +129,9 @@ func TestClientKeyModelAllowlist(t *testing.T) {
 	}
 }
 
-func TestClientKeyLegacyDelegationCountsAsProvider(t *testing.T) {
+func TestClientKeyCannotRestoreUnregisteredProvider(t *testing.T) {
 	beh := &mockUpstreamBehavior{}
 	srv, gdb := setupTestServer(t, beh)
-	legacyCalls := 0
-	legacyAvail := func(id string) bool { return id == "google" }
-	srv.Legacy = LegacyHandlers{
-		OpenAIChat: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			legacyCalls++
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"legacy","choices":[]}`))
-		}),
-		Available: legacyAvail,
-	}
-	srv.Router.LegacyAvailable = legacyAvail
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
 		ClientModel: "oauth-only", TargetProvider: "google", TargetModel: "gemini-3-pro", IsActive: true,
 	})
@@ -162,21 +151,25 @@ func TestClientKeyLegacyDelegationCountsAsProvider(t *testing.T) {
 	}
 
 	amdOnly := &clientkey.Caller{Name: "pkm-app", AllowedProviders: []string{"amd"}}
-	if rec := post("oauth-only", amdOnly); rec.Code != http.StatusForbidden || legacyCalls != 0 {
-		t.Fatalf("expected legacy google delegation denied, got %d calls=%d: %s", rec.Code, legacyCalls, rec.Body.String())
+	googleOnly := &clientkey.Caller{Name: "old-config", AllowedProviders: []string{"google"}}
+	for _, tc := range []struct {
+		caller  *clientkey.Caller
+		visible bool
+	}{{amdOnly, true}, {googleOnly, false}, {&clientkey.Caller{AllowedModels: []string{"other"}}, false}} {
+		rec := httptest.NewRecorder()
+		srv.HandleOpenAIModelsList(rec, withCaller(httptest.NewRequest(http.MethodGet, "/v1/models", nil), tc.caller))
+		if got := strings.Contains(rec.Body.String(), `"id":"mixed"`); got != tc.visible || strings.Contains(rec.Body.String(), "oauth-only") {
+			t.Fatalf("unexpected catalog visibility: %s", rec.Body.String())
+		}
 	}
-	googleOnly := &clientkey.Caller{Name: "claude-code", AllowedProviders: []string{"google"}}
-	if rec := post("oauth-only", googleOnly); rec.Code != http.StatusOK || legacyCalls != 1 ||
-		rec.Header().Get("X-Nexus-Route") != "legacy-oauth" {
-		t.Fatalf("expected legacy delegation allowed, got %d calls=%d", rec.Code, legacyCalls)
+	if rec := post("oauth-only", googleOnly); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unregistered route: %d %s", rec.Code, rec.Body.String())
 	}
-	// Gateway candidates filtered away: the permitted legacy fallback is promoted to primary.
-	if rec := post("mixed", googleOnly); rec.Code != http.StatusOK || legacyCalls != 2 || beh.amdCalls.Load() != 0 {
-		t.Fatalf("expected promoted legacy fallback, got %d calls=%d amd=%d", rec.Code, legacyCalls, beh.amdCalls.Load())
+	if rec := post("mixed", googleOnly); rec.Code != http.StatusForbidden || beh.amdCalls.Load() != 0 {
+		t.Fatalf("unregistered permission allowed a request: %d", rec.Code)
 	}
-	// Legacy fallback is dropped for callers that may not use it.
-	if rec := post("mixed", amdOnly); rec.Code != http.StatusOK || rec.Header().Get("X-Nexus-Provider") != "amd" || legacyCalls != 2 {
-		t.Fatalf("expected amd only, got %d provider=%q calls=%d", rec.Code, rec.Header().Get("X-Nexus-Provider"), legacyCalls)
+	if rec := post("mixed", amdOnly); rec.Code != http.StatusOK || rec.Header().Get("X-Nexus-Provider") != "amd" {
+		t.Fatalf("registered failover: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

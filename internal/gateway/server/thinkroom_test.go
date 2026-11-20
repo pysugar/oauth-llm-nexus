@@ -64,7 +64,7 @@ func TestSmallReplyLimitGetsThinkingRoom(t *testing.T) {
 		Native: []ir.Protocol{ir.ProtoGemini}, Prefer: ir.ProtoGemini, Keys: provider.NewKeyRing(false, "gk")}
 	oai := &provider.Provider{ID: "o", Enabled: true, Endpoints: provider.Endpoints{OpenAIChat: "http://o.test/v1"},
 		Native: []ir.Protocol{ir.ProtoOpenAIChat}, Prefer: ir.ProtoOpenAIChat, Keys: provider.NewKeyRing(false, "ok")}
-	srv := New(provider.NewRegistryWithProviders(client, gem, oai), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, gem, oai), gdb, nil)
 	srv.Meta = modelmeta.New(modelmeta.Options{Disabled: true, Overrides: func(p, m string) (modelmeta.Meta, bool) {
 		if m == "gemini-2.5-flash" {
 			return modelmeta.Meta{MaxOutput: 8000}, true

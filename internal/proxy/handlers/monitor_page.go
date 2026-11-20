@@ -160,7 +160,7 @@ var monitorPageHTML = `<!DOCTYPE html>
         </div>
 
         <div class="footer">
-            <a href="/">Dashboard</a> • <a href="/monitor/history">Full History</a> • <a href="/tools">Config Inspector</a> • 
+            <a href="/ui">Gateway Console</a> • <a href="/monitor/history">Full History</a> •
             <span style="color:#cbd5e1;font-weight:bold;">{{VERSION}}</span>
         </div>
     </div>

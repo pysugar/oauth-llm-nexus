@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -67,6 +68,8 @@ func CopyForwardHeaders(dst, src http.Header) {
 func shouldSkipRequestHeader(header string) bool {
 	switch header {
 	case "Authorization",
+		"Api-Key",
+		"X-Api-Key",
 		"X-Goog-Api-Key",
 		"Accept-Encoding",
 		"Connection",
@@ -141,4 +144,19 @@ func copyResponseBodyWithFlush(w http.ResponseWriter, src io.Reader) error {
 			return err
 		}
 	}
+}
+
+var apiVersionSuffix = regexp.MustCompile(`/v\d+[a-z0-9]*$`)
+
+// DeriveRootURL strips the trailing version segment (/v1, /v1beta, /v2, etc.) from a base URL.
+// Example: https://openrouter.ai/api/v1 → https://openrouter.ai/api
+func DeriveRootURL(baseURL string) string {
+	if baseURL == "" {
+		return baseURL
+	}
+	root := apiVersionSuffix.ReplaceAllString(strings.TrimRight(baseURL, "/"), "")
+	if root == "" {
+		return baseURL
+	}
+	return root
 }

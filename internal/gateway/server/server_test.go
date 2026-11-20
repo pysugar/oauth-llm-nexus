@@ -52,6 +52,10 @@ func setupTestServer(t *testing.T, behavior *mockUpstreamBehavior) (*Server, *go
 	client := &http.Client{
 		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 			rec := httptest.NewRecorder()
+			if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/models") {
+				_, _ = rec.WriteString(`{"data":[]}`)
+				return rec.Result(), nil
+			}
 			switch req.URL.Host {
 			case "mock.openai":
 				if req.Header.Get("Authorization") == "Bearer key-bad" {
@@ -178,7 +182,7 @@ func setupTestServer(t *testing.T, behavior *mockUpstreamBehavior) (*Server, *go
 	}
 
 	reg := provider.NewRegistryWithProviders(client, oai, ds, amd, gem)
-	srv := New(reg, gdb, nil, LegacyHandlers{})
+	srv := New(reg, gdb, nil)
 	return srv, gdb
 }
 
@@ -404,7 +408,7 @@ func TestV2StreamFirstNonSSEErrorCancelAndGeminiCountTokens(t *testing.T) {
 	}
 
 	reg := provider.NewRegistryWithProviders(client, nv, bad, backup, gem)
-	srv := New(reg, gdb, nil, LegacyHandlers{})
+	srv := New(reg, gdb, nil)
 
 	// 1. StreamFirst converts client stream=false on nvidia into upstream stream=true SSE collection.
 	reqSF := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
@@ -524,8 +528,8 @@ func TestHandleGatewayTestAcrossThreeProtocols(t *testing.T) {
 	srv.HandleGatewayTest(recTool, reqTool)
 	var gotTool gatewayTestResponse
 	_ = json.Unmarshal(recTool.Body.Bytes(), &gotTool)
-	if !gotTool.OK || !strings.Contains(gotTool.RequestPayload, `"get_weather"`) {
-		t.Fatalf("expected tool schema in RequestPayload, got=%+v", gotTool)
+	if gotTool.OK || gotTool.Code != "invalid_test_result" || !strings.Contains(gotTool.RequestPayload, `"get_weather"`) {
+		t.Fatalf("expected plain text to fail the tool probe, got=%+v", gotTool)
 	}
 
 	// Verify streaming SSE mode extracts streamed text cleanly.
@@ -583,7 +587,7 @@ func TestOpenAIChatPassthroughAppliesMaxCompletionTokensQuirk(t *testing.T) {
 		Keys:      provider.NewKeyRing(false, "sk-test"),
 		Quirks:    codec.Quirks{MaxCompletionTokens: true},
 	}
-	srv := New(provider.NewRegistryWithProviders(client, oai), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, oai), gdb, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5.4-nano","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}`))
 	req.Header.Set("X-Nexus-Provider", "openai")
@@ -697,7 +701,7 @@ func TestP0FeaturesEndToEnd(t *testing.T) {
 		Prefer:    ir.ProtoOpenAIChat,
 		Keys:      provider.NewKeyRing(false, "rl-key"),
 	}
-	srv := New(provider.NewRegistryWithProviders(client, oai, ds, rl), gdb, nil, LegacyHandlers{})
+	srv := New(provider.NewRegistryWithProviders(client, oai, ds, rl), gdb, nil)
 
 	// 1. Reasoning sampling stripping + proactive x-ratelimit-remaining-requests=0 rotation + large stream tail usage capture.
 	req1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5.4-nano","temperature":0.7,"top_p":0.9,"messages":[{"role":"user","content":"hi"}]}`))
@@ -874,7 +878,7 @@ func TestGeminiRelayMatrixAndFailoverSync(t *testing.T) {
 	_, _ = reg.Catalog().Refresh(context.Background(), amd)
 	_, _ = reg.Catalog().Refresh(context.Background(), or)
 
-	srv := New(reg, gdb, nil, LegacyHandlers{})
+	srv := New(reg, gdb, nil)
 
 	// 1. Anthropic request forced to gemini: gem-bad (400 API_KEY_INVALID) -> gem-busy (503 high demand) -> gem-good (200 OK).
 	req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", strings.NewReader(`{"model":"gemini-4-hydrogen","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`))
