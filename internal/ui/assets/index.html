@@ -51,7 +51,6 @@
       <button type="button" class="btn subtle" id="syncAllBtn" title="Refresh all gateway state">↻ <span id="syncBtnLabel"></span></button>
       <button type="button" class="btn subtle mono" id="langToggleBtn">中 / EN</button>
       <button type="button" class="btn subtle" id="themeToggleBtn">Theme</button>
-      <a href="/" class="btn subtle link-legacy" id="legacyLink">Legacy ↗</a>
     </div>
   </header>
 
@@ -120,7 +119,7 @@
             <button type="button" class="seg-btn on" data-rtab="routes"></button>
             <button type="button" class="seg-btn" data-rtab="matrix"></button>
             <button type="button" class="seg-btn" data-rtab="catalog"></button>
-            <button type="button" class="seg-btn" data-rtab="legacy"></button>
+            <button type="button" class="seg-btn" data-rtab="unregistered"></button>
             <button type="button" class="seg-btn" data-rtab="all"></button>
           </div>
           <div class="toolbar-right">
@@ -137,7 +136,7 @@
       </div>
     </section>
 
-    <!-- View 3: 3-Protocol Compatibility Tester -->
+    <!-- View 3: Model Test Bench -->
     <section class="view" id="view-tester" data-view-panel="tester" hidden>
       <div class="card panel">
         <div class="panel-head">
@@ -145,7 +144,7 @@
             <h2 id="testerTitle"></h2>
             <p class="sub" id="testerSub"></p>
           </div>
-          <div class="seg" id="testerModeSeg">
+          <div class="seg" id="testerModeSeg" hidden>
             <button type="button" class="seg-btn on" data-tmode="sync">Sync JSON</button>
             <button type="button" class="seg-btn" data-tmode="stream">Stream SSE</button>
             <button type="button" class="seg-btn" data-tmode="tools">Tool Call</button>
@@ -163,18 +162,21 @@
               <option value="">Auto (Follow Route / Catalog)</option>
             </select>
           </div>
-          <div class="field grow">
+          <div class="field grow" id="testerPromptField" hidden>
             <label for="testerPromptInput" id="lblTesterPrompt"></label>
             <input type="text" id="testerPromptInput" value="Reply briefly with OK.">
           </div>
         </div>
 
         <div class="tester-cta-row">
-          <button type="button" class="btn primary" id="testAllThreeBtn"></button>
-          <button type="button" class="btn" data-single-proto="openai-chat">OpenAI Chat</button>
-          <button type="button" class="btn" data-single-proto="openai-responses">OpenAI Responses</button>
-          <button type="button" class="btn" data-single-proto="anthropic">Anthropic Messages</button>
-          <button type="button" class="btn" data-single-proto="gemini">Google Gemini</button>
+          <button type="button" class="btn primary" id="testChatProtocols" hidden></button>
+          <button type="button" class="btn" hidden data-single-proto="openai-chat">OpenAI Chat</button>
+          <button type="button" class="btn" hidden data-single-proto="openai-responses">OpenAI Responses</button>
+          <button type="button" class="btn" hidden data-single-proto="anthropic">Anthropic Messages</button>
+          <button type="button" class="btn" hidden data-single-proto="gemini">Google Gemini</button>
+          <button type="button" class="btn primary" hidden data-single-proto="embeddings">Embeddings</button>
+          <button type="button" class="btn primary" hidden data-single-proto="rerank">Rerank</button>
+          <span id="testerPlanStatus" class="muted-count" role="status"></span>
         </div>
       </div>
 

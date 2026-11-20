@@ -865,6 +865,19 @@ input:focus, select:focus {
   text-decoration: underline;
 }
 
+.retired-models > summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
+
+.model-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.model-dates:not(:empty) { margin-top: 5px; }
+.model-dates a { color: inherit; }
+.model-date { white-space: nowrap; }
+
 .model-row-actions {
   display: flex;
   flex-wrap: wrap;

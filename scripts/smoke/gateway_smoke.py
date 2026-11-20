@@ -31,6 +31,7 @@ class CheckResult:
     ok: bool
     status: int
     detail: str
+    skipped: bool = False
 
 
 class GatewayClient:
@@ -341,9 +342,46 @@ def run_inference_checks(
     return results
 
 
+def run_model_checks(
+    client: GatewayClient, model: str, provider: str, stream: bool, skip_admin: bool
+) -> list[CheckResult]:
+    if skip_admin:
+        path = "/v1beta/models/" + urllib.parse.quote(model, safe="")
+        headers = {"X-Nexus-Provider": provider} if provider else {}
+        status, _, entry = client.request_json("GET", path, extra_headers=headers)
+        if (status == 200 and isinstance(entry, dict)
+                and "generateContent" in entry.get("supportedGenerationMethods", [])
+                and (not provider or entry.get("provider") == provider)):
+            return run_inference_checks(client, model, provider, stream)
+        return [CheckResult("model.capabilities", False, status,
+                            "Public metadata does not confirm chat on the requested backend.", skipped=status == 200)]
+
+    query = urllib.parse.urlencode({"model": model, "provider": provider})
+    status, _, plan = client.request_json("GET", "/api/gateway/test/plan?" + query, admin=True)
+    if status != 200 or not isinstance(plan, dict):
+        return [CheckResult("model.capabilities", False, status, "Could not resolve the test target.")]
+    profiles = plan.get("test_profiles", [])
+    checks = []
+    if "openai-chat" in profiles:
+        checks.extend(run_inference_checks(client, model, provider, stream))
+    for profile in profiles:
+        if profile not in ("embeddings", "rerank"):
+            continue
+        status, _, result = client.request_json("POST", "/api/gateway/test", admin=True, payload={
+            "model": model, "provider": provider, "protocol": profile,
+            "expected_model": plan["upstream_model"], "expected_provider": plan["provider"],
+        })
+        passed = status == 200 and isinstance(result, dict) and result.get("ok") is True
+        detail = (result.get("text") or result.get("error")) if isinstance(result, dict) else ""
+        checks.append(CheckResult(profile, passed, status, detail or "Invalid probe response."))
+    if not checks:
+        checks.append(CheckResult("model.capabilities", False, status, "This model has no applicable smoke test.", skipped=True))
+    return checks
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Smoke test 4 frontend protocols and runtime switching on oauth-llm-nexus."
+        description="Smoke test supported model operations and runtime switching on oauth-llm-nexus."
     )
     parser.add_argument(
         "--base-url",
@@ -399,7 +437,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--skip-inference",
         action="store_true",
-        help="Skip 4-protocol inference checks",
+        help="Skip model inference checks",
     )
     return parser.parse_args(argv)
 
@@ -420,8 +458,9 @@ def main(argv: list[str]) -> int:
     if not args.skip_inference:
         effective_provider = args.provider or args.switch_provider
         results.extend(
-            run_inference_checks(
+            run_model_checks(
                 client=client,
+                skip_admin=args.skip_admin,
                 model=args.model,
                 provider=effective_provider,
                 stream=args.stream,
@@ -434,12 +473,18 @@ def main(argv: list[str]) -> int:
 
     failed = 0
     for item in results:
+        if item.skipped:
+            print(f"[SKIP] {item.name}: {item.detail}")
+            continue
         tag = "PASS" if item.ok else "FAIL"
         if not item.ok:
             failed += 1
         print(f"[{tag}] {item.name} (http={item.status}): {item.detail}")
 
-    print(f"\nSummary: {len(results) - failed}/{len(results)} checks passed")
+    skipped = sum(item.skipped for item in results)
+    total = len(results) - skipped
+    suffix = f" ({skipped} skipped)" if skipped else ""
+    print(f"\nSummary: {total - failed}/{total} checks passed{suffix}")
     return 0 if failed == 0 else 1
 
 

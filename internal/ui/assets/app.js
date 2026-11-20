@@ -6,7 +6,7 @@
     zh: {
       nav_providers: "后端与模型",
       nav_routing: "路由与矩阵",
-      nav_tester: "四协议测试台",
+      nav_tester: "模型测试台",
       nav_connect: "接入与日志",
       nav_usage: "用量与成本",
       usage_title: "用量与成本",
@@ -35,7 +35,7 @@
       free_only_banner: "已开启仅显示免费模型（free_only: true），仅列出 0 费用文本模型；可在下方运行时开关直接切换。",
       sw_enabled: "启用后端",
       sw_free_only: "仅免费模型",
-      sw_include_non_chat: "包含非对话模型",
+      sw_include_non_chat: "客户端目录包含非对话模型",
       lbl_prefer_proto: "首选协议",
       add_key_placeholder: "追加 API Key…",
       btn_add_key: "+ 添加",
@@ -56,7 +56,7 @@
       no_matches: "未找到匹配 “{q}” 的模型。",
       btn_test: "Test",
       btn_testing: "测试中…",
-      btn_3apis: "4 协议测试 →",
+      btn_chat_protocols: "4 协议测试 →",
       btn_bind: "配置映射 →",
       btn_hide: "收起详情",
       route_editor_title: "模型映射与跨后端矩阵",
@@ -70,7 +70,7 @@
       tab_routes: "显式路由",
       tab_matrix: "多后端矩阵",
       tab_catalog: "目录发现",
-      tab_legacy: "旧版 OAuth",
+      tab_unregistered: "未注册后端",
       tab_all: "全部",
       matrix_multi_only: "仅看多后端模型",
       sync_failover_btn: "⚡ 同步为多后端 Failover 组",
@@ -79,17 +79,28 @@
       active_label: "当前生效",
       promote_btn: "设为主用",
       remove_btn: "删除",
-      tester_title: "四协议兼容性测试台",
-      tester_sub: "实时穿透 Nexus 网关验证 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini（含流式 SSE 与工具调用）。",
+      tester_title: "模型测试台",
+      tester_sub: "对话模型可验证四种协议、流式输出和工具调用。向量与重排模型使用固定样例。",
       lbl_test_model: "模型 ID",
       lbl_test_provider: "指定后端（可选）",
       lbl_test_prompt: "测试提示词",
+      no_model_test: "暂无对应测试",
+      resolving_model: "正在识别模型…",
+      test_embeddings: "向量测试",
+      test_rerank: "重排测试",
+      endpoint_deprecation: "后端弃用",
+      released_on: "上线",
+      listed_on: "本后端上架",
+      retires_on: "预计下线",
+      earliest: "最早",
+      select_test_model: "选择模型以查看适用测试。",
+
       auto_provider: "自动路由（按映射 / 归一化目录）",
-      btn_test_all3: "🚀 一键测齐四大协议",
+      btn_test_all_chat: "🚀 一键测齐四大协议",
       mode_sync: "同步 JSON",
       mode_stream: "流式 SSE",
       mode_tools: "工具调用",
-      idle_proto_hint: "尚未触发测试。点击「一键测齐四大协议」或单个协议按钮开始验证。",
+      idle_proto_hint: "等待运行测试。",
       wire_inspect: "查看报文详情（Request / Response）",
       connect_title: "客户端接入指南",
       connect_sub: "将任意 SDK、Claude Code 或 Codex 的 Base URL 指向当前 Nexus 实例即可透明切换后端。",
@@ -139,7 +150,7 @@
     en: {
       nav_providers: "Providers",
       nav_routing: "Routing",
-      nav_tester: "Protocol Tester",
+      nav_tester: "Model Test Bench",
       nav_connect: "Connect & Logs",
       nav_usage: "Usage & Cost",
       usage_title: "Usage & Cost",
@@ -168,7 +179,7 @@
       free_only_banner: "OpenRouter free-only filtering is active (free_only: true). Toggle Free Only below to list paid catalog models.",
       sw_enabled: "Enabled",
       sw_free_only: "Free Only",
-      sw_include_non_chat: "Include Non-Chat",
+      sw_include_non_chat: "Include non-chat in client catalogs",
       lbl_prefer_proto: "Preferred",
       add_key_placeholder: "Append API key…",
       btn_add_key: "+ Add",
@@ -189,7 +200,7 @@
       no_matches: "No models matching “{q}”.",
       btn_test: "Test",
       btn_testing: "Testing…",
-      btn_3apis: "Test 4 APIs →",
+      btn_chat_protocols: "Test 4 APIs →",
       btn_bind: "Map Route →",
       btn_hide: "Hide Details",
       route_editor_title: "Model Mappings & Backend Matrix",
@@ -203,7 +214,7 @@
       tab_routes: "Explicit Routes",
       tab_matrix: "Model Matrix",
       tab_catalog: "Auto Catalog",
-      tab_legacy: "Legacy OAuth",
+      tab_unregistered: "Unregistered backends",
       tab_all: "All",
       matrix_multi_only: "Multi-Backend Only",
       sync_failover_btn: "⚡ Sync Failover Group",
@@ -212,17 +223,28 @@
       active_label: "Active",
       promote_btn: "Use",
       remove_btn: "Delete",
-      tester_title: "4-Protocol Compatibility Tester",
-      tester_sub: "Verify OpenAI Chat, OpenAI Responses, Anthropic Messages, and Google Gemini API end-to-end (sync, SSE stream, tool calls).",
+      tester_title: "Model Test Bench",
+      tester_sub: "Check chat protocols, embedding vectors or document ranking on the selected backend.",
       lbl_test_model: "Model ID",
       lbl_test_provider: "Backend Pin (optional)",
       lbl_test_prompt: "Prompt",
+      no_model_test: "No applicable test",
+      resolving_model: "Identifying model…",
+      test_embeddings: "Test embeddings",
+      test_rerank: "Test reranking",
+      endpoint_deprecation: "Endpoint deprecation",
+      released_on: "Released",
+      listed_on: "Listed here",
+      retires_on: "Retirement",
+      earliest: "Earliest",
+      select_test_model: "Select a model to see available tests.",
+
       auto_provider: "Auto (Follow Route / Canonical Catalog)",
-      btn_test_all3: "🚀 Test All 4 Protocols",
+      btn_test_all_chat: "🚀 Test All 4 Protocols",
       mode_sync: "Sync JSON",
       mode_stream: "Stream SSE",
       mode_tools: "Tool Call",
-      idle_proto_hint: "Not tested yet. Click Test All 4 Protocols or an individual protocol button.",
+      idle_proto_hint: "Ready to test.",
       wire_inspect: "Inspect Wire (Request / Response)",
       connect_title: "Connect Client SDKs & Agents",
       connect_sub: "Point any OpenAI, Responses, Anthropic, or Gemini client at Nexus without code changes.",
@@ -275,7 +297,9 @@
     { id: "openai-chat", name: "OpenAI Chat Completions", path: "POST /v1/chat/completions" },
     { id: "openai-responses", name: "OpenAI Responses API", path: "POST /v1/responses" },
     { id: "anthropic", name: "Anthropic Messages API", path: "POST /anthropic/v1/messages" },
-    { id: "gemini", name: "Google Gemini API", path: "POST /v1beta/models/{model}:generateContent" }
+    { id: "gemini", name: "Google Gemini API", path: "POST /v1beta/models/{model}:generateContent" },
+    { id: "embeddings", name: "Embeddings", path: "POST /v1/embeddings" },
+    { id: "rerank", name: "Rerank", path: "POST /v1/rerank" }
   ];
 
   const DEFAULT_PROMPT_TEXT = "Reply briefly with OK.";
@@ -304,8 +328,13 @@
       prompt: DEFAULT_PROMPT_TEXT,
       mode: "sync",
       results: {},
-      showGemini: true,
-      runningAll: false
+      plan: null,
+      revision: 0,
+      pending: null,
+      timer: null,
+      planError: "",
+      selected: false,
+      native: false
     },
     connect: {
       flavor: "openai-chat",
@@ -579,7 +608,7 @@
     $("#lblTesterModel").textContent = t("lbl_test_model");
     $("#lblTesterProvider").textContent = t("lbl_test_provider");
     $("#lblTesterPrompt").textContent = t("lbl_test_prompt");
-    $("#testAllThreeBtn").textContent = t("btn_test_all3");
+    $("#testChatProtocols").textContent = t("btn_test_all_chat");
 
     const modeLabels = { sync: t("mode_sync"), stream: t("mode_stream"), tools: t("mode_tools") };
     document.querySelectorAll("#testerModeSeg [data-tmode]").forEach((btn) => {
@@ -614,6 +643,7 @@
     document.querySelectorAll("[data-view-panel]").forEach((sec) => {
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
+    if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
     }
@@ -703,28 +733,28 @@
       if (statsRes && statsRes.ok) {
         state.stats = statsRes.data || null;
       }
+      if (state.tester.plan || state.tester.pending) resetTesterPlan();
       seedDefaultTesterModel();
       populateProviderSelects();
       populateModelDatalist();
       renderGlobalStatus();
       renderAll();
+      if (state.view === "tester") loadTesterPlan();
     } finally {
       if (syncBtn) syncBtn.disabled = false;
     }
   }
 
   function seedDefaultTesterModel() {
-    if (state.tester.model) return;
-    const activeRoute = state.models.find((m) => !!m.active_provider && hasExplicitRoute(m));
-    if (activeRoute) {
-      state.tester.model = activeRoute.client_model;
-    } else {
-      const firstProv = state.providers.find((p) => p.available && Array.isArray(p.models) && p.models.length > 0);
-      if (firstProv) {
-        state.tester.model = firstProv.models[0];
-        state.tester.provider = firstProv.id;
-      }
-    }
+    if (state.tester.selected) return;
+    const candidates = state.providers.filter((p) => p.available).flatMap((p) =>
+      (p.model_entries || []).filter((m) => m.test_profiles.length && m.status !== "retired").map((m) => ({ p, m })));
+    const first = candidates.find(({ m }) => m.test_profiles.includes("openai-chat")) || candidates[0];
+    if (!first) return;
+    state.tester.model = first.m.id;
+    state.tester.provider = first.p.id;
+    state.tester.native = true;
+    state.tester.selected = true;
     const input = $("#testerModelInput");
     if (input && !input.value && state.tester.model) input.value = state.tester.model;
     const provSel = $("#testerProviderSelect");
@@ -782,9 +812,6 @@
           text: p.id + (p.available ? "" : " (unavailable)")
         }));
       });
-      ["google", "codex", "vertex"].forEach((leg) => {
-        bindSel.appendChild(el("option", { value: leg, text: leg + " (legacy)" }));
-      });
       if (prev) bindSel.value = prev;
       updateBindProviderModelsDatalist();
     }
@@ -803,29 +830,14 @@
   function populateModelDatalist() {
     const dl = $("#allModelOptions");
     if (!dl) return;
-    const seen = new Set();
-    dl.replaceChildren();
-    (state.matrix || []).forEach((m) => {
-      const id = m.primary_model || m.canonical_id;
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        dl.appendChild(el("option", { value: id }));
-      }
+    const ids = new Set();
+    state.models.forEach((model) => {
+      if (model.active_provider) ids.add(model.client_model);
     });
-    state.models.forEach((m) => {
-      if (!seen.has(m.client_model)) {
-        seen.add(m.client_model);
-        dl.appendChild(el("option", { value: m.client_model }));
-      }
+    state.matrix.forEach((model) => {
+      if (model.active_provider) ids.add(model.primary_model || model.canonical_id);
     });
-    state.providers.forEach((p) => {
-      (p.models || []).forEach((mid) => {
-        if (!seen.has(mid)) {
-          seen.add(mid);
-          dl.appendChild(el("option", { value: mid }));
-        }
-      });
-    });
+    dl.replaceChildren(...Array.from(ids, (id) => el("option", { value: id })));
   }
 
   function renderAll() {
@@ -1163,16 +1175,29 @@
     renderProviderModelRows(p);
   }
 
+  function kindLabel(kind) {
+    const zh = { chat: "对话", embedding: "向量", rerank: "重排", image: "图像", audio: "语音", video: "视频", moderation: "审核", other: "其他", unknown: "待确认" };
+    return state.lang === "zh" ? zh[kind] || zh.unknown : (kind || "unknown");
+  }
+
+  function modelDate(label, value) {
+    if (!value || !value.date) return null;
+    const date = el("time", { datetime: value.date, text: (value.earliest ? t("earliest") + " " : "") + value.date });
+    const source = value.source || "";
+    return el("span", { class: "model-date", title: source }, t(value.event === "endpoint_deprecation" ? "endpoint_deprecation" : label) + " ",
+      source.startsWith("https://") ? el("a", { href: source, target: "_blank", rel: "noopener noreferrer" }, date) : date);
+  }
+
   function renderProviderModelRows(p) {
     const container = $("#providerModelsRows");
     const countLabel = $("#providerModelsCountLabel");
     if (!container) return;
 
-    const allModels = Array.isArray(p.models) ? p.models : [];
+    const allModels = p.model_entries || [];
     const q = (state.providerQueries[p.id] || "").trim().toLowerCase();
     const words = q ? q.split(/\s+/).filter(Boolean) : [];
     const filtered = words.length
-      ? allModels.filter((mid) => words.every((w) => mid.toLowerCase().includes(w)))
+      ? allModels.filter((m) => words.every((w) => [m.id, m.kind, kindLabel(m.kind)].join(" ").toLowerCase().includes(w)))
       : allModels;
 
     if (countLabel) {
@@ -1189,7 +1214,12 @@
     }
 
     const frag = document.createDocumentFragment();
-    filtered.forEach((modelId) => {
+    const openGroups = new Set(Array.from(container.querySelectorAll("details[data-retired-group][open]"), (node) => node.dataset.retiredGroup));
+    const retiredGroups = new Map();
+    filtered.forEach((entry) => {
+      const modelId = entry.id;
+      const profiles = entry.test_profiles;
+      const canChat = profiles.includes("openai-chat");
       const probeKey = p.id + "|" + modelId;
       const probe = state.modelProbes[probeKey];
       const isExpanded = !!state.probeExpanded[probeKey];
@@ -1200,6 +1230,8 @@
         if (probe.busy) {
           dotCls = "busy";
           statusTag = el("span", { class: "tag warn", text: t("btn_testing") });
+        } else if (probe.code === "not_applicable" || probe.code === "test_target_changed") {
+          statusTag = el("span", { class: "tag", text: probe.code === "not_applicable" ? t("no_model_test") : probe.error });
         } else if (probe.ok) {
           dotCls = "ok";
           statusTag = el("span", { class: "tag ok mono", text: "HTTP " + probe.status_code + " · " + probe.duration_ms + "ms" });
@@ -1209,7 +1241,7 @@
         }
       }
 
-      const detailBox = probe && isExpanded ? buildInlineProbeDetail(p.id, modelId, probe, probeKey) : null;
+      const detailBox = probe && isExpanded ? buildInlineProbeDetail(p.id, modelId, probe) : null;
 
       const row = el("div", { class: "model-row" },
         el("div", { class: "model-row-main" },
@@ -1222,6 +1254,8 @@
               text: modelId,
               onClick: () => copyText(modelId)
             }),
+            el("span", { class: "tag", title: entry.type_source, text: (entry.operations || [entry.kind]).map(kindLabel).join(" / ") }),
+            entry.status === "retired" ? el("span", { class: "tag", text: state.lang === "zh" ? "已下线" : "Retired" }) : null,
             statusTag
           ),
           el("div", { class: "model-row-actions" },
@@ -1237,15 +1271,17 @@
             el("button", {
               type: "button",
               class: "btn sm",
-              disabled: !!(probe && probe.busy),
-              text: (probe && probe.busy) ? t("btn_testing") : t("btn_test"),
-              onClick: () => probeProviderModel(p, modelId)
+              disabled: !p.available || !profiles.length || !!(probe && probe.busy),
+              text: probe && probe.busy ? t("btn_testing") : !profiles.length ? t("no_model_test") : canChat ? t("btn_test") : t("test_" + profiles[0]),
+              onClick: () => probeProviderModel(p, entry)
             }),
             el("button", {
               type: "button",
               class: "btn sm primary",
-              text: t("btn_3apis"),
-              onClick: () => jumpToTester(modelId, p.id, true)
+              hidden: !canChat && profiles.length <= 1,
+              disabled: !p.available,
+              text: canChat ? t("btn_chat_protocols") : t("nav_tester"),
+              onClick: () => jumpToTester(modelId, p.id, true, true)
             }),
             el("button", {
               type: "button",
@@ -1255,14 +1291,27 @@
             })
           )
         ),
+        el("div", { class: "model-dates" }, modelDate("released_on", entry.released_on), modelDate("listed_on", entry.listed_on), modelDate("retires_on", entry.retires_on)),
         detailBox
       );
-      frag.appendChild(row);
+      if (entry.status === "retired") {
+        let group = retiredGroups.get(entry.kind);
+        if (!group) {
+          const label = state.lang === "zh" ? "已下线" : "Retired";
+          const key = p.id + "|" + entry.kind;
+          group = el("details", { class: "retired-models", "data-retired-group": key, open: !!q || openGroups.has(key) }, el("summary", { text: kindLabel(entry.kind) + " · " + label }));
+          retiredGroups.set(entry.kind, group);
+          frag.appendChild(group);
+        }
+        group.appendChild(row);
+      } else {
+        frag.appendChild(row);
+      }
     });
     container.replaceChildren(frag);
   }
 
-  function buildInlineProbeDetail(providerId, modelId, probe, probeKey) {
+  function buildInlineProbeDetail(providerId, modelId, probe) {
     if (probe.busy) {
       return el("div", { class: "model-probe-detail", text: t("btn_testing") });
     }
@@ -1277,31 +1326,39 @@
           type: "button",
           class: "btn sm primary",
           style: "margin-left:auto",
-          text: t("btn_3apis"),
-          onClick: () => jumpToTester(modelId, providerId, true)
+          text: t("nav_tester"),
+          onClick: () => jumpToTester(modelId, providerId, false, true)
         })
       ),
       el("div", { style: "white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word", text: msg })
     );
   }
 
-  async function probeProviderModel(p, modelId) {
+  async function probeProviderModel(p, entry) {
+    const modelId = entry.id;
+    if (!entry.test_profiles.length) return;
     const key = p.id + "|" + modelId;
     state.modelProbes[key] = { busy: true };
     state.probeExpanded[key] = true;
     renderProviderModelRows(p);
 
-    const { data } = await apiJSON("/api/gateway/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        protocol: "openai-chat",
-        model: modelId,
-        provider: p.id,
-        prompt: DEFAULT_PROMPT_TEXT
-      })
-    });
-    state.modelProbes[key] = Object.assign({ busy: false }, data);
+    try {
+      const { data } = await apiJSON("/api/gateway/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          protocol: entry.test_profiles[0],
+          native: true,
+          expected_model: modelId,
+          model: modelId,
+          provider: p.id,
+          prompt: DEFAULT_PROMPT_TEXT
+        })
+      });
+      state.modelProbes[key] = Object.assign({ busy: false }, data);
+    } catch (err) {
+      state.modelProbes[key] = { ok: false, error: err.message };
+    }
     state.probeExpanded[key] = true;
     if (state.selectedProviderId === p.id) {
       renderProviderModelRows(p);
@@ -1311,11 +1368,11 @@
 
   // View 2: Routing, Model-to-Backends Matrix & Switching
   function hasExplicitRoute(m) {
-    return Array.isArray(m.candidates) && m.candidates.some((c) => c.source === "db" && !c.legacy);
+    return Array.isArray(m.candidates) && m.candidates.some((c) => c.source === "db" && !c.unregistered);
   }
 
-  function isLegacyOnlyModel(m) {
-    return Array.isArray(m.candidates) && m.candidates.length > 0 && m.candidates.every((c) => !!c.legacy);
+  function hasUnregisteredRoute(m) {
+    return Array.isArray(m.candidates) && m.candidates.length > 0 && m.candidates.some((c) => c.unregistered);
   }
 
   function renderCandidateRow(clientModel, c, idx, isActiveProvider) {
@@ -1331,7 +1388,7 @@
         el("i", { class: "dot " + dotCls }),
         el("strong", { text: c.provider }),
         el("span", { class: "mono", text: "→ " + (c.target_model || clientModel) }),
-        el("span", { class: "tag", text: c.source + (c.legacy ? (c.available ? "·oauth" : "·no-auth") : (c.match_kind === "canonical" ? "·canon" : "")) }),
+        el("span", { class: "tag", text: c.source + (c.unregistered ? " · " + t("tab_unregistered") : (c.match_kind === "canonical" ? "·canon" : "")) }),
         nativeStr ? el("span", { class: "tag", text: nativeStr }) : null,
         c.free_only ? el("span", { class: "tag ok", text: "free" }) : null,
         c.latency_ms > 0 ? el("span", { class: "tag", text: c.latency_ms + " ms" }) : null,
@@ -1342,7 +1399,8 @@
           type: "button",
           class: "btn sm subtle",
           text: t("btn_test"),
-          onClick: () => jumpToTester(c.target_model || clientModel, c.provider, true)
+          disabled: !c.available,
+          onClick: () => jumpToTester(c.source === "catalog" ? (c.target_model || clientModel) : clientModel, c.provider, true, c.source === "catalog")
         }),
         isActive
           ? el("span", { class: "tag accent", text: "★ " + t("active_label") })
@@ -1350,6 +1408,7 @@
               type: "button",
               class: "btn sm",
               text: t("promote_btn"),
+              disabled: !c.available,
               onClick: () => selectPrimaryBackend(clientModel, c.provider, c.target_model || clientModel)
             }),
         c.id ? el("button", {
@@ -1408,7 +1467,7 @@
             el("button", {
               type: "button",
               class: "btn sm primary",
-              text: "🧪 " + t("btn_3apis"),
+              text: t("nav_tester"),
               onClick: () => jumpToTester(clientModel, "", true)
             })
           )
@@ -1440,11 +1499,11 @@
 
     let explicitCount = 0;
     let catalogCount = 0;
-    let legacyCount = 0;
+    let unregisteredCount = 0;
     state.models.forEach((m) => {
       if (hasExplicitRoute(m)) explicitCount++;
       if (Array.isArray(m.candidates) && m.candidates.some((c) => c.source === "catalog")) catalogCount++;
-      if (isLegacyOnlyModel(m)) legacyCount++;
+      if (hasUnregisteredRoute(m)) unregisteredCount++;
     });
 
     const matrixLabel = t("tab_matrix") + " (" + state.matrixMultiCount + "/" + state.matrix.length + ")";
@@ -1452,7 +1511,7 @@
       routes: t("tab_routes") + " (" + explicitCount + ")",
       matrix: matrixLabel,
       catalog: t("tab_catalog") + " (" + catalogCount + ")",
-      legacy: t("tab_legacy") + " (" + legacyCount + ")",
+      unregistered: t("tab_unregistered") + " (" + unregisteredCount + ")",
       all: t("tab_all") + " (" + state.models.length + ")"
     };
     document.querySelectorAll("#routingFilterTabs [data-rtab]").forEach((btn) => {
@@ -1476,7 +1535,7 @@
     const filtered = state.models.filter((m) => {
       if (state.routingTab === "routes" && !hasExplicitRoute(m)) return false;
       if (state.routingTab === "catalog" && !(m.candidates || []).some((c) => c.source === "catalog")) return false;
-      if (state.routingTab === "legacy" && !isLegacyOnlyModel(m)) return false;
+      if (state.routingTab === "unregistered" && !hasUnregisteredRoute(m)) return false;
       if (!q) return true;
       if ((m.client_model || "").toLowerCase().includes(q)) return true;
       if ((m.canonical_id || "").toLowerCase().includes(q)) return true;
@@ -1515,7 +1574,7 @@
       const explicit = hasExplicitRoute(m);
 
       const candNodes = (m.candidates || []).map((c, idx) => renderCandidateRow(m.client_model, c, idx, m.active_provider));
-      const firstReadyCand = (m.candidates || []).find((c) => c.available) || (m.candidates || [])[0];
+      const firstReadyCand = (m.candidates || []).find((c) => c.available);
       const card = el("div", { class: "route-card" },
         el("div", { class: "route-card-head" },
           el("div", { class: "route-title" },
@@ -1523,20 +1582,21 @@
             m.active_provider
               ? el("span", { class: "tag ok", text: t("active_label") + ": " + m.active_provider })
               : el("span", { class: "tag err", text: "No active backend" }),
-            m.multi_backend ? el("span", { class: "tag purple", text: (m.candidates || []).length + " backends" }) : null,
-            !explicit ? el("span", { class: "tag", text: isLegacyOnlyModel(m) ? "Legacy" : "Catalog" }) : null
+            m.multi_backend ? el("span", { class: "tag purple", text: (m.candidates || []).filter((c) => c.available).length + " backends" }) : null,
+            !explicit ? el("span", { class: "tag", text: hasUnregisteredRoute(m) ? t("tab_unregistered") : "Catalog" }) : null
           ),
           el("div", { class: "top-actions" },
             !explicit && firstReadyCand ? el("button", {
               type: "button",
               class: "btn sm",
               text: state.lang === "zh" ? "📌 固定路由" : "📌 Pin Route",
-              onClick: () => selectPrimaryBackend(m.client_model, firstReadyCand.provider, firstReadyCand.target_model || m.client_model)
+              onClick: () => selectPrimaryBackend(m.client_model, firstReadyCand.provider, firstReadyCand.target_model || m.client_model, "pinned")
             }) : null,
             el("button", {
               type: "button",
               class: "btn sm primary",
-              text: "🧪 " + t("btn_3apis"),
+              text: t("nav_tester"),
+              disabled: !m.active_provider,
               onClick: () => jumpToTester(m.client_model, "", true)
             }),
             el("div", { class: "seg" },
@@ -1602,13 +1662,6 @@
   }
 
   async function selectPrimaryBackend(clientModel, provider, targetModel, strategy) {
-    if (strategy) {
-      await apiJSON("/api/gateway/policy", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client_model: clientModel, strategy })
-      });
-    }
     const r = await apiJSON("/api/gateway/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1616,7 +1669,8 @@
         client_model: clientModel,
         provider: provider,
         target_model: targetModel || clientModel,
-        clear_cooldown: true
+        clear_cooldown: true,
+        strategy
       })
     });
     if (!r.ok) {
@@ -1685,15 +1739,55 @@
   }
 
   // View 3: Protocol Tester
-  function jumpToTester(modelId, providerId, runImmediately) {
+  function resetTesterPlan() {
+    const tester = state.tester;
+    clearTimeout(tester.timer);
+    tester.revision++;
+    tester.selected = true;
+    tester.results = {};
+    tester.plan = null;
+    tester.pending = null;
+    tester.planError = "";
+    renderTesterResults();
+  }
+
+  function loadTesterPlan() {
+    const tester = state.tester;
+    if (!tester.model || tester.plan) return Promise.resolve(tester.plan);
+    if (tester.pending) return tester.pending;
+    const rev = tester.revision;
+    const query = new URLSearchParams({ model: tester.model, provider: tester.provider });
+    if (tester.native) query.set("native", "true");
+    tester.pending = apiJSON("/api/gateway/test/plan?" + query)
+      .then(({ ok, data }) => {
+        if (tester.revision !== rev) return null;
+        if (ok) tester.plan = data;
+        else tester.planError = data.error || t("no_model_test");
+        return tester.plan;
+      })
+      .catch((err) => {
+        if (tester.revision === rev) tester.planError = err.message;
+        return null;
+      })
+      .finally(() => {
+        if (tester.revision === rev) {
+          tester.pending = null;
+          renderTesterResults();
+        }
+      });
+    return tester.pending;
+  }
+
+  async function jumpToTester(modelId, providerId, runImmediately, native = false) {
+    const tester = state.tester;
+    tester.native = native;
+    tester.model = modelId || "";
+    tester.provider = providerId || "";
+    $("#testerModelInput").value = tester.model;
+    $("#testerProviderSelect").value = tester.provider;
+    resetTesterPlan();
     setView("tester");
-    state.tester.model = modelId || "";
-    state.tester.provider = providerId || "";
-    if ($("#testerModelInput")) $("#testerModelInput").value = state.tester.model;
-    if ($("#testerProviderSelect")) $("#testerProviderSelect").value = state.tester.provider;
-    if (runImmediately && state.tester.model) {
-      runThreeProtocols();
-    }
+    if (runImmediately) await runModelTests();
   }
 
   function formatUsageBrief(usage) {
@@ -1726,7 +1820,7 @@
     } else {
       hdrs.push('-H "Authorization: Bearer ' + key + '"');
     }
-    const reqProv = (st && st.requested_provider) || state.tester.provider;
+    const reqProv = (st && st.provider) || state.tester.provider;
     if (reqProv) {
       hdrs.push('-H "X-Nexus-Provider: ' + reqProv + '"');
     }
@@ -1737,7 +1831,7 @@
   function renderTesterSummaryBar(visibleCards) {
     const bar = $("#testerSummaryBar");
     if (!bar) return;
-    const entries = visibleCards.map((c) => state.tester.results[c.id]).filter(Boolean);
+    const entries = visibleCards.map((c) => state.tester.results[c.id]).filter((e) => e && e.code !== "not_applicable" && e.code !== "test_target_changed");
     if (entries.length === 0) {
       bar.hidden = true;
       return;
@@ -1755,7 +1849,7 @@
       label = (state.lang === "zh" ? "正在并发测试 (" : "Probing (") + busyCount + " remaining)…";
     } else {
       badgeCls = errCount === 0 ? "tag ok" : (okCount > 0 ? "tag warn" : "tag err");
-      label = okCount + "/" + entries.length + (state.lang === "zh" ? " 个协议通过" : " passed") + " · max " + maxMs + " ms";
+      label = okCount + "/" + entries.length + (state.lang === "zh" ? " 项测试通过" : " passed") + " · max " + maxMs + " ms";
     }
     const targetTxt = (state.tester.provider || t("auto_provider")) + " · " + (state.tester.model || "-");
     bar.replaceChildren(
@@ -1763,7 +1857,7 @@
         el("span", { class: badgeCls, text: label }),
         el("span", { class: "mono", style: "font-size:12px", text: targetTxt })
       ),
-      el("span", { class: "tag", text: state.tester.mode.toUpperCase() })
+      el("span", { class: "tag", text: (state.tester.plan?.test_profiles.includes("openai-chat") ? state.tester.mode : "sync").toUpperCase() })
     );
   }
 
@@ -1771,7 +1865,27 @@
     const grid = $("#testerResultsGrid");
     if (!grid) return;
 
-    const visibleCards = PROTOCOL_CARDS.filter((c) => !c.optional || state.tester.showGemini || !!state.tester.results[c.id]);
+    const tester = state.tester;
+    const profiles = tester.plan?.test_profiles || [];
+    const chat = profiles.includes("openai-chat");
+    $("#testerModeSeg").hidden = !chat;
+    $("#testerPromptField").hidden = !chat;
+    $("#testChatProtocols").hidden = !chat;
+    $("#testChatProtocols").disabled = Object.values(tester.results).some((r) => r.busy);
+    document.querySelectorAll("[data-single-proto]").forEach((btn) => {
+      const id = btn.dataset.singleProto;
+      btn.hidden = !profiles.includes(id);
+      btn.disabled = !!tester.results[id]?.busy;
+      if (id === "embeddings" || id === "rerank") btn.textContent = t("test_" + id);
+    });
+    const status = $("#testerPlanStatus");
+    if (tester.plan) {
+      status.textContent = [tester.plan.provider, tester.plan.upstream_model, kindLabel(tester.plan.kind),
+        profiles.length ? "" : t("no_model_test")].filter(Boolean).join(" · ");
+    } else {
+      status.textContent = tester.planError || t(tester.model ? "resolving_model" : "select_test_model");
+    }
+    const visibleCards = PROTOCOL_CARDS.filter((c) => profiles.includes(c.id));
     renderTesterSummaryBar(visibleCards);
     const frag = document.createDocumentFragment();
 
@@ -1781,6 +1895,8 @@
       if (st) {
         if (st.busy) {
           statusNode = el("span", { class: "tag warn", text: t("btn_testing") });
+        } else if (st.code === "not_applicable" || st.code === "test_target_changed") {
+          statusNode = el("span", { class: "tag", text: st.code === "not_applicable" ? t("no_model_test") : st.error });
         } else if (st.ok) {
           statusNode = el("span", { class: "tag ok mono", text: "HTTP " + st.status_code + " OK" });
         } else {
@@ -1858,58 +1974,49 @@
   }
 
   async function runProtocolProbe(protoId) {
-    const model = ($("#testerModelInput") || {}).value.trim();
-    const provider = ($("#testerProviderSelect") || {}).value.trim();
-    const prompt = ($("#testerPromptInput") || {}).value.trim() || DEFAULT_PROMPT_TEXT;
-    if (!model) {
-      showToast("Model ID is required");
-      return;
+    const tester = state.tester;
+    const rev = tester.revision;
+    const plan = await loadTesterPlan();
+    if (rev !== tester.revision || !plan?.test_profiles.includes(protoId) || tester.results[protoId]?.busy) return;
+    const chat = protoId !== "embeddings" && protoId !== "rerank";
+    const prompt = $("#testerPromptInput").value.trim() || DEFAULT_PROMPT_TEXT;
+    tester.results[protoId] = { busy: true };
+    renderTesterResults();
+    try {
+      const { data } = await apiJSON("/api/gateway/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          protocol: protoId, model: tester.model, provider: tester.provider, native: tester.native,
+          expected_provider: plan.provider, expected_model: plan.upstream_model,
+          prompt: chat ? prompt : undefined,
+          stream: chat && tester.mode === "stream", tools: chat && tester.mode === "tools"
+        })
+      });
+      if (rev !== tester.revision) return;
+      tester.results[protoId] = data;
+      if (data.code === "test_target_changed" || data.code === "not_applicable") {
+        showToast(data.error);
+        resetTesterPlan();
+        loadTesterPlan();
+      }
+    } catch (err) {
+      if (rev === tester.revision) tester.results[protoId] = { ok: false, error: err.message };
+    } finally {
+      if (rev === tester.revision) renderTesterResults();
     }
-    state.tester.model = model;
-    state.tester.provider = provider;
-    state.tester.prompt = prompt;
-    if (protoId === "gemini") state.tester.showGemini = true;
-
-    state.tester.results[protoId] = { busy: true };
-    renderTesterResults();
-
-    const { data } = await apiJSON("/api/gateway/test", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        protocol: protoId,
-        model: model,
-        provider: provider,
-        prompt: prompt,
-        stream: state.tester.mode === "stream",
-        tools: state.tester.mode === "tools"
-      })
-    });
-    state.tester.results[protoId] = Object.assign({ busy: false }, data);
-    renderTesterResults();
     refreshStatsOnly();
   }
 
-  async function runThreeProtocols() {
-    const model = ($("#testerModelInput") || {}).value.trim();
-    if (!model) {
-      showToast("Model ID is required");
-      return;
-    }
-    const allBtn = $("#testAllThreeBtn");
-    if (allBtn) allBtn.disabled = true;
-    state.tester.showGemini = true;
-    state.tester.results = {};
-    try {
-      await Promise.all([
-        runProtocolProbe("openai-chat"),
-        runProtocolProbe("openai-responses"),
-        runProtocolProbe("anthropic"),
-        runProtocolProbe("gemini")
-      ]);
-    } finally {
-      if (allBtn) allBtn.disabled = false;
-    }
+  async function runModelTests() {
+    const tester = state.tester;
+    const rev = tester.revision;
+    const plan = await loadTesterPlan();
+    if (rev !== tester.revision || !plan || Object.values(tester.results).some((r) => r.busy)) return;
+    const profiles = plan.test_profiles;
+    const ids = profiles.includes("openai-chat")
+      ? profiles.filter((id) => id !== "embeddings" && id !== "rerank") : profiles;
+    await Promise.all(ids.map(runProtocolProbe));
   }
 
   // View 4: Connect Snippets & Recent Activity
@@ -2076,11 +2183,10 @@
   }
 
   // Client keys: named per-caller gateway keys with provider/model allowlists
-  const LEGACY_PROVIDER_IDS = ["google", "codex", "vertex"];
 
   function keyProviderChoices(selected) {
     const ids = state.providers.map((p) => p.id);
-    LEGACY_PROVIDER_IDS.concat(selected || []).forEach((id) => {
+    (selected || []).forEach((id) => {
       if (!ids.includes(id)) ids.push(id);
     });
     return ids;
@@ -2389,16 +2495,26 @@
 
     // Tester bindings
     $("#testerModelInput").addEventListener("input", (ev) => {
+      state.tester.native = false;
       state.tester.model = ev.target.value.trim();
+      resetTesterPlan();
+      state.tester.timer = setTimeout(loadTesterPlan, 220);
     });
     $("#testerProviderSelect").addEventListener("change", (ev) => {
+      state.tester.native = false;
       state.tester.provider = ev.target.value.trim();
+      resetTesterPlan();
+      loadTesterPlan();
     });
     $("#testerModeSeg").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-tmode]");
       if (!btn) return;
       const mode = btn.dataset.tmode;
+      if (state.tester.mode === mode) return;
       state.tester.mode = mode;
+      state.tester.revision++;
+      state.tester.results = {};
+      renderTesterResults();
       document.querySelectorAll("#testerModeSeg [data-tmode]").forEach((b) => {
         b.classList.toggle("on", b.dataset.tmode === mode);
       });
@@ -2411,7 +2527,7 @@
         }
       }
     });
-    $("#testAllThreeBtn").addEventListener("click", runThreeProtocols);
+    $("#testChatProtocols").addEventListener("click", runModelTests);
     document.querySelectorAll("[data-single-proto]").forEach((btn) => {
       btn.addEventListener("click", () => runProtocolProbe(btn.dataset.singleProto));
     });
