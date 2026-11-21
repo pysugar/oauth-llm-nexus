@@ -17,8 +17,10 @@ def check(url, model):
             body = {"model": model, "query": "法国的首都是哪里？", "documents": order, "top_n": top}
             req = Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
             with http.open(req, timeout=90) as response:
-                rows = json.load(response)["results"]
-            assert [row["index"] for row in rows] == [expected, 1 - expected][:top]
+                reply = json.load(response)
+                assert reply["model"] == model, reply["model"]
+                rows = reply["results"]
+            assert [row["index"] for row in rows] == [expected, 1 - expected][:top], (expected, top, rows)
             for row in rows:
                 score = row["relevance_score"]
                 assert type(row["index"]) is int and type(score) in (int, float) and math.isfinite(score) and 0 <= score <= 1

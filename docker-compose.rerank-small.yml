@@ -1,0 +1,9 @@
+services:
+  ollama-rerank:
+    volumes:
+      - type: bind
+        source: ${OLLAMA_RERANK_SMALL_GGUF:?Set OLLAMA_RERANK_SMALL_GGUF to the existing 0.6B GGUF file}
+        target: /models/0.6b.gguf
+        read_only: true
+        bind:
+          create_host_path: false

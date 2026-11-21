@@ -11,8 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import llama_cpp
 
 
-MODEL = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
-WEIGHTS = "143cbc3a4b2ebbd0b4022931c22a257c1c501cf20eeae0e65b1131183506ce65"
+DEFAULT_MODEL = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
+SMALL_MODEL = "dengcao/Qwen3-Reranker-0.6B:Q8_0"
+WEIGHTS = {
+    DEFAULT_MODEL: ("/models/model.gguf", "143cbc3a4b2ebbd0b4022931c22a257c1c501cf20eeae0e65b1131183506ce65"),
+    SMALL_MODEL: ("/models/0.6b.gguf", "ad693e485b0b193e1fa84c92c1fc195c05958d7b836fcb201c3828a31a3eb8ea"),
+}
 SYSTEM = (
     '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query '
     'and the Instruct provided. Note that the answer can only be "yes" or "no".'
@@ -30,11 +34,20 @@ class RequestError(Exception):
         self.status = status
 
 
+def verify_relevance(ranker):
+    documents = ["太阳是一颗恒星。", "巴黎是法国的首都。"]
+    for order in (documents, documents[::-1]):
+        rows = ranker.rank("法国的首都是哪里？", order, 2, False)["results"]
+        if rows[0]["index"] != order.index(documents[1]) or rows[0]["relevance_score"] <= rows[1]["relevance_score"]:
+            raise ValueError("GGUF failed the Chinese relevance and order check")
+
+
 class Reranker:
-    def __init__(self, path):
+    def __init__(self, model, path, digest):
+        self.model = model
         with open(path, "rb") as weights:
-            if hashlib.file_digest(weights, "sha256").hexdigest() != WEIGHTS:
-                raise RuntimeError("GGUF digest does not match the configured 4B model")
+            if hashlib.file_digest(weights, "sha256").hexdigest() != digest:
+                raise RuntimeError(f"GGUF digest does not match {model}")
         threads = int(os.environ.get("CPU_THREADS", "8"))
         self.llm = llama_cpp.Llama(model_path=path, n_ctx=4096, n_batch=256, n_threads=threads,
                                    n_threads_batch=threads, n_gpu_layers=0, verbose=False)
@@ -76,15 +89,18 @@ class Reranker:
                 ranked.append(row)
                 count += token_count
             ranked.sort(key=lambda row: -row["relevance_score"])
-            return {"model": MODEL, "results": ranked[:top_n], "usage": {"total_tokens": count}}
+            return {"model": self.model, "results": ranked[:top_n], "usage": {"total_tokens": count}}
         finally:
             self.lock.release()
 
 
-def inputs(data):
+def inputs(data, models, rejected):
     if not isinstance(data, dict):
         raise RequestError(400, "Expected a JSON object")
-    if data.get("model") != MODEL:
+    model = data.get("model")
+    if isinstance(model, str) and model in rejected:
+        raise RequestError(422, rejected[model])
+    if not isinstance(model, str) or model not in models:
         raise RequestError(404, "Unknown rerank model")
     query, docs = data.get("query"), data.get("documents")
     if not isinstance(query, str) or not query.strip() or not isinstance(docs, list) or not 1 <= len(docs) <= MAX_DOCUMENTS:
@@ -98,7 +114,7 @@ def inputs(data):
     include = data.get("return_documents", False)
     if type(include) is not bool:
         raise RequestError(400, "return_documents must be a boolean")
-    return query, docs, top, include
+    return models[model], (query, docs, top, include)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -115,7 +131,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":
-            self.respond(200, {"model": MODEL, "weights_sha256": WEIGHTS})
+            self.respond(200, {"model": DEFAULT_MODEL, "weights_sha256": WEIGHTS[DEFAULT_MODEL][1],
+                               "models": {model: WEIGHTS[model][1] for model in self.server.models},
+                               "rejected_models": self.server.rejected})
         else:
             self.respond(404, {"error": "Unknown path"})
 
@@ -128,7 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(413, "Invalid request size")
             self.connection.settimeout(15)
             request = json.loads(self.rfile.read(length))
-            result = self.server.reranker.rank(*inputs(request))
+            model, args = inputs(request, self.server.models, self.server.rejected)
+            result = model.rank(*args)
         except RequestError as exc:
             self.respond(exc.status, {"error": str(exc)})
         except (ValueError, TimeoutError):
@@ -140,8 +159,25 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, result)
 
 
+def load_models():
+    models, rejected = {}, {}
+    for name, (path, digest) in WEIGHTS.items():
+        if name != DEFAULT_MODEL and not os.path.exists(path):
+            continue
+        try:
+            ranker = Reranker(name, path, digest)
+            verify_relevance(ranker)
+        except (OSError, ValueError, RuntimeError) as exc:
+            if name == DEFAULT_MODEL:
+                raise
+            logging.warning("Rejected %s: %s", name, exc)
+            rejected[name] = "The installed GGUF failed reranker validation"
+            continue
+        models[name] = ranker
+    return models, rejected
+
+
 if __name__ == "__main__":
-    model = Reranker("/models/model.gguf")
     server = ThreadingHTTPServer(("0.0.0.0", 8187), Handler)
-    server.reranker = model
+    server.models, server.rejected = load_models()
     server.serve_forever()

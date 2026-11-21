@@ -15,3 +15,9 @@ docker compose -f docker-compose.yml -f docker-compose.rerank.yml up -d nexus
 ```
 
 网关需运行包含 `NEXUS_<PROVIDER>_RERANK_URL` 支持的构建。管理后台选 Ollama 的完整 4B 模型名运行重排专项，通过后将 `pkm-rerank` 固定到该成员。适配器接受 `query`、1–32 个 `documents` 和可选 `top_n`，默认返回全排列。每对问题与段落的上限是包含模板在内的 4096 tokens，超限返回 HTTP 413，同一时间已有推理则返回 HTTP 503。
+
+### 0.6B 权重与上线检查
+
+可在上述 Compose 文件后叠加 `-f docker-compose.rerank-small.yml`，并把 `OLLAMA_RERANK_SMALL_GGUF` 指向 `ollama show --modelfile 'dengcao/Qwen3-Reranker-0.6B:Q8_0'` 给出的现有文件。启动时按完整模型名分别核验 SHA-256、中文相关性和换序。内部 `GET /healthz` 的 `models` 列出可用模型，`rejected_models` 给出未通过检查的模型。请求被拒模型返回 HTTP 422；未挂载或未知模型返回 HTTP 404。
+
+2026-11-21 在 pn51 对同一问题“法国的首都是哪里？”验证了两段原文。4B 对“巴黎是法国的首都。”打分 0.998703，对“太阳是一颗恒星。”打分 0.000013，两种输入顺序均把巴黎排第一。0.6B 的已装 GGUF（SHA-256 `ad693e485b0b193e1fa84c92c1fc195c05958d7b836fcb201c3828a31a3eb8ea`）对两段均返回 0.5。按官方模板独立计算，两段的 yes/no logits 均为 0；该文件的整个 `token_embd.weight` 张量为零。此结果针对这一个文件。现有 `pkm-rerank` 绑定 4B。[Qwen 0.6B 官方模型卡](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B)
