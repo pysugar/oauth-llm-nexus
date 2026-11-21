@@ -70,6 +70,16 @@ func TestGenericCompatProxyUsesLiveRegistry(t *testing.T) {
 	}
 }
 
+func TestWorkersAIRequiresCatalogCheckedRoutes(t *testing.T) {
+	p := &provider.Provider{ID: "custom-workers", Preset: "cloudflare"}
+	handler := GenericCompatProxyHandler(provider.NewRegistryWithProviders(nil, p))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, makeGenericRequest("POST", "/custom-workers/v1/chat/completions", p.ID, "{}"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unexpected raw account proxy status: %d", rec.Code)
+	}
+}
+
 func TestRegisteredVertexPublisher(t *testing.T) {
 	var calls int
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

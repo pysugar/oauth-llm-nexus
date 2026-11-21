@@ -320,7 +320,7 @@ brew services restart oauth-llm-nexus
 
 ## 🔀 多后端 API 聚合网关
 
-`oauth-llm-nexus` 支持将 4 种客户端入口协议（`/v1/chat/completions`、`/v1/responses`、`/anthropic/v1/messages` 与 `/v1/messages`、`/v1beta/models/*`）统一路由或跨协议转换到以下 7 个内置后端（配置文件见 [`config/providers.yaml`](config/providers.yaml)，支持从 `NEXUS_<ID>_API_KEYS`、`<ID>_API_KEYS`（如 `GEMINI_API_KEYS`）、`NEXUS_<ID>_API_KEY`、`<ID>_API_KEY` 合并去重加载多把密钥，并支持 `round-robin` 轮询分摊与 `sticky` 接力及 `/ui` 多后端矩阵视图）：
+`oauth-llm-nexus` 支持将 4 种客户端入口协议（`/v1/chat/completions`、`/v1/responses`、`/anthropic/v1/messages` 与 `/v1/messages`、`/v1beta/models/*`）统一路由或跨协议转换到已注册的内置后端（配置文件见 [`config/providers.yaml`](config/providers.yaml)，支持从 `NEXUS_<ID>_API_KEYS`、`<ID>_API_KEYS`（如 `GEMINI_API_KEYS`）、`NEXUS_<ID>_API_KEY`、`<ID>_API_KEY` 合并去重加载多把密钥，并支持 `round-robin` 轮询分摊与 `sticky` 接力及 `/ui` 多后端矩阵视图）：
 
 | 后端 ID | 默认地址 | 密钥环境变量 | 原生协议 |
 |:--------|:---------|:-------------|:---------|
@@ -331,6 +331,9 @@ brew services restart oauth-llm-nexus
 | `ollama` | `http://localhost:11434/v1` | *（无需密钥）* | `openai-chat`, `anthropic` |
 | `deepseek` | `https://api.deepseek.com/v1` | `NEXUS_DEEPSEEK_API_KEY` / `DEEPSEEK_API_KEY` | `openai-chat`, `anthropic` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `NEXUS_GEMINI_API_KEYS` / `GEMINI_API_KEYS` / `GEMINI_API_KEY` | `gemini` |
+| `cloudflare` | Cloudflare Workers AI 账户接口 | `CF_ACCOUNT_ID` 和 `CF_API_TOKEN` | `openai-chat`、向量、BGE 原生重排 |
+
+Workers AI 目录按 Cloudflare 托管来源查询，再逐条核对来源、`@cf/` 模型名和 `require_workers_paid` 标志。实际转发也要通过目录和模型类型校验。发布后，客户端可向 `POST /v1/rerank` 传入 `pkm-rerank-cloudflare`。每账户每天共享 10,000 Neurons，台北时间 08:00 重置。Workers Free 达限即停，Workers Paid 超额按量计费。[Workers AI 计费](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 更多关于 IR 协议转换架构、运行时切换与故障转移的细节请参阅 [`docs/design_proposals/api-aggregation-gateway.md`](docs/design_proposals/api-aggregation-gateway.md)。
 

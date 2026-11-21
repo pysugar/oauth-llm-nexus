@@ -94,3 +94,9 @@ providers:
     preset: voyage
     display_name: Voyage AI
     enabled: true
+
+  # Cloudflare-hosted Workers AI models eligible for the daily allocation.
+  # Account and bearer token: CF_ACCOUNT_ID and CF_API_TOKEN.
+  - id: cloudflare
+    preset: cloudflare
+    enabled: true

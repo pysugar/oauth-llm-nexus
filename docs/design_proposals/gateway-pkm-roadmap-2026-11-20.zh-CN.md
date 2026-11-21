@@ -1,6 +1,6 @@
 # Nexus Gateway 与 PKM Front App 的产品边界和实施规划
 
-2026-11-20 初稿，2026-11-21 修订。Nexus 基线为 `d5c3a8f`。本轮核对了 GeoPilot 的本机交接与 `geopilot-saas@0d55562` 源码，以及 Magpie 本地和上游一致的 `b704e4f9d`。独立的 `pkm-app` 已有本地起步版。按任务和数据边界分成 13 组的模型预置保存在配置文件中，由各 Gateway 管理员确认并发布。[Nexus 工程交接](handoff-2026-11-20.md) · [Magpie 对照版本](https://github.com/yetone/magpie/tree/b704e4f9d835e410af35737b137cb6891c4f8391)
+2026-11-20 初稿，2026-11-21 修订。Nexus 基线为 `d5c3a8f`。本轮核对了 GeoPilot 的本机交接与 `geopilot-saas@0d55562` 源码，以及 Magpie 本地和上游一致的 `b704e4f9d`。独立的 `pkm-app` 已有本地起步版。按任务和数据边界分成 14 组的模型预置保存在配置文件中，由各 Gateway 管理员确认并发布。[Nexus 工程交接](handoff-2026-11-20.md) · [Magpie 对照版本](https://github.com/yetone/magpie/tree/b704e4f9d835e410af35737b137cb6891c4f8391)
 
 ## 两个产品，各自解决一个问题
 
@@ -72,7 +72,7 @@ flowchart LR
 
 Gateway 按实际命中的 OpenAI 模型家族设置初始推理强度。Luna 为 `xhigh`，Terra 为 `medium`，Sol 为 `high`，Astra 为 `xhigh`。管理员可在「路由与矩阵」即时调整，调用方显式传入的强度优先。Gemini 的默认候选选用支持文本与图片输入的 Hydrogen。[OpenAI 强度选项](https://developers.openai.com/api/docs/models) · [Gemini 4 Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen)
 
-2026-11-21 更新为 13 组。日常任务选 Terra，只有复杂推理、疑难排错和跨资料冲突才选 Sol。Astra 的 `selection` 为 `manual_only`，任务列表为空，其他组的候选均不含 Astra。简单、可批量验收的分类用 Luna。Front 默认发送 `pkm-chat`；文本长短、队列繁忙和当月剩余额度都不触发升档。公共名需由 Gateway 发布，`members` 定义可用候选次序。[机器可读预置](../../config/pkm_model_presets.json) · [OpenAI API 发布记录](https://developers.openai.com/api/docs/changelog)
+2026-11-21 更新为 14 组。日常任务选 Terra，只有复杂推理、疑难排错和跨资料冲突才选 Sol。Astra 的 `selection` 为 `manual_only`，任务列表为空，其他组的候选均不含 Astra。简单、可批量验收的分类用 Luna。Front 默认发送 `pkm-chat`；文本长短、队列繁忙和当月剩余额度都不触发升档。公共名需由 Gateway 发布，`members` 定义可用候选次序。[机器可读预置](../../config/pkm_model_presets.json) · [OpenAI API 发布记录](https://developers.openai.com/api/docs/changelog)
 
 | 公共名 | 用途 | 首选及备选 | 验收与边界 |
 | --- | --- | --- | --- |
@@ -89,6 +89,7 @@ Gateway 按实际命中的 OpenAI 模型家族设置初始推理强度。Luna �
 | `pkm-embed`（同空间名 `pkm-embed-openai`） | OpenAI 文档及查询向量 | 固定 `text-embedding-3-small`，1536 维，cosine | 沿用已有空间 ID。两个公共名应发布到同一绑定，已建索引可继续读取。[OpenAI Embeddings](https://developers.openai.com/api/docs/guides/embeddings) |
 | `pkm-embed-local` | 本地开源向量 | 固定 Ollama `nomic-embed-text:latest`，768 维，cosine | 以本机模型摘要锁定 v1.5；文档和查询分别加 `search_document: `、`search_query: `。模型卡标注英语，用相同中文检索题单独比较召回率。[Ollama 目录](https://ollama.com/library/nomic-embed-text) · [Nomic 模型卡](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) |
 | `pkm-rerank` | 本地候选重排 | 等待用户提供的 Ollama Local 服务 | 已核准成员为空，检索保留初排和引用。[Nexus 重排入口](../../internal/gateway/server/rerank.go) |
+| `pkm-rerank-cloudflare` | 允许发往云端的候选段落重排 | 固定 Cloudflare Workers AI `@cf/baai/bge-reranker-base` | 客户端显式选用，返回候选原始序号、相关分数及上游报告的 Neurons。[Cloudflare 模型说明](https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/) |
 
 **数据使用。** OpenAI 官方 API 的输入和输出默认不用于训练，组织主动加入数据共享时例外。常规滥用监控日志通常最长保留 30 天，官方列有例外情形。应用采用的 `store:false` 用于关闭该请求的存储选项。受限入口只允许最终请求发向 `https://api.openai.com/v1/chat/completions`，沿用 Gateway 的密钥、模型和预算校验；正文不进入 Gateway 的可选请求监控。严格离线资料选择本地阅读和本地空间。[OpenAI API 数据控制](https://developers.openai.com/api/docs/guides/your-data)
 

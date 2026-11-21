@@ -32,6 +32,9 @@ class PresetTests(unittest.TestCase):
         self.assertEqual([m["provider"] for m in BY_ID["pkm-private"]["members"]], ["openai"])
         self.assertIn("no_external_egress", BY_ID["pkm-local"]["requires"])
         self.assertIn("no_external_egress", BY_ID["pkm-rerank"]["requires"])
+        self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["members"],
+                         [{"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}])
+        self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["strategy"], "pinned")
 
     def test_two_distinct_embedding_spaces(self):
         spaces = [g for g in GROUPS if g["kind"] == "embedding"]

@@ -177,6 +177,7 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 		resp, err := c.client.Do(req)
 		if err != nil {
 			cancel()
+			err = p.SafeError(err)
 			return c.recordError(p.ID, err), err
 		}
 
@@ -187,7 +188,7 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 			return c.recordError(p.ID, err), err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			ge := parseHTTPStatusError(resp.StatusCode, body)
+			ge := p.SafeError(parseHTTPStatusError(resp.StatusCode, body))
 			lastErr = ge
 			if shouldRotateCatalogKey(resp.StatusCode, body) && p.Keys != nil {
 				dur := parseRetryAfterHeader(resp.Header)
@@ -208,7 +209,14 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 		if p.Keys != nil {
 			p.Keys.MarkSuccess(key)
 		}
-		inventory, err := parseInventory(p, proto, body)
+		var inventory []ModelInfo
+		if p.IsWorkersAI() {
+			pageCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+			inventory, err = c.workersInventory(pageCtx, p, key, body)
+			stop()
+		} else {
+			inventory, err = parseInventory(p, proto, body)
+		}
 		if err != nil {
 			return c.recordError(p.ID, err), err
 		}

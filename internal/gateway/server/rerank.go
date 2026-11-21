@@ -13,9 +13,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
-// HandleRerank serves POST /v1/rerank (and /rerank): the body Cohere, Jina and Voyage share
-// (model, query, documents, top_n/top_k, return_documents) is passed through with only `model`
-// rewritten, with routing, key rotation and failover like embeddings.
+// HandleRerank serves the common documents-based rerank API, translating Workers AI's native format.
 func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	errCodec := codecs.MustFor(ir.ProtoOpenAIChat)
@@ -62,15 +60,10 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	var lastProvider string
 	for _, cand := range plan.Candidates {
 		lastProvider = cand.Provider.ID
-		payload, err := codec.RewriteModelJSON(rawBody, cand.UpstreamModel)
-		if err != nil {
-			lastErr = ir.NewError(400, "invalid_json", err.Error())
-			break
-		}
-		endpoint := strings.TrimRight(strings.TrimSpace(cand.Provider.EndpointFor(ir.ProtoOpenAIChat)), "/") + "/rerank"
-		body, attemptErr := s.postJSONWithKeys(r, cand, ir.ProtoOpenAIChat, endpoint, payload, plan.Forced)
+		body, route, attemptErr := s.attemptRerank(r, cand, rawBody, plan.Forced)
 		if attemptErr == nil {
-			setProvenanceHeaders(w, cand, "passthrough")
+			setProvenanceHeaders(w, cand, route)
+			callFrom(r).Route = route
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(body)
@@ -90,6 +83,20 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordError(r, lastProvider, req.Model, lastErr.HTTPStatus, time.Since(start), lastErr.Message)
 	s.writeError(w, errCodec, lastErr)
+}
+
+func (s *Server) attemptRerank(r *http.Request, cand router.Candidate, raw []byte, forced bool) ([]byte, string, *ir.GatewayError) {
+	if cand.Provider.IsWorkersAI() {
+		body, ge := s.workersRerank(r, cand, raw, forced)
+		return body, "translated:workers-ai", ge
+	}
+	payload, err := codec.RewriteModelJSON(raw, cand.UpstreamModel)
+	if err != nil {
+		return nil, "", ir.NewError(400, "invalid_json", err.Error())
+	}
+	endpoint := strings.TrimRight(strings.TrimSpace(cand.Provider.EndpointFor(ir.ProtoOpenAIChat)), "/") + "/rerank"
+	body, ge := s.postJSONWithKeys(r, cand, ir.ProtoOpenAIChat, endpoint, payload, forced)
+	return body, "passthrough", ge
 }
 
 // rerankTokens reads usage from Voyage/Jina (usage.total_tokens) or Cohere (billed search units).

@@ -34,6 +34,10 @@ func (s *Server) executePlan(
 candidates:
 	for _, cand := range plan.Candidates {
 		lastProvider = cand.Provider.ID
+		if ge := s.Registry.Catalog().CheckWorkersModel(r.Context(), cand.Provider, cand.UpstreamModel, provider.Chat); ge != nil {
+			lastErr = ge
+			continue
+		}
 
 		// A provider that skips masking (a local model) gets the client's request as written.
 		irReq, rawBody := maskedReq, maskedBody
@@ -258,8 +262,8 @@ func (s *Server) attemptWithKeys(
 				// Never punish upstream backends when the downstream client disconnects.
 				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ir.NewError(499, "request_canceled", "client canceled request")
 			}
-			ge := ir.NewError(502, "upstream_transport_error", err.Error())
-			s.Cooldown.MarkFailure(cand.Provider.ID, ge.HTTPStatus, err.Error())
+			ge := ir.NewError(502, "upstream_transport_error", cand.Provider.SafeError(err).Error())
+			s.Cooldown.MarkFailure(cand.Provider.ID, ge.HTTPStatus, ge.Message)
 			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
 		}
 
@@ -463,6 +467,14 @@ func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte,
 			return nil, ir.NewError(400, "invalid_json", "merge extra_body: "+err.Error())
 		}
 		out = next
+	}
+	// The account catalog authorizes this exact upstream model, including after configured transforms.
+	if cand.Provider.IsWorkersAI() {
+		selected, err := codec.RewriteModelJSON(out, cand.UpstreamModel)
+		if err != nil {
+			return nil, ir.NewError(400, "invalid_json", err.Error())
+		}
+		out = selected
 	}
 	return s.applyFamilyEffort(targetProto, out, cand)
 }

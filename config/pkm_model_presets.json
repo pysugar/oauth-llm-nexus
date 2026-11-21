@@ -159,6 +159,16 @@
       "strategy": "failover",
       "discovery": {"providers": ["ollama"]},
       "members": []
+    },
+    {
+      "id": "pkm-rerank-cloudflare",
+      "tasks": ["rerank_cloud_passages"],
+      "kind": "rerank",
+      "requires": ["document_indices", "relevance_scores"],
+      "strategy": "pinned",
+      "members": [
+        {"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}
+      ]
     }
   ]
 }

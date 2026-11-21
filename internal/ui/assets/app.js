@@ -35,6 +35,7 @@
       free_only_banner: "已开启仅显示免费模型（free_only: true），仅列出 0 费用文本模型；可在下方运行时开关直接切换。",
       sw_enabled: "启用后端",
       sw_free_only: "仅免费模型",
+      workers_catalog: "仅显示 Cloudflare 托管且可使用 Workers Free 的模型。每日额度由 Cloudflare 账户共享，Workers Paid 超额按量计费。",
       sw_include_non_chat: "客户端目录包含非对话模型",
       lbl_prefer_proto: "首选协议",
       add_key_placeholder: "追加 API Key…",
@@ -184,6 +185,7 @@
       free_only_banner: "OpenRouter free-only filtering is active (free_only: true). Toggle Free Only below to list paid catalog models.",
       sw_enabled: "Enabled",
       sw_free_only: "Free Only",
+      workers_catalog: "Cloudflare-hosted models available on Workers Free. The daily allowance is shared across the account. Workers Paid charges for overages.",
       sw_include_non_chat: "Include non-chat in client catalogs",
       lbl_prefer_proto: "Preferred",
       add_key_placeholder: "Append API key…",
@@ -1162,7 +1164,8 @@
         el("div", { class: "runtime-switches" }, [keyStratCtl, preferCtl].filter(Boolean))
       ),
       el("div", { id: "providerStatsMount" }, renderProviderStatsStrip(p)),
-      p.free_only ? el("div", { class: "notice-banner", text: t("free_only_banner") }) : null,
+      p.preset === "cloudflare" ? el("div", { class: "notice-banner", text: t("workers_catalog") }) :
+        p.free_only ? el("div", { class: "notice-banner", text: t("free_only_banner") }) : null,
       cd && cd.reason ? el("div", { class: "notice-banner warn", text: "Cooldown (" + (cd.failures || 1) + "x): " + cd.reason }) : null,
       p.catalog_error ? el("div", { class: "notice-banner err", text: "Catalog error: " + p.catalog_error }) : null
     );

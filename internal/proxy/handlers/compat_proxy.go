@@ -23,7 +23,8 @@ func GenericCompatProxyHandler(reg *provider.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "provider")
 		p, ok := reg.Get(id)
-		if !ok {
+		// Workers AI exposes an account API. Serve it through the catalog-checked inference routes only.
+		if !ok || p.IsWorkersAI() {
 			http.NotFound(w, r)
 			return
 		}

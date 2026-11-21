@@ -31,7 +31,7 @@ type Preset struct {
 	Unredacted        bool // a local model: privacy masking is skipped
 }
 
-// DefaultPresetOrder lists the 7 built-in API aggregation presets in default fallback priority order.
+// DefaultPresetOrder lists built-in providers in fallback priority order.
 var DefaultPresetOrder = []string{
 	"openai",
 	"openrouter",
@@ -41,9 +41,19 @@ var DefaultPresetOrder = []string{
 	"deepseek",
 	"gemini",
 	"voyage",
+	"cloudflare",
 }
 
 var builtInPresets = map[string]Preset{
+	"cloudflare": {
+		ID:          "cloudflare",
+		DisplayName: "Cloudflare Workers AI",
+		Endpoints:   Endpoints{OpenAIChat: "https://api.cloudflare.com/client/v4"},
+		Native:      []ir.Protocol{ir.ProtoOpenAIChat},
+		Prefer:      ir.ProtoOpenAIChat,
+		AuthMode:    "bearer",
+		Timeout:     90 * time.Second,
+	},
 	"openai": {
 		ID:          "openai",
 		DisplayName: "OpenAI",

@@ -18,6 +18,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/redact"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
@@ -155,6 +156,9 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) attemptEmbedding(r *http.Request, cand router.Candidate, req *embeddingRequest, rawBody []byte, forced bool) (embeddingResult, *ir.GatewayError) {
+	if ge := s.Registry.Catalog().CheckWorkersModel(r.Context(), cand.Provider, cand.UpstreamModel, provider.Embedding); ge != nil {
+		return embeddingResult{}, ge
+	}
 	switch cand.Provider.EmbeddingProtocol() {
 	case ir.ProtoOpenAIChat:
 		payload, ge := buildOpenAIEmbeddingPayload(rawBody, cand)
@@ -411,8 +415,8 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand router.Candidate, proto 
 			if errors.Is(r.Context().Err(), context.Canceled) {
 				return nil, ir.NewError(499, "request_canceled", "client canceled request")
 			}
-			ge := ir.NewError(502, "upstream_transport_error", err.Error())
-			s.Cooldown.MarkFailure(p.ID, ge.HTTPStatus, err.Error())
+			ge := ir.NewError(502, "upstream_transport_error", p.SafeError(err).Error())
+			s.Cooldown.MarkFailure(p.ID, ge.HTTPStatus, ge.Message)
 			return nil, ge
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRequestBodyBytes))

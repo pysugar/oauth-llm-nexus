@@ -29,6 +29,8 @@ services:
       # Server Configuration
       - PORT=8080
       - HOST=0.0.0.0
+      - CF_ACCOUNT_ID
+      - CF_API_TOKEN
       # Optional: Enable verbose logging
       # - NEXUS_VERBOSE=true
       # Hostnames (besides localhost and IPs) the admin console may be reached under

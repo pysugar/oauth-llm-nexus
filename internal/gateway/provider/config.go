@@ -413,6 +413,14 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 
 	// Collect API keys from YAML and environment overrides.
 	var keys []string
+	if p.IsWorkersAI() {
+		p.workersAccount = strings.TrimSpace(os.Getenv("CF_ACCOUNT_ID"))
+		if token := strings.TrimSpace(os.Getenv("CF_API_TOKEN")); token != "" {
+			keys = append(keys, token)
+		}
+		// Account eligibility comes from the live Workers AI catalog.
+		p.StaticModels = nil
+	}
 	if k := expandEnvVal(cfg.APIKey); k != "" {
 		keys = append(keys, splitKeyList(k)...)
 	}

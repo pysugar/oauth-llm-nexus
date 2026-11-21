@@ -320,7 +320,7 @@ The test bench checks four protocols for chat models, two indexed vectors for em
 
 ## 🔀 Multi-Backend API Aggregation
 
-`oauth-llm-nexus` supports routing any of the 4 frontend protocols (`/v1/chat/completions`, `/v1/responses`, `/anthropic/v1/messages` or `/v1/messages`, `/v1beta/models/*`) across 7 built-in upstream presets configured in [`config/providers.yaml`](config/providers.yaml) and env vars (`NEXUS_<ID>_API_KEYS`, `<ID>_API_KEYS`, `NEXUS_<ID>_API_KEY`, `<ID>_API_KEY`) with `round-robin` or `sticky` multi-key relay and canonical model-to-backends discovery (`/ui`):
+`oauth-llm-nexus` supports routing any of the 4 frontend protocols (`/v1/chat/completions`, `/v1/responses`, `/anthropic/v1/messages` or `/v1/messages`, `/v1beta/models/*`) through the upstream presets configured in [`config/providers.yaml`](config/providers.yaml) and env vars (`NEXUS_<ID>_API_KEYS`, `<ID>_API_KEYS`, `NEXUS_<ID>_API_KEY`, `<ID>_API_KEY`) with `round-robin` or `sticky` multi-key relay and canonical model-to-backends discovery (`/ui`):
 
 | Provider ID | Default Endpoint | Env Key Variable | Native Protocols |
 |:------------|:-----------------|:-----------------|:-----------------|
@@ -331,6 +331,9 @@ The test bench checks four protocols for chat models, two indexed vectors for em
 | `ollama` | `http://localhost:11434/v1` | *(no key required)* | `openai-chat`, `anthropic` |
 | `deepseek` | `https://api.deepseek.com/v1` | `NEXUS_DEEPSEEK_API_KEY` / `DEEPSEEK_API_KEY` | `openai-chat`, `anthropic` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `NEXUS_GEMINI_API_KEYS` / `GEMINI_API_KEYS` / `GEMINI_API_KEY` | `gemini` |
+| `cloudflare` | Cloudflare Workers AI account API | `CF_ACCOUNT_ID` and `CF_API_TOKEN` | `openai-chat`, embeddings, native BGE rerank |
+
+Workers AI discovery requests the Cloudflare-hosted source and checks each entry’s source, `@cf/` ID and `require_workers_paid` flag. Inference requires an eligible catalog entry for the requested operation. `POST /v1/rerank` accepts `pkm-rerank-cloudflare` after publication. Cloudflare allocates 10,000 Neurons per account per day, resetting at 00:00 UTC. Workers Free stops at the limit. Workers Paid charges for overages. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 See [`docs/design_proposals/api-aggregation-gateway.md`](docs/design_proposals/api-aggregation-gateway.md) for IR codec architecture, runtime switching examples, and protocol translation details.
 

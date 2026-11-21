@@ -26,6 +26,7 @@ type Provider struct {
 	mu             sync.RWMutex
 	ID             string
 	Preset         string
+	workersAccount string
 	DisplayName    string
 	Enabled        bool
 	Endpoints      Endpoints
@@ -220,6 +221,9 @@ func (p *Provider) BaseURL() string {
 func (p *Provider) EndpointFor(proto ir.Protocol) string {
 	switch proto {
 	case ir.ProtoOpenAIChat:
+		if p.IsWorkersAI() {
+			return p.workersAIBase() + "/v1"
+		}
 		return p.Endpoints.OpenAIChat
 	case ir.ProtoOpenAIResp:
 		return p.Endpoints.OpenAIResponses
@@ -236,6 +240,9 @@ func (p *Provider) EndpointFor(proto ir.Protocol) string {
 func (p *Provider) HasCredentials() bool {
 	if p == nil {
 		return false
+	}
+	if p.IsWorkersAI() {
+		return workersAccountID.MatchString(p.workersAccount) && p.Keys != nil && p.Keys.Count() > 0
 	}
 	if p.NoKey || (p.Keys != nil && p.Keys.IsNoKey()) {
 		return true
@@ -326,6 +333,9 @@ func (p *Provider) EndpointURL(proto ir.Protocol, upstreamModel string, stream b
 
 // ModelsListURL returns the URL used to discover available models for this provider.
 func (p *Provider) ModelsListURL() (urlStr string, proto ir.Protocol) {
+	if p.IsWorkersAI() {
+		return p.workersModelsURL(1), ir.ProtoOpenAIChat
+	}
 	if p.NoChat && len(p.StaticModels) > 0 {
 		return "", "" // static-only provider without a /models listing
 	}
