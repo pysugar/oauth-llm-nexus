@@ -121,6 +121,39 @@ button, input, select {
   color: inherit;
 }
 
+/* Cross-provider model catalog */
+.catalog-search, .catalog-editor, .catalog-pager, .catalog-chips {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.catalog-search input { flex: 1 1 240px; }
+.catalog-search, .catalog-filters { margin-bottom: 12px; }
+.catalog-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px 12px; }
+.catalog-filters .field { min-width: 0; }
+.catalog-filters select { width: 100%; }
+.catalog-chips:not(:empty), .catalog-notice { margin: 0 0 12px; }
+.catalog-editor { padding: 10px; margin: 0 0 12px; background: var(--accent-soft); border-radius: 8px; }
+.catalog-editor input { flex: 1 1 180px; min-width: 0; }
+.catalog-notice { color: var(--fg-2); }
+.catalog-scroll { overflow-x: auto; }
+.catalog-table { width: 100%; border-collapse: collapse; text-align: left; }
+.catalog-table th, .catalog-table td { padding: 10px 8px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+.catalog-table th { color: var(--fg-2); font-weight: 600; background: var(--card-2); }
+.catalog-table td:first-child, .catalog-table th:first-child { width: 32px; text-align: center; }
+.catalog-table input[type=checkbox] { width: 15px; height: 15px; margin: 2px 0; accent-color: var(--accent); cursor: pointer; }
+.catalog-table details { min-width: 160px; }
+.catalog-table summary { cursor: pointer; overflow-wrap: anywhere; font-weight: 600; color: var(--fg); }
+.catalog-detail { display: grid; gap: 4px; margin: 8px 0 0; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+.catalog-detail .btn { justify-self: start; }
+.catalog-table .catalog-chips { margin: 0; gap: 4px; }
+.catalog-table .catalog-secondary { display: block; color: var(--muted); margin-top: 3px; font-size: 12px; }
+.catalog-pager { justify-content: flex-end; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.catalog-table button.tag { cursor: pointer; }
+@media (max-width: 720px) {
+  .catalog-table { min-width: 660px; }
+  .catalog-panel { min-width: 0; }
+  .nav-seg { max-width: 100%; overflow-x: auto; }
+}
+
 /* Top header bar */
 .top {
   position: sticky;

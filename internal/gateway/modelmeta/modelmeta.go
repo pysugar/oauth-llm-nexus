@@ -25,16 +25,19 @@ const DefaultURL = "https://models.dev/api.json"
 
 // Meta is what is known about one model. Prices are USD per 1M tokens.
 type Meta struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cache_read"`
-	CacheWrite float64 `json:"cache_write"`
-	HasPrice   bool    `json:"has_price"`
-	Context    int     `json:"context,omitempty"`
-	MaxOutput  int     `json:"max_output,omitempty"`
-	Vision     *bool   `json:"vision,omitempty"`
-	Reasoning  bool    `json:"reasoning,omitempty"`
-	Source     string  `json:"source"` // "models.dev:<provider>", "canonical:<provider>", "override", "local"
+	Input      float64  `json:"input"`
+	Output     float64  `json:"output"`
+	CacheRead  float64  `json:"cache_read"`
+	CacheWrite float64  `json:"cache_write"`
+	HasPrice   bool     `json:"has_price"`
+	Context    int      `json:"context,omitempty"`
+	MaxOutput  int      `json:"max_output,omitempty"`
+	Vision     *bool    `json:"vision,omitempty"`
+	Inputs     []string `json:"input_modalities,omitempty"`
+	Outputs    []string `json:"output_modalities,omitempty"`
+	Tools      bool     `json:"tools,omitempty"`
+	Reasoning  bool     `json:"reasoning,omitempty"`
+	Source     string   `json:"source"` // "models.dev:<provider>", "canonical:<provider>", "override", "local"
 }
 
 // Cost prices usage at m's rates. Cache reads/writes without their own price bill at input.
@@ -229,8 +232,10 @@ type mdModel struct {
 		Output  int `json:"output"`
 	} `json:"limit"`
 	Modalities struct {
-		Input []string `json:"input"`
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
 	} `json:"modalities"`
+	ToolCall  bool `json:"tool_call"`
 	Reasoning bool `json:"reasoning"`
 }
 
@@ -275,7 +280,8 @@ func (r *Registry) load(raw []byte) error {
 }
 
 func toMeta(m mdModel, source string) Meta {
-	out := Meta{Context: m.Limit.Context, MaxOutput: m.Limit.Output, Reasoning: m.Reasoning, Source: source}
+	out := Meta{Context: m.Limit.Context, MaxOutput: m.Limit.Output, Reasoning: m.Reasoning, Source: source,
+		Inputs: m.Modalities.Input, Outputs: m.Modalities.Output, Tools: m.ToolCall}
 	if m.Cost != nil {
 		out.HasPrice = true
 		out.Input, out.Output = m.Cost.Input, m.Cost.Output
@@ -297,6 +303,21 @@ func toMeta(m mdModel, source string) Meta {
 var presetSource = map[string]string{
 	"openai": "openai", "openrouter": "openrouter", "nvidia": "nvidia", "deepseek": "deepseek",
 	"gemini": "google", "amd": "amd", "anthropic": "anthropic", "voyage": "voyage",
+}
+
+// ExactModel returns the source's own listing, without price overrides or cross-provider guesses.
+func (r *Registry) ExactModel(preset, providerID, model string) (Meta, bool) {
+	if r == nil {
+		return Meta{}, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, id := range []string{providerID, presetSource[preset], preset} {
+		if m, ok := r.byProv[id][strings.TrimPrefix(model, "models/")]; ok && id != "" {
+			return m, true
+		}
+	}
+	return Meta{}, false
 }
 
 // Lookup finds metadata for model as served by a provider of the given preset/id: user override,

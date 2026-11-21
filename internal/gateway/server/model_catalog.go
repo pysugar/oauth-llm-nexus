@@ -1,0 +1,226 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/pysugar/oauth-llm-nexus/config"
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type catalogKey struct {
+	Provider string `json:"provider_id"`
+	Model    string `json:"id"`
+}
+
+type catalogModel struct {
+	provider.ModelInfo
+	ProviderName string   `json:"provider_name"`
+	BackendState string   `json:"backend_state"`
+	Origin       string   `json:"origin"`
+	Aliases      []string `json:"aliases,omitempty"`
+	PKMTasks     []string `json:"pkm_tasks,omitempty"`
+	Features     []string `json:"features,omitempty"`
+	MetaSource   string   `json:"meta_source,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+}
+
+var pkmTasks = config.LoadPKMTasks()
+
+func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
+	rows := make(map[catalogKey]*catalogModel)
+	var stale []string
+	states := make(map[string]string)
+	cooldowns := s.Cooldown.Snapshot()
+	catalog := s.Registry.Catalog()
+	today := time.Now().UTC().Format(time.DateOnly)
+	for _, p := range s.Registry.List() {
+		state := "ready"
+		switch {
+		case !p.IsEnabled():
+			state = "disabled"
+		case !p.Available():
+			state = "unavailable"
+		case cooldowns[p.ID].CoolingDown:
+			state = "cooldown"
+		}
+		states[p.ID] = state
+		entries, _, issue := catalog.ModelEntries(p)
+		if issue != "" {
+			stale = append(stale, p.ID)
+		}
+		for _, entry := range entries {
+			origin := "catalog"
+			if entry.Static {
+				origin = "config"
+			}
+			rows[catalogKey{p.ID, entry.ID}] = &catalogModel{ModelInfo: entry, ProviderName: p.DisplayName, BackendState: state, Origin: origin}
+		}
+	}
+	for alias, routes := range db.GetAllModelCandidates() {
+		eligible, _ := s.Router.ConfiguredRoutes(routes, db.GetModelPolicy(alias))
+		for _, route := range eligible {
+			p, ok := s.Registry.Get(route.TargetProvider)
+			if !ok {
+				continue
+			}
+			target := strings.TrimSpace(route.TargetModel)
+			if target == "" {
+				target = p.MapModel(alias)
+			}
+			key := catalogKey{p.ID, target}
+			row := rows[key]
+			if row == nil {
+				entry := catalog.ModelDetails(p, target)
+				if entry.Status == "" {
+					entry.Status = "unknown"
+				}
+				entry.Status = entry.StatusOn(today)
+				row = &catalogModel{ModelInfo: entry, ProviderName: p.DisplayName, BackendState: states[p.ID], Origin: "route"}
+				rows[key] = row
+			}
+			row.Aliases = append(row.Aliases, alias)
+			row.PKMTasks = append(row.PKMTasks, pkmTasks[alias]...)
+		}
+	}
+	for _, row := range rows {
+		slices.Sort(row.Aliases)
+		slices.Sort(row.PKMTasks)
+		row.PKMTasks = slices.Compact(row.PKMTasks)
+		p, _ := s.Registry.Get(row.ProviderID)
+		if meta, ok := s.Meta.ExactModel(p.Preset, p.ID, row.ID); ok {
+			row.MetaSource = meta.Source
+			if len(row.InputModalities) == 0 {
+				row.InputModalities = meta.Inputs
+			}
+			if len(row.OutputModalities) == 0 {
+				row.OutputModalities = meta.Outputs
+			}
+			if meta.Tools {
+				row.Features = append(row.Features, "tool-use")
+			}
+			if meta.Reasoning {
+				row.Features = append(row.Features, "reasoning")
+			}
+		}
+	}
+	slices.Sort(stale)
+	return rows, stale
+}
+
+// HandleModelCatalog reads cached discovery snapshots. Viewing or filtering never probes a model.
+func (s *Server) HandleModelCatalog(w http.ResponseWriter, r *http.Request) {
+	rows, stale := s.catalogIndex()
+	var tags []models.ModelTag
+	if err := s.DB.WithContext(r.Context()).Order("provider_id, model_id, tag").Find(&tags).Error; err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read model tags"})
+		return
+	}
+	for _, tag := range tags {
+		if row := rows[catalogKey{tag.ProviderID, tag.ModelID}]; row != nil {
+			row.Tags = append(row.Tags, tag.Tag)
+		}
+	}
+	out := make([]*catalogModel, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b *catalogModel) int {
+		if result := provider.CompareModels(a.ModelInfo, b.ModelInfo); result != 0 {
+			return result
+		}
+		return strings.Compare(a.ProviderID, b.ProviderID)
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"models": out, "stale_providers": stale})
+}
+
+func normalizeCatalogTags(input []string) ([]string, error) {
+	tags := make([]string, 0, len(input))
+	for _, value := range input {
+		if strings.ContainsAny(value, ",，") || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return nil, errors.New("tags must not contain commas or control characters")
+		}
+		tag := strings.ToLower(strings.Join(strings.Fields(value), " "))
+		if tag == "" || utf8.RuneCountInString(tag) > 48 {
+			return nil, errors.New("tags must contain 1 to 48 characters")
+		}
+		tags = append(tags, tag)
+	}
+	slices.Sort(tags)
+	return slices.Compact(tags), nil
+}
+
+// HandleModelCatalogTags applies an idempotent delta to every selected model in one transaction.
+func (s *Server) HandleModelCatalogTags(w http.ResponseWriter, r *http.Request) {
+	var change struct {
+		Models []catalogKey `json:"models"`
+		Add    []string     `json:"add"`
+		Remove []string     `json:"remove"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&change); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tag change"})
+		return
+	}
+	if len(change.Models) == 0 || len(change.Models) > 100 || len(change.Add)+len(change.Remove) == 0 || len(change.Add)+len(change.Remove) > 32 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "select 1 to 100 models and 1 to 32 tags"})
+		return
+	}
+	add, err := normalizeCatalogTags(change.Add)
+	if err == nil {
+		change.Remove, err = normalizeCatalogTags(change.Remove)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	for _, tag := range add {
+		if slices.Contains(change.Remove, tag) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a tag cannot be both added and removed"})
+			return
+		}
+	}
+	known, _ := s.catalogIndex()
+	selected := make(map[catalogKey]bool)
+	for _, key := range change.Models {
+		if known[key] == nil {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "model inventory changed; refresh before editing tags"})
+			return
+		}
+		selected[key] = true
+	}
+	err = s.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var inserts []models.ModelTag
+		for key := range selected {
+			if len(change.Remove) != 0 {
+				if err := tx.Where("provider_id = ? AND model_id = ? AND tag IN ?", key.Provider, key.Model, change.Remove).Delete(&models.ModelTag{}).Error; err != nil {
+					return err
+				}
+			}
+			for _, tag := range add {
+				inserts = append(inserts, models.ModelTag{ProviderID: key.Provider, ModelID: key.Model, Tag: tag})
+			}
+		}
+		if len(inserts) != 0 {
+			return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(inserts, 100).Error
+		}
+		return nil
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save model tags"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"models_updated": len(selected)})
+}

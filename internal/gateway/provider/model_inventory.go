@@ -173,12 +173,20 @@ func declaredKind(op string) ModelKind {
 
 func describeModel(p *Provider, id string, item modelCatalogItem) ModelInfo {
 	m := ModelInfo{ID: id, ProviderID: p.ID, OwnedBy: p.ID, Kind: Unknown, TypeSource: "unknown"}
+	m.Task = strings.ToLower(strings.Join(strings.Fields(item.Task), "-"))
+	if item.Architecture != nil {
+		m.InputModalities = item.Architecture.InputModalities
+		m.OutputModalities = item.Architecture.OutputModalities
+	}
 	hint := nameKind(p.ID, id)
 	declared := map[ModelKind]bool{}
 	explicit, override := p.ModelCapabilities[id]
 	if override {
 		for _, op := range explicit {
 			declared[declaredKind(op)] = true
+		}
+		if reported := declaredKind(item.Task); reported != Unknown && !declared[reported] {
+			m.Task = ""
 		}
 		m.TypeSource = "config"
 	} else {
@@ -285,9 +293,9 @@ func (c *Catalog) ModelEntries(p *Provider) ([]ModelInfo, time.Time, string) {
 	out := mergeModelInfoLists(entries, p.staticInventory())
 	today := time.Now().UTC().Format(time.DateOnly)
 	for i := range out {
-		out[i].Status = out[i].statusOn(today)
+		out[i].Status = out[i].StatusOn(today)
 	}
-	slices.SortFunc(out, compareModels)
+	slices.SortFunc(out, CompareModels)
 	return out, fetched, lastErr
 }
 
@@ -306,7 +314,8 @@ func (c *Catalog) ModelDetails(p *Provider, id string) ModelInfo {
 	return m
 }
 
-func (m ModelInfo) statusOn(today string) string {
+// StatusOn resolves the lifecycle at a UTC calendar date.
+func (m ModelInfo) StatusOn(today string) string {
 	if m.Status == "retired" || m.Status == "scheduled" {
 		return m.Status
 	}
@@ -325,7 +334,8 @@ func (m ModelInfo) statusOn(today string) string {
 	return "active"
 }
 
-func compareModels(a, b ModelInfo) int {
+// CompareModels orders inventory entries by use, lifecycle, date and natural model ID.
+func CompareModels(a, b ModelInfo) int {
 	if d := slices.Index(kindOrder, a.Kind) - slices.Index(kindOrder, b.Kind); d != 0 {
 		return d
 	}

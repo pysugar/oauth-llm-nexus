@@ -37,6 +37,7 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		{path: "/ui/app.js", want: "/api/gateway/stats"},
 		{path: "/ui/app.js", want: "/api/gateway/stats/reset"},
 		{path: "/ui/app.js", want: "/api/gateway/models/matrix"},
+		{path: "/ui/model-catalog.js", want: "/api/gateway/model-catalog/tags"},
 		{path: "/ui/app.js", want: `"PATCH"`},
 		{path: "/ui/app.js", want: "/api/gateway/keys"},
 		{path: "/ui/app.css", want: ".key-row"},

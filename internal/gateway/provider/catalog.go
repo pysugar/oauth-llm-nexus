@@ -15,19 +15,22 @@ import (
 
 // ModelInfo describes a model discovered from or configured on a provider.
 type ModelInfo struct {
-	ID           string      `json:"id"`
-	ProviderID   string      `json:"provider_id"`
-	OwnedBy      string      `json:"owned_by,omitempty"`
-	Static       bool        `json:"static,omitempty"`
-	Kind         ModelKind   `json:"kind"`
-	Operations   []ModelKind `json:"operations,omitempty"`
-	TypeSource   string      `json:"type_source"`
-	TestProfiles []string    `json:"test_profiles"`
-	ReleasedOn   *ModelDate  `json:"released_on,omitempty"`
-	ListedOn     *ModelDate  `json:"listed_on,omitempty"`
-	RetiresOn    *ModelDate  `json:"retires_on,omitempty"`
-	Created      int64       `json:"created,omitempty"`
-	Status       string      `json:"status,omitempty"`
+	ID               string      `json:"id"`
+	ProviderID       string      `json:"provider_id"`
+	OwnedBy          string      `json:"owned_by,omitempty"`
+	Static           bool        `json:"static,omitempty"`
+	Kind             ModelKind   `json:"kind"`
+	Task             string      `json:"task,omitempty"`
+	InputModalities  []string    `json:"input_modalities,omitempty"`
+	OutputModalities []string    `json:"output_modalities,omitempty"`
+	Operations       []ModelKind `json:"operations,omitempty"`
+	TypeSource       string      `json:"type_source"`
+	TestProfiles     []string    `json:"test_profiles"`
+	ReleasedOn       *ModelDate  `json:"released_on,omitempty"`
+	ListedOn         *ModelDate  `json:"listed_on,omitempty"`
+	RetiresOn        *ModelDate  `json:"retires_on,omitempty"`
+	Created          int64       `json:"created,omitempty"`
+	Status           string      `json:"status,omitempty"`
 }
 
 type catalogEntry struct {
@@ -344,6 +347,7 @@ type openAIModelCatalogItem struct {
 	OwnedBy      string         `json:"owned_by"`
 	Pricing      map[string]any `json:"pricing,omitempty"`
 	Architecture *struct {
+		InputModalities  []string `json:"input_modalities,omitempty"`
 		OutputModalities []string `json:"output_modalities,omitempty"`
 	} `json:"architecture,omitempty"`
 }

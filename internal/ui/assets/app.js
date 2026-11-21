@@ -5,6 +5,7 @@
   const TEXT = {
     zh: {
       nav_providers: "后端与模型",
+      nav_catalog: "模型目录",
       nav_routing: "路由与矩阵",
       nav_tester: "模型测试台",
       nav_connect: "接入与日志",
@@ -155,6 +156,7 @@
     },
     en: {
       nav_providers: "Providers",
+      nav_catalog: "Model catalog",
       nav_routing: "Routing",
       nav_tester: "Model Test Bench",
       nav_connect: "Connect & Logs",
@@ -368,6 +370,10 @@
     }
   };
 
+  const modelCatalog = window.createModelCatalog({
+    el, apiJSON, kindLabel, modelDate, chinese: () => state.lang === "zh",
+    openTester: (model, provider) => jumpToTester(model, provider, false, true)
+  });
   let toastTimer = null;
 
   function readPref(key, fallback) {
@@ -591,6 +597,7 @@
   function applyStaticTranslations() {
     const navMap = {
       providers: t("nav_providers"),
+      catalog: t("nav_catalog"),
       routing: t("nav_routing"),
       tester: t("nav_tester"),
       usage: t("nav_usage"),
@@ -649,7 +656,7 @@
   }
 
   function setView(viewName, syncHash = true) {
-    const allowed = ["providers", "routing", "tester", "usage", "connect"];
+    const allowed = ["providers", "catalog", "routing", "tester", "usage", "connect"];
     if (!allowed.includes(viewName)) viewName = "providers";
     state.view = viewName;
     if (syncHash && window.location.hash !== "#" + viewName) {
@@ -662,6 +669,7 @@
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
     if (viewName === "routing") loadFamilyEfforts();
+    if (viewName === "catalog") modelCatalog.load();
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
@@ -870,6 +878,7 @@
   }
 
   function renderAll() {
+    if (state.view === "catalog") modelCatalog.render();
     renderProvidersRail();
     renderProviderDetail();
     renderRoutingView();
@@ -2513,7 +2522,10 @@
     $("#usageGroup").addEventListener("change", loadUsage);
     $("#usageRefreshBtn").addEventListener("click", loadUsage);
 
-    $("#syncAllBtn").addEventListener("click", syncAll);
+    $("#syncAllBtn").addEventListener("click", () => {
+      if (state.view === "catalog") modelCatalog.load();
+      syncAll();
+    });
     $("#clearAllCooldownsBtn").addEventListener("click", () => clearCooldown(""));
     $("#langToggleBtn").addEventListener("click", toggleLang);
     $("#themeToggleBtn").addEventListener("click", cycleTheme);

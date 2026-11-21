@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -30,6 +31,12 @@ func TestLookupFetchCacheAndOverrides(t *testing.T) {
 	m, ok := r.Lookup("openai", "openai", "gpt-5")
 	if !ok || m.Input != 1.25 || m.Context != 400000 || m.Vision == nil || !*m.Vision {
 		t.Fatalf("unexpected exact lookup %+v %v", m, ok)
+	}
+	if exact, ok := r.ExactModel("openai", "openai", "gpt-5"); !ok || !slices.Contains(exact.Inputs, "image") || !exact.Reasoning {
+		t.Fatalf("missing first-party catalog facts: %+v", exact)
+	}
+	if _, ok := r.ExactModel("nvidia", "nvidia", "deepseek-ai/deepseek-reasoner"); ok {
+		t.Fatal("cross-provider pricing fallbacks must not declare another backend's capabilities")
 	}
 	// A relay without its own entry falls back to the canonical first-party listing.
 	if m, ok := r.Lookup("nvidia", "nvidia", "deepseek-ai/deepseek-reasoner"); !ok || m.Input != 0.28 {

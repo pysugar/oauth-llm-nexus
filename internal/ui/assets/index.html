@@ -40,6 +40,7 @@
 
     <nav class="seg nav-seg" id="mainNav" aria-label="Main navigation">
       <button type="button" class="seg-btn on" data-view="providers"></button>
+      <button type="button" class="seg-btn" data-view="catalog"></button>
       <button type="button" class="seg-btn" data-view="routing"></button>
       <button type="button" class="seg-btn" data-view="tester"></button>
       <button type="button" class="seg-btn" data-view="usage"></button>
@@ -69,6 +70,43 @@
 
         <div class="detail-pane" id="providerDetailPane">
           <div class="empty-state card" id="providerDetailEmpty">Loading providers…</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-catalog" data-view-panel="catalog" hidden aria-labelledby="catalog-title">
+      <div class="card panel catalog-panel">
+        <div class="panel-head">
+          <h2 id="catalog-title"></h2>
+          <span class="muted-count" id="catalog-count" aria-live="polite"></span>
+        </div>
+        <div class="catalog-search">
+          <input type="search" id="catalog-search">
+          <button type="button" class="btn subtle" id="catalog-reset"></button>
+        </div>
+        <div class="catalog-filters" id="catalog-filters"></div>
+        <div class="catalog-chips" id="catalog-tag-filters"></div>
+        <p class="catalog-notice" id="catalog-notice" role="status" hidden></p>
+        <div class="catalog-editor" id="catalog-editor" hidden>
+          <span id="catalog-selected"></span>
+          <input type="text" id="catalog-tag-input" maxlength="512" list="catalog-tag-options">
+          <datalist id="catalog-tag-options"></datalist>
+          <button type="button" class="btn primary" id="catalog-add"></button>
+          <button type="button" class="btn" id="catalog-remove"></button>
+          <button type="button" class="btn subtle" id="catalog-cancel"></button>
+        </div>
+        <p class="catalog-notice" id="catalog-edit-status" role="status" hidden></p>
+        <div class="catalog-scroll">
+          <table class="catalog-table">
+            <thead id="catalog-head"></thead>
+            <tbody id="catalog-rows"></tbody>
+          </table>
+        </div>
+        <div class="empty-state" id="catalog-empty" hidden></div>
+        <div class="catalog-pager" id="catalog-pager" hidden>
+          <button type="button" class="btn sm" id="catalog-prev"></button>
+          <span id="catalog-page"></span>
+          <button type="button" class="btn sm" id="catalog-next"></button>
         </div>
       </div>
     </section>
@@ -301,6 +339,7 @@
 
   <datalist id="allModelOptions"></datalist>
   <div class="toast" id="toast" hidden></div>
+  <script src="/ui/model-catalog.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

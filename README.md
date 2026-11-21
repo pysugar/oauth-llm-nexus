@@ -166,6 +166,8 @@ Pass provider credentials to the service environment. Set `NEXUS_PROVIDERS_FILE`
 
 Open `/ui`, configure a registered provider under **Providers**, and choose a text model exposed by `GET /v1/models`. For Gemini, add an official Developer API key to the `gemini` provider or set `NEXUS_GEMINI_API_KEY` before startup. In **Connect**, issue a client key and copy it into your SDK configuration.
 
+Open **Model catalog** at `/ui#catalog` to look up a public alias or filter backend models by use, type, input and output modality, provider, lifecycle and custom tags. Select one or more entries to add or remove tags. SQLite stores tags against the provider and exact model ID across refreshes and restarts. Expand a model to see its uses, aliases and sourced dates.
+
 ### Configure Clients
 
 **OpenAI SDK / Compatible Apps (Cursor, Continue, etc.)**:
@@ -265,6 +267,8 @@ If you're running in an air-gapped or firewall-restricted environment:
 | Endpoint | Protocol | Description |
 |:---------|:---------|:------------|
 | `GET /ui` | - | Gateway Console UI (Providers, Model Matrix, Model Test Bench, Connect) |
+| `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags |
+| `PATCH /api/gateway/model-catalog/tags` | Admin | Apply `add` and `remove` tag lists to `models: [{provider_id, id}]` atomically |
 | `GET /` | — | Redirect to the gateway console at `/ui` |
 | `POST /v1/chat/completions` | OpenAI | Chat completions |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | Resolve the public model with normal key and budget checks. Dispatch only to OpenAI's official Chat Completions URL, enforce `store:false` and reject redirects. |

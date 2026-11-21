@@ -166,6 +166,8 @@ NEXUS_VERBOSE=1 ./nexus
 
 打开 `/ui`，在「后端」中配置已注册的 Provider，再从 `GET /v1/models` 选一个对话模型。使用 Gemini 时，可为 `gemini` 后端添加官方 Developer API 密钥，或在启动前设置 `NEXUS_GEMINI_API_KEY`。在「接入」中创建客户端密钥，供 SDK 使用。
 
+「模型目录」位于 `/ui#catalog`。搜索公共别名可以看到实际承接它的后端模型。可组合筛选用途、模型类型、输入与输出模态、后端状态、生命周期和自定义标签。勾选一行或多行即可添加或移除标签。标签按后端和原始模型 ID 保存在 SQLite，目录刷新和服务重启后继续有效。展开模型可查看用途、别名和有来源的日期。
+
 ### 配置客户端
 
 **OpenAI SDK / 兼容应用（Cursor、Continue 等）**：
@@ -265,6 +267,8 @@ brew services restart oauth-llm-nexus
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
 | `GET /ui` | - | Gateway 控制台 UI（后端与模型、多后端矩阵、模型测试台、接入与日志） |
+| `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
+| `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
 | `GET /` | — | 跳转到 `/ui` 控制台 |
 | `POST /v1/chat/completions` | OpenAI | 聊天补全 |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | 用普通密钥、预算和公开模型名发起私有问答。仅调用 OpenAI 官方 Chat Completions 端点，强制 `store:false` 并拒绝重定向。 |

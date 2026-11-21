@@ -110,6 +110,7 @@ func (c *Catalog) workersInventory(ctx context.Context, p *Provider, key string,
 				continue
 			}
 			m := describeModel(p, row.Name, modelCatalogItem{Type: string(row.kind())})
+			m.Task = strings.ToLower(strings.Join(strings.Fields(row.Task.Name), "-"))
 			m.ListedOn = reportedDate(row.CreatedAt, workersCatalogSource)
 			// Model Search also reports timestamps without a time zone. Keep their calendar date.
 			if m.ListedOn == nil {
