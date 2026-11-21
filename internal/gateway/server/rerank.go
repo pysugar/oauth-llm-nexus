@@ -94,7 +94,10 @@ func (s *Server) attemptRerank(r *http.Request, cand router.Candidate, raw []byt
 	if err != nil {
 		return nil, "", ir.NewError(400, "invalid_json", err.Error())
 	}
-	endpoint := strings.TrimRight(strings.TrimSpace(cand.Provider.EndpointFor(ir.ProtoOpenAIChat)), "/") + "/rerank"
+	endpoint := strings.TrimSpace(cand.Provider.Endpoints.Rerank)
+	if endpoint == "" {
+		endpoint = strings.TrimRight(strings.TrimSpace(cand.Provider.EndpointFor(ir.ProtoOpenAIChat)), "/") + "/rerank"
+	}
 	body, ge := s.postJSONWithKeys(r, cand, ir.ProtoOpenAIChat, endpoint, payload, forced)
 	return body, "passthrough", ge
 }

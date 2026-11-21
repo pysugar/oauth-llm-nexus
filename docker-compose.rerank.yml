@@ -1,0 +1,30 @@
+services:
+  nexus:
+    environment:
+      - NEXUS_OLLAMA_RERANK_URL=http://ollama-rerank:8187/v1/rerank
+    networks: [default, rerank-local]
+
+  ollama-rerank:
+    build: ./adapters/qwen-rerank
+    image: nexus-local/qwen-rerank:4b
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [rerank-local]
+    volumes:
+      - type: bind
+        source: ${OLLAMA_RERANK_GGUF:?Set OLLAMA_RERANK_GGUF to the existing 4B GGUF file}
+        target: /models/model.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8187/healthz', timeout=2)"]
+      timeout: 4s
+      interval: 30s
+      start_period: 45s
+
+networks:
+  rerank-local:
+    internal: true

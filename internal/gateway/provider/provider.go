@@ -19,6 +19,8 @@ type Endpoints struct {
 	OpenAIResponses string `yaml:"openai_responses,omitempty" json:"openai_responses,omitempty"`
 	Anthropic       string `yaml:"anthropic,omitempty" json:"anthropic,omitempty"`
 	Gemini          string `yaml:"gemini,omitempty" json:"gemini,omitempty"`
+	// Rerank is an optional complete documents-based endpoint, independent of chat and discovery.
+	Rerank string `yaml:"rerank,omitempty" json:"rerank,omitempty"`
 }
 
 // Provider represents a configured upstream API backend.

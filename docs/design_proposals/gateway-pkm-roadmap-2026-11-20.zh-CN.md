@@ -88,7 +88,7 @@ Gateway 按实际命中的 OpenAI 模型家族设置初始推理强度。Luna �
 | `pkm-local` | 明确要求不出设备的问答 | 固定 Ollama `gemma4:e4b` | 保留原本地政策，待模型摘要、运行设备及断网验收通过后启用。[Ollama 本地模式](https://docs.ollama.com/faq) |
 | `pkm-embed`（同空间名 `pkm-embed-openai`） | OpenAI 文档及查询向量 | 固定 `text-embedding-3-small`，1536 维，cosine | 沿用已有空间 ID。两个公共名应发布到同一绑定，已建索引可继续读取。[OpenAI Embeddings](https://developers.openai.com/api/docs/guides/embeddings) |
 | `pkm-embed-local` | 本地开源向量 | 固定 Ollama `nomic-embed-text:latest`，768 维，cosine | 以本机模型摘要锁定 v1.5；文档和查询分别加 `search_document: `、`search_query: `。模型卡标注英语，用相同中文检索题单独比较召回率。[Ollama 目录](https://ollama.com/library/nomic-embed-text) · [Nomic 模型卡](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) |
-| `pkm-rerank` | 本地候选重排 | 等待用户提供的 Ollama Local 服务 | 已核准成员为空，检索保留初排和引用。[Nexus 重排入口](../../internal/gateway/server/rerank.go) |
+| `pkm-rerank` | 本地候选重排 | 固定 Ollama 的 `dengcao/Qwen3-Reranker-4B:Q4_K_M` | pn51 在本机 CPU 上只读加载现有 GGUF，按 Qwen 的二分类分数返回原始序号。中文正反样例交换位置后分数一致。[适配器及验收方法](../../adapters/qwen-rerank/README.md) |
 | `pkm-rerank-cloudflare` | 允许发往云端的候选段落重排 | 固定 Cloudflare Workers AI `@cf/baai/bge-reranker-base` | 客户端显式选用，返回候选原始序号、相关分数及上游报告的 Neurons。[Cloudflare 模型说明](https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/) |
 | `pkm-rerank-voyage` | 允许发往 Voyage 的候选段落重排 | 固定 Voyage AI `rerank-3` | 与其他重排方式共用问题和候选集合，返回原始序号及相关分数。pn51 使用 Atlas 密钥，`NEXUS_VOYAGE_BASE_URL` 配为 `https://ai.mongodb.com/v1`；限定地域的密钥使用对应地域入口。[MongoDB 官方入口说明](https://www.mongodb.com/docs/voyageai/api-and-clients/) |
 
@@ -103,7 +103,7 @@ curl -fsS "$GATEWAY_URL/api/gateway/providers" |
   jq --slurpfile presets config/pkm_model_presets.json -f scripts/smoke/pkm_preset_inventory.jq
 ```
 
-本地重排服务由用户安装。对每个实际服务，登记 Provider ID、精确模型名与版本、数据所在设备及 API 基址。同一 Ollama 服务返回多个重排模型时保留所有原始 ID。独立服务可用独立 Provider ID 加入 `discovery.providers`。现版 Nexus 会在 OpenAI 风格的基址后追加 `/rerank`，普通自定义服务的测试请求使用 `model`、`query`、`documents`、`top_n`。本地实现须提供相应接口，只有模型权重或聊天打分接口时，需要本地适配器。专项验收用两篇相关性明确的中文文档，交换输入顺序，用 `top_n=1` 确认首项始终指向同一原文，再用 `top_n=2` 验证原始索引、数量和有限分数。记录实际处理位置、模型版本与回执后才加入成员。当前路由表对同一别名和 Provider 只能存一条绑定，多个同 Provider 原始 ID 的自动切换随绑定结构升级交付。Front 设计为每次只使用单次重排的排序，跨重排器的原始分数不做合并。
+本地重排服务由用户安装。对每个实际服务，登记 Provider ID、精确模型名与版本、数据所在设备及 API 基址。同一 Ollama 服务返回多个重排模型时保留所有原始 ID。独立服务可用独立 Provider ID 加入 `discovery.providers`。Nexus 优先使用显式配置的 `endpoints.rerank` 或 `NEXUS_<ID>_RERANK_URL`，缺省时在 OpenAI 风格基址后追加 `/rerank`，普通自定义服务的测试请求使用 `model`、`query`、`documents`、`top_n`。本地实现须提供相应接口，只有模型权重或聊天打分接口时，需要本地适配器。专项验收用两篇相关性明确的中文文档，交换输入顺序，用 `top_n=1` 确认首项始终指向同一原文，再用 `top_n=2` 验证原始索引、数量和有限分数。记录实际处理位置、模型版本与回执后才加入成员。当前路由表对同一别名和 Provider 只能存一条绑定，多个同 Provider 原始 ID 的自动切换随绑定结构升级交付。Front 设计为每次只使用单次重排的排序，跨重排器的原始分数不做合并。
 
 公开 ID 采用能直接放进 Gemini 模型路径的短名。厂商带斜线、冒号或大小写的原始 ID 完整保存在后端绑定。比如某个 ID 末尾的 `:free` 可以提示目录里有相关部署，免费额度和数据策略仍附在该绑定。对相似名只自动生成建议，跨后端等价由厂商版本资料、部署清单或管理员确认。能力探测可证明工具或向量接口可用，模型权重和版本仍需要独立证据。
 

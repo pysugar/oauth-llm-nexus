@@ -156,9 +156,11 @@
       "tasks": ["rerank_passages"],
       "kind": "rerank",
       "requires": ["document_indices", "relevance_scores", "local_execution", "no_external_egress"],
-      "strategy": "failover",
+      "strategy": "pinned",
       "discovery": {"providers": ["ollama"]},
-      "members": []
+      "members": [
+        {"provider": "ollama", "model": "dengcao/Qwen3-Reranker-4B:Q4_K_M"}
+      ]
     },
     {
       "id": "pkm-rerank-cloudflare",

@@ -346,6 +346,9 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 		if cfg.Endpoints.Gemini != "" {
 			p.Endpoints.Gemini = expandEnvVal(cfg.Endpoints.Gemini)
 		}
+		if cfg.Endpoints.Rerank != "" {
+			p.Endpoints.Rerank = expandEnvVal(cfg.Endpoints.Rerank)
+		}
 	}
 	if cfg.BaseURL != "" && p.Endpoints.OpenAIChat == "" && p.Endpoints.Gemini == "" {
 		p.Endpoints.OpenAIChat = expandEnvVal(cfg.BaseURL)
@@ -491,6 +494,9 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 	if v := strings.TrimSpace(os.Getenv(envPrefix + "_GEMINI_BASE_URL")); v != "" {
 		p.Endpoints.Gemini = strings.TrimRight(v, "/")
 		p.Native = appendUniqueProtocol(p.Native, ir.ProtoGemini)
+	}
+	if v := strings.TrimSpace(os.Getenv(envPrefix + "_RERANK_URL")); v != "" {
+		p.Endpoints.Rerank = v
 	}
 	if v := strings.TrimSpace(os.Getenv(envPrefix + "_TIMEOUT")); v != "" {
 		if dur, err := time.ParseDuration(v); err == nil && dur > 0 {

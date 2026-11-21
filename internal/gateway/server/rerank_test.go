@@ -59,11 +59,18 @@ func TestRerankAndVoyageEmbeddings(t *testing.T) {
 		t.Fatalf("rerank usage not recorded: %+v", snap)
 	}
 
+	voy.Endpoints.Rerank = "http://mock.ranker/dedicated/rerank"
+	req = httptest.NewRequest(http.MethodPost, "/v1/rerank", strings.NewReader(`{"model":"rerank-2.5","query":"seeds","documents":["a magpie"]}`))
+	rec = httptest.NewRecorder()
+	srv.HandleRerank(rec, req)
+	if rec.Code != 200 || paths[len(paths)-1] != "/dedicated/rerank" {
+		t.Fatalf("dedicated rerank endpoint: %d %v", rec.Code, paths)
+	}
 	req = httptest.NewRequest(http.MethodPost, "/v1/embeddings", strings.NewReader(`{"model":"voyage-4","input":["n"],"input_type":"passage","dimensions":512,"encoding_format":"float"}`))
 	rec = httptest.NewRecorder()
 	srv.HandleOpenAIEmbeddings(rec, req)
 	got := seen[len(seen)-1]
-	if rec.Code != 200 || got["input_type"] != "document" || got["output_dimension"] != float64(512) || got["dimensions"] != nil || got["encoding_format"] != nil {
+	if rec.Code != 200 || paths[len(paths)-1] != "/v1/embeddings" || got["input_type"] != "document" || got["output_dimension"] != float64(512) || got["dimensions"] != nil || got["encoding_format"] != nil {
 		t.Fatalf("voyage embedding mapping wrong: %d %v", rec.Code, got)
 	}
 

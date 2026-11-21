@@ -408,9 +408,13 @@ func TestNativeResponsesMatrix(t *testing.T) {
 		}
 	}
 	t.Setenv("NEXUS_OLLAMA_BASE_URL", "http://host.docker.internal:11434")
+	t.Setenv("NEXUS_OLLAMA_RERANK_URL", "http://ollama-rerank:8187/v1/rerank")
 	reg, _ = NewRegistry()
 	if p, _ := reg.Get("ollama"); p.Endpoints.OpenAIResponses != "http://host.docker.internal:11434/v1" {
 		t.Fatalf("base URL override must move the Responses endpoint too, got %q", p.Endpoints.OpenAIResponses)
+	}
+	if p, _ := reg.Get("ollama"); p.Endpoints.Rerank != "http://ollama-rerank:8187/v1/rerank" || p.Endpoints.OpenAIChat != "http://host.docker.internal:11434/v1" {
+		t.Fatalf("independent Ollama rerank and chat endpoints: %+v", p.Endpoints)
 	}
 }
 
