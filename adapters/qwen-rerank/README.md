@@ -4,7 +4,7 @@
 
 截至 2026-11-21，Ollama 官方稳定版 v0.40.17 的路由包含生成和向量接口，未注册 `/v1/rerank`。生成 API 提供 `top_logprobs`。pn51 的 0.20.2 对公开正反样例均未同时返回这两个 token，原生重排地址返回 404。Magpie 在检索入口透传后端的重排协议。Nexus 同样保留客户端的 `POST /v1/rerank`，通过可选的 `NEXUS_OLLAMA_RERANK_URL` 把这项操作交给本地推理服务。Ollama 继续负责模型发现、聊天和向量。[Ollama 稳定版路由](https://github.com/ollama/ollama/blob/v0.40.17/server/routes.go) · [生成 API](https://docs.ollama.com/api/generate) · [Magpie 检索处理](https://github.com/yetone/magpie/blob/f0b58041df3c5031b42c788429288cf95b6c4e11/internal/gateway/embeddings.go)
 
-在 Gateway 部署目录运行以下命令。`OLLAMA_RERANK_GGUF` 应指向 `ollama show --modelfile` 输出的 `FROM` 本地文件。Compose 只读挂载这一文件，服务通过专用内部 Docker 网络接收请求。
+在 Gateway 部署目录运行以下命令。`OLLAMA_RERANK_GGUF` 应指向 `ollama show --modelfile` 输出的 `FROM` 本地文件。Compose 只读挂载这一文件，服务通过专用内部 Docker 网络接收请求。部署使用 HTTP 代理时，在现有 `NO_PROXY` 名单中追加 `ollama-rerank`，让请求直达内部服务。
 
 ```sh
 export OLLAMA_RERANK_GGUF="$(ollama show --modelfile 'dengcao/Qwen3-Reranker-4B:Q4_K_M' | awk '/^FROM / {print $2; exit}')"

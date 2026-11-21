@@ -2,6 +2,7 @@ services:
   nexus:
     environment:
       - NEXUS_OLLAMA_RERANK_URL=http://ollama-rerank:8187/v1/rerank
+      - NO_PROXY=${NO_PROXY:-localhost,127.0.0.1,::1,host.docker.internal},ollama-rerank
     networks: [default, rerank-local]
 
   ollama-rerank:
