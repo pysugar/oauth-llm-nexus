@@ -163,6 +163,17 @@
       ]
     },
     {
+      "id": "pkm-rerank-0.6b",
+      "tasks": ["rerank_passages"],
+      "kind": "rerank",
+      "requires": ["document_indices", "relevance_scores", "local_execution", "no_external_egress"],
+      "strategy": "pinned",
+      "selection": "manual_only",
+      "members": [
+        {"provider": "ollama", "model": "nexus/qwen3-reranker-0.6b:rebuilt-q8_0"}
+      ]
+    },
+    {
       "id": "pkm-rerank-cloudflare",
       "tasks": ["rerank_cloud_passages"],
       "kind": "rerank",

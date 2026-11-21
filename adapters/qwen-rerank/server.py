@@ -13,9 +13,11 @@ import llama_cpp
 
 DEFAULT_MODEL = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
 SMALL_MODEL = "dengcao/Qwen3-Reranker-0.6B:Q8_0"
+REBUILT_MODEL = "nexus/qwen3-reranker-0.6b:rebuilt-q8_0"
 WEIGHTS = {
     DEFAULT_MODEL: ("/models/model.gguf", "143cbc3a4b2ebbd0b4022931c22a257c1c501cf20eeae0e65b1131183506ce65"),
     SMALL_MODEL: ("/models/0.6b.gguf", "ad693e485b0b193e1fa84c92c1fc195c05958d7b836fcb201c3828a31a3eb8ea"),
+    REBUILT_MODEL: ("/models/qwen3-0.6b-q8_0.gguf", "4769cfdfc3abc9c6bcbc8aa8a96c654a017a75252d6bf1b2e37062affbddff7a"),
 }
 SYSTEM = (
     '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query '
@@ -49,8 +51,16 @@ class Reranker:
             if hashlib.file_digest(weights, "sha256").hexdigest() != digest:
                 raise RuntimeError(f"GGUF digest does not match {model}")
         threads = int(os.environ.get("CPU_THREADS", "8"))
+        self.rank_head = model == REBUILT_MODEL
+        pooling = llama_cpp.LLAMA_POOLING_TYPE_RANK if self.rank_head else llama_cpp.LLAMA_POOLING_TYPE_UNSPECIFIED
         self.llm = llama_cpp.Llama(model_path=path, n_ctx=4096, n_batch=256, n_threads=threads,
-                                   n_threads_batch=threads, n_gpu_layers=0, verbose=False)
+                                   n_threads_batch=threads, n_gpu_layers=0, verbose=False,
+                                   embedding=self.rank_head, pooling_type=pooling)
+        if self.rank_head:
+            labels = [llama_cpp.llama_model_cls_label(self.llm.model, i)
+                      for i in range(llama_cpp.llama_model_n_cls_out(self.llm.model))]
+            if labels != [b"yes", b"no"]:
+                raise ValueError("Expected the Qwen yes/no classifier head")
         self.prefix = self.tokens(SYSTEM, special=True)
         self.suffix = self.tokens(SUFFIX, special=True)
         self.yes, = self.tokens("yes")
@@ -60,12 +70,34 @@ class Reranker:
     def tokens(self, value, special=False):
         return self.llm.tokenize(value.encode("utf-8"), add_bos=False, special=special)
 
+    def score(self, tokens):
+        if self.rank_head:
+            self.llm.reset()
+            self.llm.eval(self.prefix + tokens)
+            probabilities = llama_cpp.llama_get_embeddings_seq(self.llm.ctx, 0)
+            if not probabilities:
+                raise RuntimeError("Missing Qwen classifier output")
+            yes, no = probabilities[:2]
+            if not (0 <= yes <= 1 and 0 <= no <= 1 and math.isclose(yes + no, 1, abs_tol=1e-5)):
+                raise RuntimeError("Invalid Qwen classifier probabilities")
+            return yes
+        # Use identical batch boundaries for a document in every input position.
+        self.llm.n_tokens = len(self.prefix)
+        self.llm.eval(tokens)
+        logits = llama_cpp.llama_get_logits_ith(self.llm.ctx, -1)
+        delta = float(logits[self.yes]) - float(logits[self.no])
+        if not math.isfinite(delta):
+            raise RuntimeError("Non-finite model logits")
+        exp = math.exp(-abs(delta))
+        return (1.0 if delta >= 0 else exp) / (1.0 + exp)
+
     def rank(self, query, documents, top_n, include_docs):
         if not self.lock.acquire(blocking=False):
             raise RequestError(503, "Local reranker is busy")
         try:
-            self.llm.reset()
-            self.llm.eval(self.prefix)
+            if not self.rank_head:
+                self.llm.reset()
+                self.llm.eval(self.prefix)
             ranked = []
             count = 0
             for index, doc in enumerate(documents):
@@ -74,16 +106,7 @@ class Reranker:
                 token_count = len(self.prefix) + len(tokens)
                 if token_count > self.llm.n_ctx():
                     raise RequestError(413, "Query and document exceed the model context")
-                # Use identical batch boundaries for a document in every input position.
-                self.llm.n_tokens = len(self.prefix)
-                self.llm.eval(tokens)
-                logits = llama_cpp.llama_get_logits_ith(self.llm.ctx, -1)
-                delta = float(logits[self.yes]) - float(logits[self.no])
-                if not math.isfinite(delta):
-                    raise RuntimeError("Non-finite model logits")
-                exp = math.exp(-abs(delta))
-                score = (1.0 if delta >= 0 else exp) / (1.0 + exp)
-                row = {"index": index, "relevance_score": score}
+                row = {"index": index, "relevance_score": self.score(tokens)}
                 if include_docs:
                     row["document"] = {"text": doc}
                 ranked.append(row)

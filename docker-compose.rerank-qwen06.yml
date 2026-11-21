@@ -1,0 +1,9 @@
+services:
+  ollama-rerank:
+    volumes:
+      - type: bind
+        source: ${QWEN_RERANK_REBUILT_GGUF:?Set QWEN_RERANK_REBUILT_GGUF to the verified Qwen Q8_0 file}
+        target: /models/qwen3-0.6b-q8_0.gguf
+        read_only: true
+        bind:
+          create_host_path: false
