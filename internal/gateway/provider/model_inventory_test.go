@@ -93,6 +93,9 @@ func TestInventoryOrderAndOfficialDates(t *testing.T) {
 		{"generativelanguage.googleapis.com", "gemini-embedding-001", "2025-07-14", "2028-05-14", true},
 		{"api.voyageai.com", "rerank-2.5", "2025-08-11", "", false},
 		{"api.openai.com", "gpt-4.1-mini-2025-04-14", "2025-04-14", "2027-01-14", false},
+		{"api.openai.com", "gpt-6.1-terra", "2026-10-26", "", false},
+		{"api.openai.com", "gpt-6.2-sol", "2026-11-17", "", false},
+		{"api.openai.com", "gpt-image-2.6-sunburst", "2026-11-04", "", false},
 		{"private.invalid", "gpt-4.1-mini-2025-04-14", "", "", false},
 	} {
 		p := &Provider{ID: "custom-registration", Endpoints: Endpoints{OpenAIChat: "https://" + tc.host + "/v1"}}

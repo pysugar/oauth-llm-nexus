@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "pkm-fast",
+      "tasks": ["classify", "tag", "title"],
+      "kind": "chat",
+      "requires": ["text"],
+      "strategy": "pinned",
+      "selection": "batch",
+      "members": [
+        {"provider": "openai", "model": "gpt-6-luna"}
+      ]
+    },
+    {
+      "id": "pkm-chat",
+      "tasks": ["answer_with_citations", "summarize", "draft_note"],
+      "kind": "chat",
+      "requires": ["text"],
+      "strategy": "failover",
+      "selection": "default",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.1-terra"},
+        {"provider": "gemini", "model": "gemini-3.8-flash"}
+      ]
+    },
+    {
+      "id": "pkm-reason",
+      "tasks": ["compare_conflicting_sources", "complex_analysis", "complex_code_review"],
+      "kind": "chat",
+      "requires": ["text", "reasoning"],
+      "strategy": "pinned",
+      "selection": "difficult_task",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.2-sol"}
+      ]
+    },
+    {
+      "id": "pkm-astra",
+      "tasks": [],
+      "kind": "chat",
+      "requires": ["text", "reasoning"],
+      "strategy": "pinned",
+      "selection": "manual_only",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.2-astra"}
+      ]
+    },
+    {
+      "id": "pkm-vision",
+      "tasks": ["read_scan", "extract_table", "caption_figure"],
+      "kind": "chat",
+      "requires": ["image_input", "text"],
+      "strategy": "failover",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.1-terra"},
+        {"provider": "gemini", "model": "gemini-3.8-flash"}
+      ]
+    },
+    {
+      "id": "pkm-code",
+      "tasks": ["transform_notes", "write_import_script"],
+      "kind": "chat",
+      "requires": ["text", "tool_call"],
+      "strategy": "pinned",
+      "test_profile": "openai-responses",
+      "tool_endpoint": "/v1/responses",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.1-terra"}
+      ]
+    },
+    {
+      "id": "pkm-image",
+      "tasks": ["illustrate_note", "draft_figure"],
+      "kind": "image",
+      "requires": ["image_output"],
+      "strategy": "pinned",
+      "test_profile": "image-generation",
+      "endpoint": "/v1/images/generations",
+      "members": [
+        {"provider": "openai", "model": "gpt-image-2.6-flare"}
+      ]
+    },
+    {
+      "id": "pkm-image-edit",
+      "tasks": ["edit_reference_image", "finalize_illustration"],
+      "kind": "image",
+      "requires": ["image_input", "image_output"],
+      "strategy": "pinned",
+      "test_profile": "image-edit",
+      "endpoint": "/v1/images/edits",
+      "members": [
+        {"provider": "openai", "model": "gpt-image-2.6-sunburst"}
+      ]
+    },
+    {
+      "id": "pkm-private",
+      "tasks": ["private_qa", "private_summary"],
+      "kind": "chat",
+      "requires": ["text", "first_party_openai_api", "store_false"],
+      "strategy": "pinned",
+      "endpoint": "/v1/policies/openai-api/chat/completions",
+      "members": [
+        {"provider": "openai", "model": "gpt-6.1-terra"}
+      ]
+    },
+    {
+      "id": "pkm-local",
+      "tasks": ["local_only_qa"],
+      "kind": "chat",
+      "requires": ["text", "local_execution", "no_external_egress"],
+      "strategy": "pinned",
+      "selection": "after_local_verification",
+      "members": [
+        {"provider": "ollama", "model": "gemma4:e4b"}
+      ]
+    },
+    {
+      "id": "pkm-embed",
+      "tasks": ["index_passage_openai", "embed_query_openai"],
+      "kind": "embedding",
+      "requires": ["dense_vector"],
+      "strategy": "pinned",
+      "aliases": ["pkm-embed-openai"],
+      "space": {
+        "id": "openai-text-embedding-3-small-1536-v1",
+        "dimensions": 1536,
+        "metric": "cosine",
+        "document_prefix": "",
+        "query_prefix": ""
+      },
+      "members": [
+        {"provider": "openai", "model": "text-embedding-3-small"}
+      ]
+    },
+    {
+      "id": "pkm-embed-local",
+      "tasks": ["index_passage_local", "embed_query_local"],
+      "kind": "embedding",
+      "requires": ["dense_vector", "local_execution"],
+      "strategy": "pinned",
+      "space": {
+        "id": "nomic-v1.5-0a109f422b47-768-v1",
+        "model_digest": "sha256:0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
+        "dimensions": 768,
+        "metric": "cosine",
+        "document_prefix": "search_document: ",
+        "query_prefix": "search_query: "
+      },
+      "members": [
+        {"provider": "ollama", "model": "nomic-embed-text:latest"}
+      ]
+    },
+    {
+      "id": "pkm-rerank",
+      "tasks": ["rerank_passages"],
+      "kind": "rerank",
+      "requires": ["document_indices", "relevance_scores", "local_execution", "no_external_egress"],
+      "strategy": "failover",
+      "discovery": {"providers": ["ollama"]},
+      "members": []
+    }
+  ]
+}

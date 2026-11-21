@@ -426,7 +426,7 @@ type attemptOutcome struct {
 }
 
 func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out attemptOutcome, rawBody []byte, start time.Time) {
-	if s.Monitor == nil || !s.Monitor.IsEnabled() {
+	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
 		return
 	}
 	status := out.Status
@@ -451,7 +451,7 @@ func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out atte
 }
 
 func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, provID string, rawBody []byte, status int, start time.Time, errMsg string) {
-	if s.Monitor == nil || !s.Monitor.IsEnabled() {
+	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
 		return
 	}
 	s.Monitor.LogRequest(models.RequestLog{

@@ -253,6 +253,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(middleware.APIKeyAuth(database))
 		r.Post("/chat/completions", gatewayServer.HandleOpenAIChat)
+		r.Post("/policies/openai-api/chat/completions", gatewayServer.HandleFirstPartyOpenAIChat)
 		r.Get("/models", gatewayServer.HandleOpenAIModelsList)
 		r.Post("/responses", gatewayServer.HandleOpenAIResponses)
 		r.Post("/messages", gatewayServer.HandleAnthropicMessages)

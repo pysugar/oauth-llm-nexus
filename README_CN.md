@@ -265,6 +265,7 @@ brew services restart oauth-llm-nexus
 | `GET /ui` | - | Gateway 控制台 UI（后端与模型、多后端矩阵、模型测试台、接入与日志） |
 | `GET /` | — | 跳转到 `/ui` 控制台 |
 | `POST /v1/chat/completions` | OpenAI | 聊天补全 |
+| `POST /v1/policies/openai-api/chat/completions` | OpenAI | 用普通密钥、预算和公开模型名发起私有问答。仅调用 OpenAI 官方 Chat Completions 端点，强制 `store:false` 并拒绝重定向。 |
 | `POST /v1/responses` | OpenAI | Responses API（支持跨后端 `previous_response_id` 会话桥接） |
 | `GET /v1/models` | OpenAI | 列出模型 |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API（亦支持 `POST /v1/messages`） |

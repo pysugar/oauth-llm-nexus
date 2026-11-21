@@ -14,10 +14,11 @@ type publishedDates struct {
 }
 
 const (
-	googleSchedule = "https://aistudio.google.com/docs/deprecations"
-	openAISchedule = "https://developers.openai.com/api/docs/deprecations"
-	openAI41       = "https://openai.com/index/gpt-4-1/"
-	voyageBlog     = "https://blog.voyageai.com/"
+	googleSchedule  = "https://aistudio.google.com/docs/deprecations"
+	openAISchedule  = "https://developers.openai.com/api/docs/deprecations"
+	openAIChangelog = "https://developers.openai.com/api/docs/changelog"
+	openAI41        = "https://openai.com/index/gpt-4-1/"
+	voyageBlog      = "https://blog.voyageai.com/"
 )
 
 var publications = []publishedDates{
@@ -28,6 +29,10 @@ var publications = []publishedDates{
 	{"api.deepseek.com", "deepseek-reasoner", "2025-01-20", "https://api-docs.deepseek.com/news/news250120/", "2026-07-24", "https://api-docs.deepseek.com/news/news260424/", false},
 
 	{"api.openai.com", "text-embedding-3-small text-embedding-3-large", "2024-01-25", "https://openai.com/index/new-embedding-models-and-api-updates/", "", "", false},
+	{"api.openai.com", "gpt-6-luna gpt-6-sol", "2026-09-22", openAIChangelog, "", "", false},
+	{"api.openai.com", "gpt-6.1-terra", "2026-10-26", openAIChangelog, "", "", false},
+	{"api.openai.com", "gpt-image-2.6-flare gpt-image-2.6-sunburst", "2026-11-04", openAIChangelog, "", "", false},
+	{"api.openai.com", "gpt-6.2-sol gpt-6.2-astra", "2026-11-17", openAIChangelog, "", "", false},
 	{"api.openai.com", "gpt-4.1 gpt-4.1-mini", "2025-04-14", openAI41, "", "", false},
 	{"api.openai.com", "gpt-4.1-2025-04-14 gpt-4.1-mini-2025-04-14", "2025-04-14", openAI41, "2027-01-14", openAISchedule, false},
 	{"api.openai.com", "gpt-4.1-nano gpt-4.1-nano-2025-04-14", "2025-04-14", openAI41, "2026-10-23", openAISchedule, false},

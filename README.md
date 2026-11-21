@@ -265,6 +265,7 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /ui` | - | Gateway Console UI (Providers, Model Matrix, Model Test Bench, Connect) |
 | `GET /` | — | Redirect to the gateway console at `/ui` |
 | `POST /v1/chat/completions` | OpenAI | Chat completions |
+| `POST /v1/policies/openai-api/chat/completions` | OpenAI | Resolve the public model with normal key and budget checks. Dispatch only to OpenAI's official Chat Completions URL, enforce `store:false` and reject redirects. |
 | `POST /v1/responses` | OpenAI | Responses API (with cross-backend `previous_response_id` bridge) |
 | `GET /v1/models` | OpenAI | List models |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API (also available at `POST /v1/messages`) |

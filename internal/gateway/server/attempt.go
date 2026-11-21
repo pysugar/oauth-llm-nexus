@@ -199,6 +199,14 @@ func (s *Server) attemptWithKeys(
 	payload []byte,
 	forced bool,
 ) (attemptOutcome, bool, *ir.GatewayError) {
+	client := s.Registry.HTTPClient()
+	if firstPartyChat(r) {
+		var ge *ir.GatewayError
+		client, payload, ge = firstPartyChatAttempt(client, cand.Provider.ID, endpointURL, payload)
+		if ge != nil {
+			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
+		}
+	}
 	maxKeys := 1
 	if cand.Provider.Keys != nil && cand.Provider.Keys.Count() > 1 {
 		maxKeys = cand.Provider.Keys.Count()
@@ -237,7 +245,7 @@ func (s *Server) attemptWithKeys(
 		}
 		cand.Provider.ApplyHeaders(httpReq, targetProto, apiKey)
 
-		resp, err := s.Registry.HTTPClient().Do(httpReq)
+		resp, err := client.Do(httpReq)
 		streamsBody := upstreamStreams(passthrough, streamCollect, irReq)
 		if headerTimer != nil && (err != nil || streamsBody) {
 			headerTimer.Stop()
