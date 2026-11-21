@@ -31,13 +31,16 @@ class PresetTests(unittest.TestCase):
         self.assertTrue(BY_ID["pkm-astra"]["members"][0]["model"].endswith("-astra"))
         self.assertEqual([m["provider"] for m in BY_ID["pkm-private"]["members"]], ["openai"])
         self.assertIn("no_external_egress", BY_ID["pkm-local"]["requires"])
-        self.assertIn("no_external_egress", BY_ID["pkm-rerank"]["requires"])
-        self.assertEqual(BY_ID["pkm-rerank"]["strategy"], "pinned")
-        self.assertEqual(BY_ID["pkm-rerank"]["members"],
-                         [{"provider": "ollama", "model": "dengcao/Qwen3-Reranker-4B:Q4_K_M"}])
-        small = BY_ID["pkm-rerank-0.6b"]
-        self.assertEqual((small["strategy"], small["selection"]), ("pinned", "manual_only"))
-        self.assertEqual(small["members"], [{"provider": "ollama", "model": "nexus/Qwen3-Reranker-0.6B:rebuilt-q8_0"}])
+        rebuilt = "nexus/Qwen3-Reranker-0.6B:rebuilt-q8_0"
+        for alias, target, selection in [
+            ("pkm-rerank", rebuilt, "default"),
+            ("pkm-rerank-0.6b", rebuilt, "manual_only"),
+            ("pkm-rerank-4b", "dengcao/Qwen3-Reranker-4B:Q4_K_M", "manual_only"),
+        ]:
+            group = BY_ID[alias]
+            self.assertIn("no_external_egress", group["requires"], alias)
+            self.assertEqual((group["kind"], group["strategy"], group["selection"]), ("rerank", "pinned", selection), alias)
+            self.assertEqual(group["members"], [{"provider": "ollama", "model": target}], alias)
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["members"],
                          [{"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}])
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["strategy"], "pinned")
