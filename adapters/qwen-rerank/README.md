@@ -41,4 +41,4 @@ shasum -a 256 Qwen3-Reranker-0.6B-Q8_0.gguf
 
 pn51 的中文换序专项中，两种输入顺序下巴黎均得 0.998607，太阳均得 0.000023。`top_n=1` 和 `2` 都返回了正确的原始序号。原始 safetensors 在官方 Transformers 评分流程中分别给出 0.998497 和 0.000019。
 
-在 Ollama 把该 GGUF 导入为 `nexus/qwen3-reranker-0.6b:rebuilt-q8_0`。在重排 Compose 配置后叠加 `-f docker-compose.rerank-qwen06.yml`，令 `QWEN_RERANK_REBUILT_GGUF` 指向已校验的文件。用 `check.py` 和新模型的完整名称做中文换序验收。公共名 `pkm-rerank-0.6b` 供手动选择，`pkm-rerank` 使用 4B。
+在 Ollama 把该 GGUF 导入为 `nexus/Qwen3-Reranker-0.6B:rebuilt-q8_0`。在重排 Compose 配置后叠加 `-f docker-compose.rerank-qwen06.yml`，令 `QWEN_RERANK_REBUILT_GGUF` 指向已校验的文件。用 `check.py` 和新模型的完整名称做中文换序验收。公共名 `pkm-rerank-0.6b` 供手动选择，`pkm-rerank` 使用 4B。

@@ -37,7 +37,7 @@ class PresetTests(unittest.TestCase):
                          [{"provider": "ollama", "model": "dengcao/Qwen3-Reranker-4B:Q4_K_M"}])
         small = BY_ID["pkm-rerank-0.6b"]
         self.assertEqual((small["strategy"], small["selection"]), ("pinned", "manual_only"))
-        self.assertEqual(small["members"], [{"provider": "ollama", "model": "nexus/qwen3-reranker-0.6b:rebuilt-q8_0"}])
+        self.assertEqual(small["members"], [{"provider": "ollama", "model": "nexus/Qwen3-Reranker-0.6B:rebuilt-q8_0"}])
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["members"],
                          [{"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}])
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["strategy"], "pinned")

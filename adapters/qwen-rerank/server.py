@@ -13,7 +13,7 @@ import llama_cpp
 
 DEFAULT_MODEL = "dengcao/Qwen3-Reranker-4B:Q4_K_M"
 SMALL_MODEL = "dengcao/Qwen3-Reranker-0.6B:Q8_0"
-REBUILT_MODEL = "nexus/qwen3-reranker-0.6b:rebuilt-q8_0"
+REBUILT_MODEL = "nexus/Qwen3-Reranker-0.6B:rebuilt-q8_0"
 WEIGHTS = {
     DEFAULT_MODEL: ("/models/model.gguf", "143cbc3a4b2ebbd0b4022931c22a257c1c501cf20eeae0e65b1131183506ce65"),
     SMALL_MODEL: ("/models/0.6b.gguf", "ad693e485b0b193e1fa84c92c1fc195c05958d7b836fcb201c3828a31a3eb8ea"),
