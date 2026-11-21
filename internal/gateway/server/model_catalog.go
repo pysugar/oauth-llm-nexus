@@ -26,17 +26,20 @@ type catalogKey struct {
 
 type catalogModel struct {
 	provider.ModelInfo
-	ProviderName string   `json:"provider_name"`
-	BackendState string   `json:"backend_state"`
-	Origin       string   `json:"origin"`
-	Aliases      []string `json:"aliases,omitempty"`
-	PKMTasks     []string `json:"pkm_tasks,omitempty"`
-	Features     []string `json:"features,omitempty"`
-	MetaSource   string   `json:"meta_source,omitempty"`
-	Tags         []string `json:"tags,omitempty"`
+	ProviderName   string                 `json:"provider_name"`
+	BackendState   string                 `json:"backend_state"`
+	Origin         string                 `json:"origin"`
+	Aliases        []string               `json:"aliases,omitempty"`
+	PKMTasks       []string               `json:"pkm_tasks,omitempty"`
+	PKMAssignments []config.PKMAssignment `json:"pkm_assignments,omitempty"`
+	Uses           []catalogUse           `json:"uses"`
+	ProfileURL     string                 `json:"profile_url,omitempty"`
+	Features       []string               `json:"features,omitempty"`
+	MetaSource     string                 `json:"meta_source,omitempty"`
+	Tags           []string               `json:"tags,omitempty"`
 }
 
-var pkmTasks = config.LoadPKMTasks()
+var pkmAssignments = config.LoadPKMAssignments()
 
 func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 	rows := make(map[catalogKey]*catalogModel)
@@ -91,11 +94,17 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 				rows[key] = row
 			}
 			row.Aliases = append(row.Aliases, alias)
-			row.PKMTasks = append(row.PKMTasks, pkmTasks[alias]...)
 		}
 	}
 	for _, row := range rows {
 		slices.Sort(row.Aliases)
+		row.Aliases = slices.Compact(row.Aliases)
+		for _, alias := range row.Aliases {
+			if assignment, ok := pkmAssignments[alias]; ok {
+				row.PKMAssignments = append(row.PKMAssignments, assignment)
+				row.PKMTasks = append(row.PKMTasks, assignment.Tasks...)
+			}
+		}
 		slices.Sort(row.PKMTasks)
 		row.PKMTasks = slices.Compact(row.PKMTasks)
 		p, _ := s.Registry.Get(row.ProviderID)
@@ -114,6 +123,7 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 				row.Features = append(row.Features, "reasoning")
 			}
 		}
+		row.classifyUses(p)
 	}
 	slices.Sort(stale)
 	return rows, stale

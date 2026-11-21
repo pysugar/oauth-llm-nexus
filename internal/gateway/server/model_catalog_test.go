@@ -19,7 +19,7 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		requests++
 		w := httptest.NewRecorder()
-		_, _ = w.WriteString(`{"data":[{"id":"org/shared","pipeline_tag":"text-ranking","architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}`)
+		_, _ = w.WriteString(`{"data":[{"id":"org/shared","pipeline_tag":"text-ranking","architecture":{"input_modalities":["text"],"output_modalities":["text"]}},{"id":"vision-model","type":"chat","supported_parameters":["reasoning","tools"],"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}}]}`)
 		return w.Result(), nil
 	})}
 	p := &provider.Provider{ID: "first", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "http://first/v1"}}
@@ -45,6 +45,9 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "private-alias", TargetProvider: "first", TargetModel: "route-only", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "pkm-astra", TargetProvider: "first", TargetModel: "vision-model", IsActive: true}); err != nil {
+		t.Fatal(err)
+	}
 	for _, prov := range reg.List() {
 		if _, err := reg.Catalog().Refresh(t.Context(), prov); err != nil {
 			t.Fatal(err)
@@ -67,6 +70,13 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 	}
 	a, b := catalogKey{p.ID, "org/shared"}, catalogKey{q.ID, "org/shared"}
 	rows := read()
+	vision := rows[catalogKey{p.ID, "vision-model"}]
+	if len(vision.PKMAssignments) != 1 || vision.PKMAssignments[0].Selection != "manual_only" || len(vision.PKMTasks) != 0 ||
+		!slices.Contains(vision.Uses, catalogUse{"caption_figure", "visual-reasoning"}) ||
+		!slices.Contains(vision.Uses, catalogUse{"complex_analysis", "reasoning-capability"}) ||
+		!slices.Equal(vision.Features, []string{"reasoning", "tool-use"}) {
+		t.Fatalf("wrong workflow or uses for a reasoning vision model: %+v", vision)
+	}
 	if rows[a].Kind != provider.Rerank || rows[b].Kind != provider.Embedding || rows[b].Task != "" ||
 		!slices.Contains(rows[a].PKMTasks, "rerank_cloud_passages") || len(rows[b].Aliases) != 0 ||
 		!slices.Equal(rows[a].InputModalities, []string{"text"}) || rows[a].Task != "text-ranking" ||
@@ -109,4 +119,40 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 	}
 	sql, _ = database.DB()
 	t.Cleanup(func() { _ = sql.Close() })
+}
+
+func TestModelCatalogUseEvidence(t *testing.T) {
+	official := &provider.Provider{ID: "renamed", Endpoints: provider.Endpoints{OpenAIChat: "https://api.openai.com/v1"}}
+	mirror := &provider.Provider{ID: "openai", Preset: "openai", Endpoints: provider.Endpoints{OpenAIChat: "https://custom.invalid/v1"}}
+	for _, tc := range []struct {
+		label   string
+		p       *provider.Provider
+		info    provider.ModelInfo
+		want    []string
+		profile bool
+	}{
+		{"exact official model", official, provider.ModelInfo{ID: "gpt-6.2-astra", Kind: provider.Chat, Operations: []provider.ModelKind{provider.Chat}},
+			[]string{"conversation", "complex_analysis", "caption_figure", "understand-images", "complex_code_review"}, true},
+		{"name alone on a proxy", mirror, provider.ModelInfo{ID: "gpt-6.2-astra", Kind: provider.Chat, Operations: []provider.ModelKind{provider.Chat}},
+			[]string{"conversation"}, false},
+		{"text only as served", official, provider.ModelInfo{ID: "gpt-6.2-sol", Kind: provider.Chat, Operations: []provider.ModelKind{provider.Chat}, InputModalities: []string{"text"}},
+			[]string{"conversation", "complex_analysis", "complex_code_review"}, true},
+		{"reranker with classifier tag", mirror, provider.ModelInfo{Kind: provider.Rerank, Task: "text-classification", Operations: []provider.ModelKind{provider.Rerank}}, []string{"rank-passages"}, false},
+		{"image embedding", mirror, provider.ModelInfo{Kind: provider.Embedding, InputModalities: []string{"image"}, Operations: []provider.ModelKind{provider.Embedding}}, []string{"vectorize"}, false},
+		{"specific image captioner", mirror, provider.ModelInfo{Kind: provider.Other, Task: "image-to-text", Operations: []provider.ModelKind{provider.Other}}, []string{"image-to-text"}, false},
+		{"image generation", mirror, provider.ModelInfo{Kind: provider.Image, OutputModalities: []string{"image"}, Operations: []provider.ModelKind{provider.Image}}, []string{"make-image"}, false},
+		{"unknown", mirror, provider.ModelInfo{Kind: provider.Unknown}, nil, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			row := catalogModel{ModelInfo: tc.info}
+			row.classifyUses(tc.p)
+			var ids []string
+			for _, u := range row.Uses {
+				ids = append(ids, u.ID)
+			}
+			if !slices.Equal(ids, tc.want) || (row.ProfileURL != "") != tc.profile {
+				t.Fatalf("uses %v, profile %q", row.Uses, row.ProfileURL)
+			}
+		})
+	}
 }

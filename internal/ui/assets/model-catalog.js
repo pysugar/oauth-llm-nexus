@@ -8,7 +8,8 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   const pageSize = 40;
   const selected = new Set();
   const tagFilters = new Set();
-  const defaults = {provider: "", kind: "", task: "", input: "", output: "", tag: "", backend: "ready", status: ""};
+  const useFilters = new Set();
+  const defaults = {provider: "", kind: "", task: "", feature: "", pkm: "", selection: "", input: "", output: "", tag: "", backend: "ready", status: ""};
   const filters = {...defaults};
   let rows = [], stale = [], page = 0, loaded = false, saving = false, request = 0, loadError = "";
   let visible = [];
@@ -19,6 +20,16 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     conversation: "通用问答", vectorize: "向量检索", "rank-passages": "相关性重排", "make-image": "图像生成",
     "process-audio": "音频处理", "make-video": "视频生成", "content-moderation": "内容审核",
     "understand-images": "识图问答", "tool-use": "工具调用", reasoning: "推理",
+    "structured-outputs": "结构化输出", pdf: "PDF", default: "日常默认", batch: "批处理",
+    difficult_task: "高难任务", manual_only: "仅手动指定", after_local_verification: "本地验证后启用",
+    config: "后端配置", catalog: "后端目录", model_id: "模型名推断",
+    "reasoning-capability": "根据推理能力", "visual-reasoning": "根据图像输入和推理能力",
+    "image-input": "根据图像输入和文本回答", "input-output": "根据输入模态和文本回答",
+    "document-qa": "文档问答", "understand-audio": "音频理解", "understand-video": "视频理解",
+    "model-card": "官方模型卡", "provider-task": "平台声明",
+    "image-classification": "图像分类", "image-to-image": "图像编辑", "object-detection": "目标检测",
+    "image-segmentation": "图像分割", "audio-classification": "音频分类", "fill-mask": "掩码填充",
+    "token-classification": "词元分类",
     "text-generation": "文本生成", "text-classification": "文本分类", "feature-extraction": "特征提取",
     "text-to-speech": "语音合成", "automatic-speech-recognition": "语音转写", "voice-activity-detection": "语音活动检测",
     "text-to-image": "文生图", "image-to-text": "图转文", "text-to-video": "文生视频", "text-embeddings": "文本向量",
@@ -34,14 +45,11 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     rerank_passages: "本地段落重排", rerank_cloud_passages: "云端段落重排"
   };
   const name = (id) => chinese() && Object.hasOwn(label, id) ? label[id] : id.replace(/[-_]/g, " ");
-  const purpose = {chat: "conversation", embedding: "vectorize", rerank: "rank-passages", image: "make-image",
-    audio: "process-audio", video: "make-video", moderation: "content-moderation"};
-  const tasks = (r) => unique([...(r.pkm_tasks || []), r.task, ...(r.features || []),
-    (r.operations || []).includes("chat") && (r.input_modalities || []).includes("image") && "understand-images",
-    ...(r.operations || []).map((op) => purpose[op])]);
   const facets = [
-    ["provider", "后端", "Provider"], ["kind", "模型类型", "Type"], ["task", "用途", "Use"],
-    ["input", "输入模态", "Input"], ["output", "输出模态", "Output"], ["tag", "自定义标签", "Custom tags"],
+    ["task", "模型用途（可多选）", "Uses (match all)"], ["feature", "技术能力", "Capabilities"],
+    ["input", "输入模态", "Input"], ["output", "输出模态", "Output"],
+    ["pkm", "PKM 工作流任务", "PKM workflow"], ["selection", "PKM 选型策略", "PKM selection policy"],
+    ["provider", "后端", "Provider"], ["kind", "模型类型", "Type"], ["tag", "自定义标签", "Custom tags"],
     ["backend", "后端状态", "Backend state"], ["status", "生命周期", "Lifecycle"]
   ];
   const tagPrefix = "tag:";
@@ -49,7 +57,10 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   const vals = (r, facet) => {
     switch (facet) {
       case "kind": return unique([r.kind, ...(r.operations || [])]);
-      case "task": return r.uses;
+      case "task": return (r.uses || []).map((u) => u.id);
+      case "feature": return r.features || [];
+      case "pkm": return r.pkm_tasks || [];
+      case "selection": return unique((r.pkm_assignments || []).map((a) => a.selection));
       case "input": return r.input_modalities || [];
       case "output": return r.output_modalities || [];
       case "provider": return [r.provider_id];
@@ -68,13 +79,19 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     for (const [facet] of facets) {
       if (facet !== "tag" && filters[facet] && !vals(r, facet).includes(filters[facet])) return false;
     }
+    if (filters.pkm && filters.selection && !(r.pkm_assignments || []).some((a) =>
+      a.selection === filters.selection && (a.tasks || []).includes(filters.pkm))) return false;
+    const uses = vals(r, "task");
+    for (const use of useFilters) if (!uses.includes(use)) return false;
     const tags = r.tags || [];
     for (const value of tagFilters) {
       if (value === noTags ? tags.length : !tags.includes(value.slice(tagPrefix.length))) return false;
     }
     if (!words.length) return true;
+    const terms = unique([r.task, ...uses, ...vals(r, "feature"), ...vals(r, "pkm"), ...vals(r, "selection"),
+      ...vals(r, "input"), ...vals(r, "output")]);
     const haystack = [r.id, r.provider_id, r.provider_name, ...(r.aliases || []), ...tags,
-      r.kind, kindLabel(r.kind), ...r.uses, ...r.uses.map(name)].join(" ").toLowerCase();
+      r.kind, kindLabel(r.kind), ...terms, ...terms.map(name)].join(" ").toLowerCase();
     return words.every((word) => haystack.includes(word));
   }
   function options() {
@@ -86,7 +103,8 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       if (facet === "tag") values.unshift(noTags);
       const select = node("filter-" + facet);
       select.previousElementSibling.textContent = tr(zh, en);
-      select.replaceChildren(el("option", {value: "", text: tr("全部", "All")}),
+      const placeholder = facet === "task" || facet === "tag" ? tr("添加筛选…", "Add filter…") : tr("全部", "All");
+      select.replaceChildren(el("option", {value: "", text: placeholder}),
         ...values.map((v) => el("option", {value: v, text: display(facet, v)})));
       select.value = filters[facet];
     }
@@ -134,11 +152,17 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     return values.length ? el("span", null, el("b", {text: title + "　"}), values.join(" · ")) : null;
   }
   function rowView(r) {
-    const aliases = r.aliases || [], tags = r.tags || [];
+    const aliases = r.aliases || [], tags = r.tags || [], uses = r.uses || [];
+    const assignments = (r.pkm_assignments || []).map((a) =>
+      [a.alias, a.selection && name(a.selection), ...(a.tasks || []).map(name)].filter(Boolean).join(" · "));
     const details = el("details", {"data-key": key(r)}, el("summary", {class: "mono", text: r.id}),
       el("div", {class: "catalog-detail"},
         detailLine(tr("公共别名", "Aliases"), aliases),
-        detailLine(tr("全部用途", "Uses"), r.uses.map(name)),
+        detailLine(tr("用途依据", "Basis for uses"), uses.map((u) => name(u.id) + " (" + name(u.basis) + ")")),
+        detailLine(tr("技术能力", "Capabilities"), vals(r, "feature").map(name)),
+        ...assignments.map((a) => detailLine(tr("PKM 工作流", "PKM workflow"), [a])),
+        r.task ? detailLine(tr("平台原始任务", "Provider task"), [r.task]) : null,
+        r.profile_url ? el("a", {href: r.profile_url, target: "_blank", rel: "noopener noreferrer", text: tr("官方模型说明", "Official model card")}) : null,
         detailLine(tr("输入", "Input"), (r.input_modalities || []).map(name)),
         detailLine(tr("输出", "Output"), (r.output_modalities || []).map(name)),
         detailLine(tr("目录来源", "Entry source"), [{catalog: tr("后端目录", "Provider catalog"),
@@ -152,10 +176,9 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       el("small", {class: "catalog-secondary", text: [kindLabel(r.kind), ...aliases.slice(0, 2)].join(" · ")})),
       el("td", null, el("span", {text: providerLabel}),
         el("small", {class: "catalog-secondary", text: name(r.backend_state)})),
-      el("td", null, el("div", {class: "catalog-chips"}, r.uses.length ? r.uses.slice(0, 3).map((u) => el("span", {class: "tag", text: name(u)}))
-        : el("span", {class: "muted-count", text: tr("待分类", "Unclassified")}),
-        r.uses.length > 3 ? el("button", {type: "button", class: "tag", text: "+" + (r.uses.length - 3),
-          "aria-label": tr("展开所有用途", "Show all uses"), onClick: () => { details.open = true; }}) : null)),
+      el("td", null, el("div", {class: "catalog-chips"}, uses.length ? uses.map((u) =>
+        el("span", {class: "tag", title: name(u.basis), text: name(u.id)}))
+        : el("span", {class: "muted-count", text: tr("待分类", "Unclassified")}))),
       el("td", null, el("div", {class: "catalog-chips"}, tags.map((tag) => el("button", {type: "button", class: "tag accent", text: tag,
         onClick: () => addTagFilter(tagPrefix + tag)})), el("button", {type: "button", class: "btn sm subtle", text: tr("编辑", "Edit"), disabled: saving,
         "aria-label": tr("编辑标签 ", "Edit tags for ") + r.id, onClick: () => {
@@ -181,8 +204,15 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     node("head").replaceChildren(el("tr", null, el("th", {scope: "col"}, selectAll),
       ...[tr("模型 / 别名", "Model / aliases"), tr("后端", "Provider"), tr("用途", "Uses"), tr("自定义标签", "Custom tags"),
         tr("生命周期", "Lifecycle")].map((v) => el("th", {scope: "col", text: v}))));
-    node("tag-filters").replaceChildren(...[...tagFilters].map((v) => el("button", {type: "button", class: "btn sm",
-      text: display("tag", v) + " ×", "aria-label": tr("取消筛选 ", "Remove filter ") + display("tag", v), onClick: () => { tagFilters.delete(v); filterChanged(); }})));
+    const chips = [];
+    for (const [facet, values] of [["task", useFilters], ["tag", tagFilters]]) {
+      for (const value of values) {
+        const text = display(facet, value);
+        chips.push(el("button", {type: "button", class: "btn sm", text: text + " ×",
+          "aria-label": tr("取消筛选 ", "Remove filter ") + text, onClick: () => { values.delete(value); filterChanged(); }}));
+      }
+    }
+    node("tag-filters").replaceChildren(...chips);
     node("empty").hidden = visible.length > 0;
     node("empty").textContent = !loaded && !loadError ? tr("正在读取模型目录…", "Loading model catalog…") :
       tr("没有符合条件的模型。", "No matching models.");
@@ -216,7 +246,7 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       const res = await apiJSON("/api/gateway/model-catalog");
       if (!res.ok || !Array.isArray(res.data.models)) throw Error(res.data.error || "HTTP " + res.status);
       if (seq !== request) return;
-      rows = res.data.models.map((r) => ({...r, uses: tasks(r)}));
+      rows = res.data.models;
       stale = res.data.stale_providers || [];
       const current = new Set(rows.map(key));
       for (const id of selected) if (!current.has(id)) selected.delete(id);
@@ -252,12 +282,13 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     const id = "catalog-filter-" + facet;
     const select = el("select", {id, onChange: (e) => {
       if (facet === "tag") { addTagFilter(e.target.value); e.target.value = ""; }
+      else if (facet === "task") { if (e.target.value) useFilters.add(e.target.value); e.target.value = ""; filterChanged(); }
       else { filters[facet] = e.target.value; filterChanged(); }
     }});
     node("filters").append(el("div", {class: "field"}, el("label", {for: id}), select));
   }
   node("search").addEventListener("input", filterChanged);
-  node("reset").addEventListener("click", () => { Object.assign(filters, defaults); node("search").value = ""; tagFilters.clear(); filterChanged(); render(); });
+  node("reset").addEventListener("click", () => { Object.assign(filters, defaults); node("search").value = ""; tagFilters.clear(); useFilters.clear(); resetSelection(); page = 0; render(); });
   node("cancel").addEventListener("click", () => { resetSelection(); renderRows(); });
   node("add").addEventListener("click", () => edit("add"));
   node("remove").addEventListener("click", () => edit("remove"));

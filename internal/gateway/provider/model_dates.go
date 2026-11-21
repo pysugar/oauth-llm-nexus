@@ -140,7 +140,8 @@ var datesByHost = func() map[string]map[string]publishedDates {
 	return out
 }()
 
-func catalogHost(p *Provider) string {
+// CatalogHost identifies the HTTPS origin used for provider-specific model facts.
+func (p *Provider) CatalogHost() string {
 	endpoint, _ := p.ModelsListURL()
 	if endpoint == "" {
 		endpoint = p.BaseURL()
@@ -153,7 +154,7 @@ func catalogHost(p *Provider) string {
 }
 
 func applyPublishedDates(p *Provider, m *ModelInfo) {
-	d, ok := datesByHost[catalogHost(p)][m.ID]
+	d, ok := datesByHost[p.CatalogHost()][m.ID]
 	if !ok {
 		return
 	}
@@ -189,7 +190,7 @@ func applyCatalogDates(p *Provider, item modelCatalogItem, m *ModelInfo) {
 		m.Created = created
 	}
 	source := "provider:" + p.ID + "/models"
-	switch catalogHost(p) {
+	switch p.CatalogHost() {
 	case "api.anthropic.com":
 		source = "https://platform.claude.com/docs/en/api/models/list"
 		if d := reportedDate(item.CreatedAt, source); d != nil {

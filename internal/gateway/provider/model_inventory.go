@@ -53,8 +53,9 @@ func (d *ModelDate) ReleaseTimestamp() string {
 }
 
 type modelCatalogItem struct {
-	Type string `json:"type"`
-	Task string `json:"pipeline_tag"`
+	Type                string   `json:"type"`
+	Task                string   `json:"pipeline_tag"`
+	SupportedParameters []string `json:"supported_parameters"`
 	openAIModelCatalogItem
 	Name         string          `json:"name"`
 	Methods      []string        `json:"supportedGenerationMethods"`
@@ -174,6 +175,7 @@ func declaredKind(op string) ModelKind {
 func describeModel(p *Provider, id string, item modelCatalogItem) ModelInfo {
 	m := ModelInfo{ID: id, ProviderID: p.ID, OwnedBy: p.ID, Kind: Unknown, TypeSource: "unknown"}
 	m.Task = strings.ToLower(strings.Join(strings.Fields(item.Task), "-"))
+	m.SupportedParameters = item.SupportedParameters
 	if item.Architecture != nil {
 		m.InputModalities = item.Architecture.InputModalities
 		m.OutputModalities = item.Architecture.OutputModalities

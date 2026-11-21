@@ -166,7 +166,7 @@ Pass provider credentials to the service environment. Set `NEXUS_PROVIDERS_FILE`
 
 Open `/ui`, configure a registered provider under **Providers**, and choose a text model exposed by `GET /v1/models`. For Gemini, add an official Developer API key to the `gemini` provider or set `NEXUS_GEMINI_API_KEY` before startup. In **Connect**, issue a client key and copy it into your SDK configuration.
 
-Open **Model catalog** at `/ui#catalog` to look up a public alias or filter backend models by use, type, input and output modality, provider, lifecycle and custom tags. Select one or more entries to add or remove tags. SQLite stores tags against the provider and exact model ID across refreshes and restarts. Expand a model to see its uses, aliases and sourced dates.
+Open **Model catalog** at `/ui#catalog` to look up a public alias. Combine task filters to find models suited to every selected use. For example, selecting general Q&A, complex analysis and chart interpretation includes the official GPT-6.2 Astra. Expand its row to see the basis for each use, its model card and the manual selection policy on `pkm-astra`. Capabilities, input/output modalities, PKM workflow assignments, selection policy, backend state, lifecycle and custom tags each have their own filter. Editing a tag persists it against the exact provider and model in SQLite. Catalog filters do not affect routing.
 
 ### Configure Clients
 
