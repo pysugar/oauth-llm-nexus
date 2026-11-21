@@ -109,7 +109,7 @@ candidates:
 				}
 			}
 			if buildErr == nil {
-				payload, buildErr = applyRequestTransforms(targetProto, payload, cand)
+				payload, buildErr = s.applyRequestTransforms(targetProto, payload, cand)
 			}
 			if buildErr != nil {
 				lastErr = buildErr
@@ -448,7 +448,7 @@ func buildUpstreamPayload(
 // the target protocol: the system prompt configured for the upstream model is appended, then
 // extra_body fields fill in (or, written "!name", replace) top-level fields. Both run after
 // masking, so operator-configured text is never masked.
-func applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
+func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
 	out := payload
 	if text := cand.Provider.SystemPromptFor(cand.UpstreamModel); text != "" {
 		next, err := codec.AppendSystemPromptJSON(targetProto, out, text)
@@ -464,7 +464,7 @@ func applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand router
 		}
 		out = next
 	}
-	return out, nil
+	return s.applyFamilyEffort(targetProto, out, cand)
 }
 
 func setProvenanceHeaders(w http.ResponseWriter, cand router.Candidate, routeLabel string) {

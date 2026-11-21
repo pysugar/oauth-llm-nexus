@@ -18,6 +18,8 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         for name in ("pkm-chat", "pkm-code", "pkm-private", "pkm-vision"):
             self.assertTrue(BY_ID[name]["members"][0]["model"].endswith("-terra"), name)
+        for name in ("pkm-chat", "pkm-vision"):
+            self.assertEqual(BY_ID[name]["members"][1], {"provider": "gemini", "model": "gemini-4-hydrogen"})
         self.assertTrue(BY_ID["pkm-reason"]["members"][0]["model"].endswith("-sol"))
         for group in GROUPS:
             for member in group["members"]:

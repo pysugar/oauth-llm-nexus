@@ -108,6 +108,8 @@ Just run the binary - no configuration needed for most users:
 
 The server will start on `127.0.0.1:8080` by default (or `:8086` in release mode). Visit `http://localhost:8080` (or `http://localhost:8086`) to access the dashboard.
 
+Open **Routing → OpenAI default reasoning effort** to set Luna, Terra, Sol, and Astra individually. Their initial values are `xhigh`, `medium`, `high`, and `xhigh`. Settings apply to the resolved OpenAI model family for both aliases and native IDs, take effect immediately, and survive restarts. Explicit request effort takes precedence. Select **Upstream default** to delegate the choice to OpenAI. The admin API exposes `GET /api/gateway/reasoning-defaults` and accepts, for example, `{"effort":"high"}` at `PUT /api/gateway/reasoning-defaults/terra`.
+
 ### Environment Variables
 
 | Variable | Default | Description |

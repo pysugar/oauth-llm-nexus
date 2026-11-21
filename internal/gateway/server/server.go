@@ -55,6 +55,7 @@ type Server struct {
 
 	pricesMu sync.RWMutex
 	prices   map[string]modelmeta.Meta
+	efforts  familyEfforts
 
 	overridesMu sync.Mutex // serializes read-modify-write of persisted provider overrides
 }
@@ -63,7 +64,7 @@ type Server struct {
 func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *Server {
 	cd := router.NewCooldown()
 	rtr := router.New(reg, cd)
-	return &Server{
+	s := &Server{
 		Registry:  reg,
 		Router:    rtr,
 		Cooldown:  cd,
@@ -72,6 +73,8 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 		DB:        database,
 		Monitor:   pm,
 	}
+	s.loadFamilyEfforts()
+	return s
 }
 
 // HandleOpenAIChat handles POST /v1/chat/completions.

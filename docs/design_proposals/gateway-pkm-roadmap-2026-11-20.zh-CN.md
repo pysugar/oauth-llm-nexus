@@ -70,16 +70,18 @@ flowchart LR
 
 ### 第一批任务预置
 
+Gateway 按实际命中的 OpenAI 模型家族设置初始推理强度。Luna 为 `xhigh`，Terra 为 `medium`，Sol 为 `high`，Astra 为 `xhigh`。管理员可在「路由与矩阵」即时调整，调用方显式传入的强度优先。Gemini 的默认候选选用支持文本与图片输入的 Hydrogen。[OpenAI 强度选项](https://developers.openai.com/api/docs/models) · [Gemini 4 Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen)
+
 2026-11-21 更新为 13 组。日常任务选 Terra，只有复杂推理、疑难排错和跨资料冲突才选 Sol。Astra 的 `selection` 为 `manual_only`，任务列表为空，其他组的候选均不含 Astra。简单、可批量验收的分类用 Luna。Front 默认发送 `pkm-chat`；文本长短、队列繁忙和当月剩余额度都不触发升档。公共名需由 Gateway 发布，`members` 定义可用候选次序。[机器可读预置](../../config/pkm_model_presets.json) · [OpenAI API 发布记录](https://developers.openai.com/api/docs/changelog)
 
 | 公共名 | 用途 | 首选及备选 | 验收与边界 |
 | --- | --- | --- | --- |
-| `pkm-chat` | 日常问答、带出处摘要、草稿 | `gpt-6.1-terra` → `gemini-3.8-flash` | 普通资料允许跨厂商时使用，答案须能定位原文。[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Gemini 3.8 Flash](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-8-flash) |
+| `pkm-chat` | 日常问答、带出处摘要、草稿 | `gpt-6.1-terra` → `gemini-4-hydrogen` | 普通资料允许跨厂商时使用，答案须能定位原文。[Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [Gemini 4 Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) |
 | `pkm-fast` | 批量标签、标题、分类 | `gpt-6-luna` | 短文本样本核对质量、延迟与单件成本。[Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) |
 | `pkm-reason` | 多来源矛盾、难题、复杂代码审阅 | `gpt-6.2-sol` | 工作流标明高难任务或用户主动选择。失败后返回状态。[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) |
 | `pkm-astra` | 用户点名的深度复核 | `gpt-6.2-astra` | 仅原请求明确选此公共名时使用。可记录复核是否改变结论及增量费用。[Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) |
 | `pkm-code` | 常规转换脚本、单步工具任务 | `gpt-6.1-terra` | 需要工具时使用原生 Responses API，验证一次工具调用和结果回传。Sol/Astra 的工具调用也走 Responses。[Terra 工具能力](https://developers.openai.com/api/docs/models/gpt-6.1-terra) |
-| `pkm-vision` | 读扫描页、截图、图表，输出文字 | `gpt-6.1-terra` → `gemini-3.8-flash` | 用行列位置可核查的图表检查数字、单位和位置 |
+| `pkm-vision` | 读扫描页、截图、图表，输出文字 | `gpt-6.1-terra` → `gemini-4-hydrogen` | 用行列位置可核查的图表检查数字、单位和位置 |
 | `pkm-image` | 出图、笔记配图、快速迭代 | `gpt-image-2.6-flare` | 规划走 `/v1/images/generations`，检查输出图片能解码、尺寸与用量。[Flare](https://developers.openai.com/api/docs/models/gpt-image-2.6-flare) |
 | `pkm-image-edit` | 参考图精修、定稿 | `gpt-image-2.6-sunburst` | 规划走 `/v1/images/edits`，用受控参考图验收局部改动。当前两款图片模型均在 pn51 目录中；统一 Images 路由与专项测试待交付。[Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst) |
 | `pkm-private` | 允许发送给官方 OpenAI 的私有笔记问答 | 固定 `gpt-6.1-terra` | 源文件在本机。Front 只发问题和选中的片段，沿用普通调用密钥和限额。旧 Gateway 缺少受限入口时显示失败 |

@@ -60,6 +60,11 @@
       btn_bind: "配置映射 →",
       btn_hide: "收起详情",
       route_editor_title: "模型映射与跨后端矩阵",
+      effort_title: "OpenAI 默认推理强度",
+      effort_help: "按实际命中的模型家族生效。客户端可按请求指定强度。修改后即刻保存。",
+      effort_upstream: "上游默认",
+      effort_saved: "{family} 已保存",
+      effort_error: "推理强度设置不可用",
       route_editor_sub: "输入任意模型名即可查看所有支持该模型的后端，支持一键切换主用（#1）或同步为多后端接力 Failover 组。",
       lbl_client_model: "客户端模型名",
       lbl_provider: "目标后端",
@@ -209,6 +214,11 @@
       lbl_provider: "Target Backend",
       lbl_target_model: "Upstream Model (optional)",
       lbl_strategy: "Strategy",
+      effort_title: "OpenAI default reasoning effort",
+      effort_help: "Applies to the resolved model family. Clients can specify effort per request. Changes save immediately.",
+      effort_upstream: "Upstream default",
+      effort_saved: "{family} saved",
+      effort_error: "Reasoning settings unavailable",
       btn_switch_primary: "Switch Primary",
       btn_add_backup: "+ Add Backup",
       tab_routes: "Explicit Routes",
@@ -334,6 +344,7 @@
       timer: null,
       planError: "",
       selected: false,
+      autoSeeded: false,
       native: false
     },
     connect: {
@@ -594,6 +605,11 @@
     $("#providersRailFoot").textContent = t("free_only_hint");
 
     $("#routeEditorTitle").textContent = t("route_editor_title");
+    $("#familyEffortTitle").textContent = t("effort_title");
+    $("#familyEffortHelp").textContent = t("effort_help");
+    document.querySelectorAll("#familyEffortFields option[value=upstream]").forEach((option) => {
+      option.textContent = t("effort_upstream");
+    });
     $("#routeEditorSub").textContent = t("route_editor_sub");
     $("#lblClientModel").textContent = t("lbl_client_model");
     $("#lblBackendProvider").textContent = t("lbl_provider");
@@ -643,6 +659,7 @@
     document.querySelectorAll("[data-view-panel]").forEach((sec) => {
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
+    if (viewName === "routing") loadFamilyEfforts();
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
@@ -745,18 +762,28 @@
     }
   }
 
-  function seedDefaultTesterModel() {
-    if (state.tester.selected) return;
-    const candidates = state.providers.filter((p) => p.available).flatMap((p) =>
-      (p.model_entries || []).filter((m) => m.test_profiles.length && m.status !== "retired").map((m) => ({ p, m })));
-    const first = candidates.find(({ m }) => m.test_profiles.includes("openai-chat")) || candidates[0];
-    if (!first) return;
+  function seedDefaultTesterModel(providerId = "") {
+    if (!providerId && state.tester.selected) return;
+    const preferred = { openai: "gpt-6.1-terra", gemini: "gemini-4-hydrogen" };
+    const candidates = state.providers.filter((p) => p.available && (!providerId || p.id === providerId)).flatMap((p) =>
+      (p.model_entries || []).filter((m) => m.test_profiles.length && m.status !== "retired" && m.status !== "scheduled" &&
+        !/(?:^|[-/])astra(?:-|$)/i.test(m.id)).map((m) => ({ p, m })));
+    const first = candidates.find(({ p, m }) => preferred[p.id] === m.id) ||
+      candidates.find(({ m }) => m.test_profiles.includes("openai-chat")) || candidates[0];
+    if (!first) {
+      if (providerId) {
+        state.tester.model = "";
+        $("#testerModelInput").value = "";
+      }
+      return;
+    }
     state.tester.model = first.m.id;
     state.tester.provider = first.p.id;
     state.tester.native = true;
     state.tester.selected = true;
+    state.tester.autoSeeded = true;
     const input = $("#testerModelInput");
-    if (input && !input.value && state.tester.model) input.value = state.tester.model;
+    if (input) input.value = state.tester.model;
     const provSel = $("#testerProviderSelect");
     if (provSel && state.tester.provider) provSel.value = state.tester.provider;
   }
@@ -1493,6 +1520,44 @@
     listEl.replaceChildren(frag);
   }
 
+  async function loadFamilyEfforts() {
+    const fields = $("#familyEffortFields");
+    const status = $("#familyEffortStatus");
+    try {
+      const res = await apiJSON("/api/gateway/reasoning-defaults");
+      if (!res.ok) throw new Error(res.data.error || t("effort_error"));
+      fields.replaceChildren(...res.data.families.map((row) => {
+        const name = row.family[0].toUpperCase() + row.family.slice(1);
+        const id = "effort-" + row.family;
+        const select = el("select", { id }, ...row.options.map((effort) =>
+          el("option", { value: effort, text: effort === "upstream" ? t("effort_upstream") : effort })));
+        select.value = row.effort;
+        select.addEventListener("change", async () => {
+          select.disabled = true;
+          try {
+            const saved = await apiJSON("/api/gateway/reasoning-defaults/" + encodeURIComponent(row.family), {
+              method: "PUT", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ effort: select.value })
+            });
+            if (!saved.ok) throw new Error(saved.data.error || t("effort_error"));
+            row.effort = saved.data.effort;
+            status.textContent = t("effort_saved", { family: name });
+          } catch (e) {
+            select.value = row.effort;
+            status.textContent = e.message;
+          } finally {
+            select.disabled = false;
+          }
+        });
+        return el("div", { class: "field" }, el("label", { for: id, text: name }), select);
+      }));
+      status.textContent = "";
+    } catch (e) {
+      fields.replaceChildren();
+      status.textContent = e.message;
+    }
+  }
+
   function renderRoutingView() {
     const listEl = $("#routingModelsList");
     if (!listEl) return;
@@ -1780,6 +1845,7 @@
 
   async function jumpToTester(modelId, providerId, runImmediately, native = false) {
     const tester = state.tester;
+    tester.autoSeeded = false;
     tester.native = native;
     tester.model = modelId || "";
     tester.provider = providerId || "";
@@ -2438,7 +2504,7 @@
     });
     window.addEventListener("hashchange", () => {
       const h = window.location.hash.replace("#", "").trim();
-      if (h) setView(h, false);
+      if (h && h !== state.view) setView(h, false);
     });
     $("#usageRange").addEventListener("change", loadUsage);
     $("#usageGroup").addEventListener("change", loadUsage);
@@ -2495,6 +2561,7 @@
 
     // Tester bindings
     $("#testerModelInput").addEventListener("input", (ev) => {
+      state.tester.autoSeeded = false;
       state.tester.native = false;
       state.tester.model = ev.target.value.trim();
       resetTesterPlan();
@@ -2503,6 +2570,7 @@
     $("#testerProviderSelect").addEventListener("change", (ev) => {
       state.tester.native = false;
       state.tester.provider = ev.target.value.trim();
+      if (state.tester.autoSeeded && state.tester.provider) seedDefaultTesterModel(state.tester.provider);
       resetTesterPlan();
       loadTesterPlan();
     });

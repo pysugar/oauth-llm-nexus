@@ -21,7 +21,7 @@
       "selection": "default",
       "members": [
         {"provider": "openai", "model": "gpt-6.1-terra"},
-        {"provider": "gemini", "model": "gemini-3.8-flash"}
+        {"provider": "gemini", "model": "gemini-4-hydrogen"}
       ]
     },
     {
@@ -54,7 +54,7 @@
       "strategy": "failover",
       "members": [
         {"provider": "openai", "model": "gpt-6.1-terra"},
-        {"provider": "gemini", "model": "gemini-3.8-flash"}
+        {"provider": "gemini", "model": "gemini-4-hydrogen"}
       ]
     },
     {

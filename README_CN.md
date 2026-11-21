@@ -108,6 +108,8 @@ docker-compose up -d
 
 服务器默认在 `127.0.0.1:8080` 启动。访问 `http://localhost:8080` 打开仪表盘。
 
+在 Gateway 的「路由与矩阵 → OpenAI 默认推理强度」可以分别设置 Luna、Terra、Sol 和 Astra。初始值依次为 `xhigh`、`medium`、`high`、`xhigh`。设置按实际绑定的 OpenAI 模型家族匹配，别名和原生模型名共用，保存后即刻生效并在重启后保留。客户端明确指定的强度优先。选择「上游默认」可交给 OpenAI 决定。管理员也可读取 `GET /api/gateway/reasoning-defaults`，或向 `PUT /api/gateway/reasoning-defaults/terra` 提交 `{"effort":"high"}`。
+
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
