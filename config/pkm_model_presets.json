@@ -169,6 +169,16 @@
       "members": [
         {"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}
       ]
+    },
+    {
+      "id": "pkm-rerank-voyage",
+      "tasks": ["rerank_cloud_passages"],
+      "kind": "rerank",
+      "requires": ["document_indices", "relevance_scores"],
+      "strategy": "pinned",
+      "members": [
+        {"provider": "voyage", "model": "rerank-3"}
+      ]
     }
   ]
 }

@@ -35,6 +35,8 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["members"],
                          [{"provider": "cloudflare", "model": "@cf/baai/bge-reranker-base"}])
         self.assertEqual(BY_ID["pkm-rerank-cloudflare"]["strategy"], "pinned")
+        self.assertEqual(BY_ID["pkm-rerank-voyage"]["members"], [{"provider": "voyage", "model": "rerank-3"}])
+        self.assertEqual(BY_ID["pkm-rerank-voyage"]["strategy"], "pinned")
 
     def test_two_distinct_embedding_spaces(self):
         spaces = [g for g in GROUPS if g["kind"] == "embedding"]

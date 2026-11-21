@@ -31,6 +31,8 @@ services:
       - HOST=0.0.0.0
       - CF_ACCOUNT_ID
       - CF_API_TOKEN
+      - VOYAGE_API_KEY
+      - NEXUS_VOYAGE_BASE_URL
       # Optional: Enable verbose logging
       # - NEXUS_VERBOSE=true
       # Hostnames (besides localhost and IPs) the admin console may be reached under

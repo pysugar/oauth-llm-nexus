@@ -90,6 +90,8 @@ providers:
     prefer: gemini
 
   # Embeddings + rerank only (no chat). Key: VOYAGE_API_KEY / NEXUS_VOYAGE_API_KEY.
+  # Atlas model API keys use NEXUS_VOYAGE_BASE_URL=https://ai.mongodb.com/v1
+  # or the Atlas geography endpoint that matches the key.
   - id: voyage
     preset: voyage
     display_name: Voyage AI
