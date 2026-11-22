@@ -39,11 +39,24 @@ type geminiDecoder struct {
 	sawDone      bool
 	hasToolCall  bool
 	usage        ir.Usage
+	objectFields map[string][]objectPath
 }
 
 // NewDecoder creates a Google Gemini SSE StreamDecoder.
 func (c *Codec) NewDecoder(_ codec.Quirks) codec.StreamDecoder {
 	return &geminiDecoder{}
+}
+
+// NewToolDecoder restores only the object fields rewritten in the outgoing declarations.
+func NewToolDecoder(tools []ir.Tool) codec.StreamDecoder {
+	fields := make(map[string][]objectPath)
+	for _, tool := range tools {
+		_, paths := toolObjectSchema(tool.Schema)
+		if len(paths) > 0 {
+			fields[tool.Name] = paths
+		}
+	}
+	return &geminiDecoder{objectFields: fields}
 }
 
 // Complete implements codec.StreamDecoder.
@@ -122,6 +135,14 @@ func (d *geminiDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gate
 					argsStr := "{}"
 					if len(p.FunctionCall.Args) > 0 && string(p.FunctionCall.Args) != "null" {
 						argsStr = string(p.FunctionCall.Args)
+						if paths := d.objectFields[p.FunctionCall.Name]; len(paths) > 0 {
+							args := ir.ParseArgs(argsStr)
+							if mapToolObjectFields(args, paths, decodeToolObject) {
+								if raw, err := json.Marshal(args); err == nil {
+									argsStr = string(raw)
+								}
+							}
+						}
 					}
 					out = append(out,
 						ir.Event{

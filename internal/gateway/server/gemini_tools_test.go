@@ -17,8 +17,12 @@ import (
 
 func TestGeminiFreeFormToolLoop(t *testing.T) {
 	const model = "gemini-3-flash-preview"
-	const arguments = `{"calls":[{"arguments":{"workspace":{"root":"notes"},"boundary":{"strategy":"strict"},"ids":[9007199254740993,false,null]}}]}`
-	const openSchema = `{"type":"object","properties":{"calls":{"type":"array","items":{"type":"object","properties":{"arguments":{"type":"object","additionalProperties":true}}}}}}`
+	const object = `{"boundary":{"strategy":"strict"},"ids":[9007199254740993,false,null],"workspace":{"root":"notes"}}`
+	const arguments = `{"calls":[{"arguments":` + object + `}],"note":"{\"keep\":true}"}`
+	encoded, _ := json.Marshal(object)
+	wireArguments := `{"calls":[{"arguments":` + string(encoded) + `}],"note":"{\"keep\":true}"}`
+	const openSchema = `{"type":"object","properties":{"calls":{"type":"array","items":{"type":"object","properties":{"arguments":{"type":"object","additionalProperties":true}}}},"note":{"type":"string"}}}`
+	const wireSchema = `{"type":"object","properties":{"calls":{"type":"array","items":{"type":"object","properties":{"arguments":{"type":"string","description":"A JSON object encoded as a JSON string. Do not use Markdown."}}}},"note":{"type":"string"}}}`
 	const closedSchema = `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`
 	const toolData = `[{"type":"function","function":{"name":"relay","parameters":` + openSchema + `}},{"type":"function","function":{"name":"weather","parameters":` + closedSchema + `}}]`
 	type functionCall struct {
@@ -57,16 +61,16 @@ func TestGeminiFreeFormToolLoop(t *testing.T) {
 					t.Fatal(err)
 				}
 				decl := raw.Tools[0].Declarations
-				assertSameGeminiJSON(t, string(decl[0]["parametersJsonSchema"]), openSchema)
+				assertSameGeminiJSON(t, string(decl[0]["parametersJsonSchema"]), wireSchema)
 				if decl[0]["parameters"] != nil || decl[1]["parametersJsonSchema"] != nil {
 					t.Fatalf("wrong schema format: %+v", decl)
 				}
 				assertSameGeminiJSON(t, string(decl[1]["parameters"]), closedSchema)
 				w.Header().Set("Content-Type", "text/event-stream")
 				if requests == 1 {
-					w.WriteString("data: " + `{"responseId":"gem_1","candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"id":"call_relay","name":"relay","args":` + arguments + `}}]}}]}` + "\n\n")
+					w.WriteString("data: " + `{"responseId":"gem_1","candidates":[{"index":0,"finishReason":"STOP","content":{"role":"model","parts":[{"functionCall":{"id":"call_relay","name":"relay","args":` + wireArguments + `}}]}}]}` + "\n\n")
 				} else {
-					assertSameGeminiJSON(t, string(raw.Contents[1].Parts[0].Call.Args), arguments)
+					assertSameGeminiJSON(t, string(raw.Contents[1].Parts[0].Call.Args), wireArguments)
 					if !bytes.Contains(raw.Contents[2].Parts[0].Response, []byte(`"relay"`)) {
 						t.Fatal("tool result lost its function name")
 					}

@@ -80,13 +80,19 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 		payload["generationConfig"] = genCfg
 	}
 
+	var objectFields map[string][]objectPath
 	if len(req.Tools) > 0 {
+		objectFields = make(map[string][]objectPath)
 		decls := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
 			d := map[string]any{"name": t.Name}
-			if q.GeminiToolJSONSchema && containsFreeObject(t.Schema) {
-				d["parametersJsonSchema"] = t.Schema
-			} else {
+			if q.GeminiToolJSONSchema {
+				if schema, paths := toolObjectSchema(t.Schema); schema != nil {
+					d["parametersJsonSchema"] = schema
+					objectFields[t.Name] = paths
+				}
+			}
+			if d["parametersJsonSchema"] == nil {
 				d["parameters"] = CleanSchemaForGemini(t.Schema)
 			}
 			if t.Description != "" {
@@ -121,7 +127,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 		}
 	}
 
-	contents := buildGeminiContents(req.Messages)
+	contents := buildGeminiContents(req.Messages, objectFields)
 	if len(contents) == 0 {
 		contents = []map[string]any{{
 			"role":  "user",
@@ -192,7 +198,7 @@ func buildThinkingConfig(model string, r ir.Reasoning) map[string]any {
 	}
 }
 
-func buildGeminiContents(msgs []ir.Message) []map[string]any {
+func buildGeminiContents(msgs []ir.Message, objectFields map[string][]objectPath) []map[string]any {
 	msgs = ir.NormalizeToolTurns(msgs)
 	callNames := make(map[string]string)
 	for _, msg := range msgs {
@@ -301,9 +307,11 @@ func buildGeminiContents(msgs []ir.Message) []map[string]any {
 					}
 				case ir.KindToolCall:
 					calls = append(calls, p)
+					args := ir.ParseArgs(p.Args)
+					mapToolObjectFields(args, objectFields[p.Name], encodeToolObject)
 					fc := map[string]any{
 						"name": p.Name,
-						"args": ir.ParseArgs(p.Args),
+						"args": args,
 					}
 					if p.CallID != "" {
 						fc["id"] = p.CallID

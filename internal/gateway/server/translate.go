@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec/gemini"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
@@ -47,6 +48,10 @@ func (s *Server) serveTranslated(
 	}
 
 	dec := targetCodec.NewDecoder(cand.Provider.Quirks)
+	if routeLabel != "passthrough" && targetProto == ir.ProtoGemini &&
+		cand.Provider.SupportsGeminiToolJSONSchema() && len(irReq.Tools) > 0 {
+		dec = gemini.NewToolDecoder(irReq.Tools)
+	}
 	if irReq.Source == ir.ProtoAnthropic && targetProto != ir.ProtoAnthropic {
 		dec = sigScrubDecoder{dec}
 	}
