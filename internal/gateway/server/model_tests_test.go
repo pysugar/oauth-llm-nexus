@@ -145,17 +145,115 @@ func TestProbeChecksActualOutput(t *testing.T) {
 		{"empty_success", ir.ProtoOpenAIChat, `{"choices":[]}`, false, false, false},
 		{"only_thoughts", ir.ProtoGemini, `{"candidates":[{"content":{"parts":[{"thought":true,"text":"hmm"}]}}]}`, false, false, false},
 		{"anthropic_tool", ir.ProtoAnthropic, `{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Tokyo"}}]}`, false, true, true},
+		{"wrong_city_for_default_prompt", ir.ProtoAnthropic, `{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Paris"}}]}`, false, true, false},
 		{"false_tool", ir.ProtoOpenAIChat, `{"choices":[{"message":{"content":"get_weather({city:Tokyo})"}}]}`, false, true, false},
 		{"incomplete_stream", ir.ProtoOpenAIChat, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n", true, false, false},
 		{"stream_error", ir.ProtoOpenAIChat, "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: {\"error\":{\"message\":\"offline\"}}\n\n", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := gatewayTestResponse{OK: true, StatusCode: 200}
-			checkTestResponse(tc.protocol, []byte(tc.body), tc.stream, tc.tools, &res)
+			checkTestResponse(tc.protocol, []byte(tc.body), gatewayTestRequest{Stream: tc.stream, Tools: tc.tools}, &res)
 			if res.OK != tc.pass || (!res.OK && res.Error == "") {
 				t.Fatalf("%+v", res)
 			}
 		})
+	}
+	paris := []byte(`{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Paris"}}]}`)
+	for _, tc := range []struct {
+		prompt string
+		wantOK bool
+	}{{defaultToolPrompt, false}, {"Check the weather in Paris.", true}} {
+		res := gatewayTestResponse{OK: true, StatusCode: 200}
+		checkTestResponse(ir.ProtoAnthropic, paris, gatewayTestRequest{Tools: true, Prompt: tc.prompt}, &res)
+		if res.OK != tc.wantOK {
+			t.Errorf("prompt %q: %+v", tc.prompt, res)
+		}
+	}
+}
+
+func TestReasoningToolProbeAcrossProtocols(t *testing.T) {
+	const model = "gpt-6.1-terra"
+	const arguments = `{"city":"Tokyo"}`
+	const response = `{"id":"resp_weather","status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"call_weather","name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}]}`
+	const stream = `data: {"type":"response.created","response":{"id":"resp_weather","status":"in_progress"}}
+
+data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_weather","name":"get_weather","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"city\":"}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"\"Tokyo\"}"}
+
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"call_weather","name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}
+
+data: {"type":"response.completed","response":{"id":"resp_weather","status":"completed","usage":{"input_tokens":57,"output_tokens":18}}}
+
+`
+	srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
+	var paths []string
+	srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			w.WriteString(`{"data":[{"id":"gpt-6.1-terra"}]}`)
+			return w.Result(), nil
+		}
+		var body struct {
+			Model           string
+			ReasoningEffort string `json:"reasoning_effort"`
+			Reasoning       struct{ Effort string }
+			Tools           []struct{ Name, Type string }
+			Stream          bool
+			Store           *bool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			if body.ReasoningEffort != "medium" {
+				t.Fatalf("unexpected Chat effort %q", body.ReasoningEffort)
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			w.WriteString(chatToolRefusal)
+		case "/v1/responses":
+			if r.URL.Host != "mock.openai" || body.Model != model || body.Reasoning.Effort != "medium" ||
+				len(body.Tools) != 1 || body.Tools[0].Type != "function" || body.Tools[0].Name != "get_weather" {
+				t.Fatalf("wrong Responses target, reasoning or tool: %s %+v", r.URL, body)
+			}
+			if len(paths) > 1 && (body.Store == nil || *body.Store) {
+				t.Fatal("stateless tool call did not set store:false on Responses")
+			}
+			if body.Stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteString(stream)
+			} else {
+				w.WriteString(response)
+			}
+		default:
+			t.Fatalf("unexpected upstream path %s", r.URL.Path)
+		}
+		return w.Result(), nil
+	})
+	for _, proto := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp, ir.ProtoAnthropic, ir.ProtoGemini} {
+		for _, streaming := range []bool{false, true} {
+			paths = nil
+			input, _ := json.Marshal(gatewayTestRequest{Protocol: string(proto), Model: model, Provider: "openai", Native: true, Tools: true, Stream: streaming})
+			w := httptest.NewRecorder()
+			srv.HandleGatewayTest(w, httptest.NewRequest("POST", "/api/gateway/test", bytes.NewReader(input)))
+			var result gatewayTestResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			wantRoute := "translated:openai-responses"
+			wantPaths := []string{"/v1/chat/completions", "/v1/responses"}
+			if proto == ir.ProtoOpenAIResp {
+				wantRoute, wantPaths = "passthrough", []string{"/v1/responses"}
+			}
+			if !result.OK || result.StatusCode != 200 || result.Text != "get_weather("+arguments+")" || result.Route != wantRoute || !slices.Equal(paths, wantPaths) {
+				t.Errorf("%s stream=%v: status=%d route=%q text=%q upstream=%v error=%s", proto, streaming, result.StatusCode, result.Route, result.Text, paths, result.Error)
+			}
+		}
 	}
 }
 

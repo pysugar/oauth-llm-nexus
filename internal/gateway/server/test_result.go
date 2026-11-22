@@ -15,12 +15,12 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
 )
 
-func checkTestResponse(proto ir.Protocol, raw []byte, stream, tools bool, res *gatewayTestResponse) {
+func checkTestResponse(proto ir.Protocol, raw []byte, req gatewayTestRequest, res *gatewayTestResponse) {
 	if !res.OK {
 		res.Error = truncateText(codec.ParseUpstreamError(res.StatusCode, raw).Message, 240)
 		return
 	}
-	if !stream {
+	if !req.Stream {
 		if ge := probeJSONError(res.StatusCode, raw); ge != nil {
 			res.OK = false
 			res.Code = "invalid_test_result"
@@ -36,13 +36,13 @@ func checkTestResponse(proto ir.Protocol, raw []byte, stream, tools bool, res *g
 		res.Text, err = checkRerankSample(raw)
 	default:
 		var parts []ir.Part
-		if stream {
+		if req.Stream {
 			parts, err = streamTestParts(proto, raw, res)
 		} else {
 			parts, err = jsonTestParts(proto, raw, res)
 		}
 		if err == nil {
-			res.Text, err = checkChatSample(parts, tools)
+			res.Text, err = checkChatSample(parts, req)
 		}
 	}
 	if err != nil {
@@ -108,20 +108,33 @@ func checkRerankSample(raw []byte) (string, error) {
 	return fmt.Sprintf("Document 1 ranked first · relevance %.4g", *rows[0].Score), nil
 }
 
-func checkChatSample(parts []ir.Part, tools bool) (string, error) {
-	if !tools {
+func checkChatSample(parts []ir.Part, req gatewayTestRequest) (string, error) {
+	if !req.Tools {
 		if text := strings.TrimSpace(ir.TextOf(parts)); text != "" {
 			return truncateText(text, 320), nil
 		}
 		return "", errors.New("response contains no assistant text")
 	}
+	prompt := strings.TrimSpace(req.Prompt)
+	checkTokyo := prompt == "" || prompt == defaultToolPrompt
 	for _, p := range parts {
-		if p.Kind == ir.KindToolCall && p.Name == "get_weather" {
-			var args struct{ City string }
-			if json.Unmarshal([]byte(p.Args), &args) == nil && strings.TrimSpace(args.City) != "" {
-				return "get_weather(" + truncateText(p.Args, 240) + ")", nil
+		if p.Kind != ir.KindToolCall || p.Name != "get_weather" {
+			continue
+		}
+		var args struct{ City string }
+		if json.Unmarshal([]byte(p.Args), &args) != nil || strings.TrimSpace(args.City) == "" {
+			continue
+		}
+		if checkTokyo {
+			city, _, _ := strings.Cut(args.City, ",")
+			if !strings.EqualFold(strings.TrimSpace(city), "Tokyo") {
+				continue
 			}
 		}
+		return "get_weather(" + truncateText(p.Args, 240) + ")", nil
+	}
+	if checkTokyo {
+		return "", errors.New("expected a get_weather tool call with Tokyo as the city")
 	}
 	return "", errors.New("expected a get_weather tool call with a city argument")
 }

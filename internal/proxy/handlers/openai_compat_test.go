@@ -42,6 +42,7 @@ func setupOpenAICompatCatalogForTest(t *testing.T) {
 	if err := catalog.InitFromEnvAndConfig(); err != nil {
 		t.Fatalf("init catalog: %v", err)
 	}
+	registerRouteProvider(t, "openrouter")
 }
 
 type fakeOpenAICompatForwarder struct {

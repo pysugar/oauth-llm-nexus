@@ -15,6 +15,7 @@ type chatRequest struct {
 	ToolChoice          json.RawMessage   `json:"tool_choice,omitempty"`
 	ParallelToolCalls   *bool             `json:"parallel_tool_calls,omitempty"`
 	Stream              bool              `json:"stream,omitempty"`
+	Store               *bool             `json:"store,omitempty"`
 	StreamOptions       *chatStreamOpts   `json:"stream_options,omitempty"`
 	MaxTokens           int               `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int               `json:"max_completion_tokens,omitempty"`
@@ -117,6 +118,7 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 		Source:            ir.ProtoOpenAIChat,
 		Model:             model,
 		Stream:            in.Stream,
+		Store:             in.Store,
 		MaxTokens:         maxTok,
 		Temperature:       in.Temperature,
 		TopP:              in.TopP,

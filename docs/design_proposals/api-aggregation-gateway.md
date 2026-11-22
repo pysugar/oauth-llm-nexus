@@ -64,6 +64,10 @@ passed through. Handling follows magpie's field-tested rules (`prev_response.go`
   input a `previous_response_id` request carried, so a later failover keeps every turn.
 - **Shape refusals**: a stateless backend's 400/404/422 about an item type or field it lacks (`isShapeRefusal`)
   retries the same backend through Chat translation and is remembered per provider/model (`respRefused`).
+- When Chat returns HTTP 400 for function tools with reasoning and explicitly directs the caller to Responses,
+  the public gateway retries once on the same backend and model if it advertises native Responses. Chat,
+  Anthropic and Gemini clients keep their response format and reasoning effort. The retry defaults to
+  `store: false` and honors an explicit Chat storage setting. The private Chat policy only permits its Chat endpoint.
 - **Image detail**: `input_image.detail: "original"` goes as `"high"` except to OpenAI and DeepSeek.
 - `NEXUS_<ID>_BASE_URL` moves the Responses endpoint together with the Chat one.
 - Live check: `scripts/smoke/responses_smoke.py` (single turn, continuation that must keep context, stream, tool loop).
@@ -84,6 +88,8 @@ Follows magpie's `withThinkingRoom` / `replyRoom`.
 
 1. **Same-Protocol Passthrough**: When the chosen backend natively supports the incoming client protocol (`Provider.TargetFor(clientProto)` returns `passthrough == true`), only the model field (`RewriteModelJSON`) and auth/base headers are rewritten while preserving vendor extensions verbatim (including OpenAI Responses `previous_response_id`).
 2. **Cross-Protocol Translation**: Incoming requests parse into canonical IR (`internal/gateway/ir`), normalize reasoning effort (`internal/gateway/ir/effort.go`) and cached thinking signatures (`SigStore`), encode into the upstream codec (always opening an SSE stream upstream via `internal/gateway/sse`), decode upstream chunks back into `ir.StreamEvent`, and either re-encode as client SSE events or aggregate into a complete non-streaming response via `ir.Collector`.
+
+Translated tool declarations for the official Gemini Developer API use `parametersJsonSchema` when the schema contains a free-form object. The gateway preserves nested object arguments through the reply and subsequent tool history. Other Gemini declarations use the OpenAPI `parameters` mapping. [Gemini function declarations](https://aistudio.google.com/api-reference/generate-content#Resource:Tool)
 
 ## 3. Supported Backends & Configuration (`config/providers.yaml`)
 

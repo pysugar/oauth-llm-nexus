@@ -23,6 +23,7 @@ type Quirks struct {
 	ThoughtTagParsing     bool   // Parse <think>/<thought> tags out of OpenAI Chat text deltas
 	StreamFirst           bool   // Use upstream SSE even for non-streaming requests to avoid header timeouts
 	EmbeddingInputType    bool   // Forward OpenAI embeddings input_type (query/passage) instead of stripping it (NVIDIA)
+	GeminiToolJSONSchema  bool   // Use parametersJsonSchema for free-form Gemini tool parameters
 	CacheTTL              string // Anthropic prompt-cache TTL for gateway-placed marks ("" = 5m default, "1h")
 }
 

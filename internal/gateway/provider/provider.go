@@ -270,6 +270,13 @@ func (p *Provider) IsNative(proto ir.Protocol) bool {
 	return false
 }
 
+// SupportsGeminiToolJSONSchema reports support on the official Gemini Developer API.
+func (p *Provider) SupportsGeminiToolJSONSchema() bool {
+	endpoint, err := url.Parse(p.EndpointFor(ir.ProtoGemini))
+	return err == nil && endpoint.Scheme == "https" &&
+		strings.EqualFold(endpoint.Hostname(), "generativelanguage.googleapis.com")
+}
+
 // TargetFor selects the upstream wire protocol and whether passthrough is valid for a client request protocol.
 func (p *Provider) TargetFor(clientProto ir.Protocol) (target ir.Protocol, passthrough bool, ok bool) {
 	if p == nil || p.NoChat {

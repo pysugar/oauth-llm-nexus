@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	testTimeout                = 45 * time.Second
-	testEmbeddings ir.Protocol = "embeddings"
-	testRerank     ir.Protocol = "rerank"
+	testTimeout                   = 45 * time.Second
+	defaultToolPrompt             = "Check the weather in Tokyo using the get_weather tool."
+	testEmbeddings    ir.Protocol = "embeddings"
+	testRerank        ir.Protocol = "rerank"
 )
 
 type gatewayTestRequest struct {
@@ -117,7 +118,7 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
 		if req.Tools {
-			prompt = "Check the weather in Tokyo using the get_weather tool."
+			prompt = defaultToolPrompt
 		} else {
 			prompt = "Reply briefly with OK."
 		}
@@ -182,7 +183,7 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 	if res.UpstreamModel == "" {
 		res.UpstreamModel = plan.UpstreamModel
 	}
-	checkTestResponse(proto, rawBody, req.Stream, req.Tools, &res)
+	checkTestResponse(proto, rawBody, req, &res)
 	if res.OK {
 		if res.Provider != "" {
 			res.Summary = "HTTP " + itoa(res.StatusCode) + " via " + res.Provider

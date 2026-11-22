@@ -15,11 +15,18 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/token"
 	dbpkg "github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 	"github.com/pysugar/oauth-llm-nexus/internal/upstream/geminikey"
 	"github.com/pysugar/oauth-llm-nexus/internal/upstream/vertexkey"
 	"gorm.io/gorm"
 )
+
+func registerRouteProvider(t *testing.T, id string) {
+	t.Helper()
+	dbpkg.SetProviderRegistry(provider.NewRegistryWithProviders(nil, &provider.Provider{ID: id}))
+	t.Cleanup(func() { dbpkg.SetProviderRegistry(nil) })
+}
 
 func newTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -182,6 +189,7 @@ func TestGeminiAIStudioProxyHandlerWithMonitor_LogsWhenEnabled(t *testing.T) {
 }
 
 func TestOpenAIChatHandlerWithMonitor_LogsCodexProvider(t *testing.T) {
+	registerRouteProvider(t, "codex")
 	db := newTestDB(t)
 	pm := monitor.NewProxyMonitor(db)
 	pm.SetEnabled(true)

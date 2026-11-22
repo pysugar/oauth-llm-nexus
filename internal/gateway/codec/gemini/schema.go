@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 )
@@ -50,7 +51,12 @@ var snakeToCamelTop = map[string]string{
 // while leaving user-defined function parameter schemas and tool argument objects untouched.
 func NormalizeKeysCamel(raw []byte) []byte {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if !json.Valid(raw) {
+		return raw
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return raw
 	}
 	norm := normalizeVal(v, "")
@@ -59,6 +65,30 @@ func NormalizeKeysCamel(raw []byte) []byte {
 		return raw
 	}
 	return out
+}
+
+// containsFreeObject looks for object parameters which can carry arbitrary keys.
+func containsFreeObject(raw json.RawMessage) bool {
+	var root map[string]any
+	if json.Unmarshal(raw, &root) != nil || root["type"] != "object" {
+		return false
+	}
+	return freeObjectInSchema(root)
+}
+
+func freeObjectInSchema(schema map[string]any) bool {
+	props, hasProps := schema["properties"].(map[string]any)
+	more, hasBoolean := schema["additionalProperties"].(bool)
+	if schema["type"] == "object" && (!hasProps || len(props) == 0) && (!hasBoolean || more) {
+		return true
+	}
+	for _, entry := range props {
+		if sub, ok := entry.(map[string]any); ok && freeObjectInSchema(sub) {
+			return true
+		}
+	}
+	items, ok := schema["items"].(map[string]any)
+	return ok && freeObjectInSchema(items)
 }
 
 func normalizeVal(v any, parentKey string) any {

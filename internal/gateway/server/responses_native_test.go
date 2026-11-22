@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -21,6 +22,10 @@ type upstreamCall struct {
 	host, path string
 	body       map[string]any
 }
+
+const chatToolRefusal = `{"error":{"type":"invalid_request_error","message":"Function tools with reasoning_effort are not supported for gpt-6.1-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."}}`
+
+const chatWeatherTools = `[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]`
 
 // respMock answers Responses (JSON or SSE) and Chat requests, recording each call. refuse makes a
 // host's /responses answer 400 "Unsupported input item".
@@ -123,6 +128,108 @@ func respCall(t *testing.T, srv *Server, provider, body string) (*httptest.Respo
 func inputText(c upstreamCall) string {
 	b, _ := json.Marshal(c.body["input"])
 	return string(b)
+}
+
+func TestChatToolRefusalBoundaries(t *testing.T) {
+	const invalidSchema = `{"error":{"message":"Invalid function schema"}}`
+	const success = `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`
+	for _, tc := range []struct {
+		name, backend, reply, effort string
+		withTools, private           bool
+		status                       int
+	}{
+		{"unrelated_400", "openai", invalidSchema, "medium", true, false, 400},
+		{"chat_only", "deepseek", chatToolRefusal, "medium", true, false, 400},
+		{"private_chat", "openai", chatToolRefusal, "medium", true, true, 400},
+		{"no_tools", "openai", chatToolRefusal, "medium", false, false, 400},
+		{"working_chat", "openai", success, "none", true, false, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
+			handler := srv.HandleOpenAIChat
+			if tc.private {
+				p, _ := srv.Registry.Get("openai")
+				p.Endpoints.OpenAIChat = "https://api.openai.com/v1"
+				handler = srv.HandleFirstPartyOpenAIChat
+			}
+			posts := 0
+			srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				if r.Method == http.MethodGet {
+					w.WriteString(`{"data":[]}`)
+					return w.Result(), nil
+				}
+				posts++
+				if r.URL.Path != "/v1/chat/completions" {
+					t.Fatalf("unexpected retry to %s", r.URL.Path)
+				}
+				var sent struct {
+					Effort string `json:"reasoning_effort"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil || sent.Effort != tc.effort {
+					t.Fatalf("Chat reasoning effort = %q, want %q (decode error %v)", sent.Effort, tc.effort, err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				w.WriteString(tc.reply)
+				return w.Result(), nil
+			})
+			body := map[string]any{"model": "gpt-6.1-terra", "reasoning_effort": tc.effort, "messages": []map[string]string{{"role": "user", "content": "Weather?"}}}
+			if tc.withTools {
+				body["tools"] = json.RawMessage(chatWeatherTools)
+			}
+			payload, _ := json.Marshal(body)
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(payload))
+			req.Header.Set("X-Nexus-Provider", tc.backend)
+			rec := httptest.NewRecorder()
+			handler(rec, req)
+			if posts != 1 || rec.Code != tc.status {
+				t.Fatalf("posts=%d, status=%d, body=%s", posts, rec.Code, rec.Body.String())
+			}
+			if tc.status == 400 {
+				var want, got struct{ Error struct{ Message string } }
+				if json.Unmarshal([]byte(tc.reply), &want) != nil || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Error.Message != want.Error.Message {
+					t.Fatalf("original refusal lost: %s", rec.Body.String())
+				}
+			}
+		})
+	}
+}
+
+func TestChatToolRetryPreservesToolHistoryAndOptions(t *testing.T) {
+	srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
+	upstream := &respMock{}
+	srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if r.Method == http.MethodGet {
+			w.WriteString(`{"data":[]}`)
+			return w.Result(), nil
+		}
+		if r.URL.Path == "/v1/chat/completions" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.WriteString(chatToolRefusal)
+			return w.Result(), nil
+		}
+		return upstream.roundTrip(r)
+	})
+	body := `{"model":"gpt-6.1-terra","reasoning_effort":"high","store":true,"tools":` + chatWeatherTools + `,
+		"messages":[{"role":"user","content":"Weather?"},
+		{"role":"assistant","tool_calls":[{"id":"call_weather","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}]},
+		{"role":"tool","tool_call_id":"call_weather","content":"18 C"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("X-Nexus-Provider", "openai")
+	rec := httptest.NewRecorder()
+	srv.HandleOpenAIChat(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "answer from mock.openai") {
+		t.Fatalf("Chat response: %d %s", rec.Code, rec.Body.String())
+	}
+	call := upstream.last("mock.openai")
+	reasoning, _ := call.body["reasoning"].(map[string]any)
+	input := inputText(call)
+	if call.path != "/v1/responses" || call.body["store"] != true || reasoning["effort"] != "high" ||
+		!strings.Contains(input, `"type":"function_call_output"`) || !strings.Contains(input, `"output":"18 C"`) || strings.Count(input, `"call_id":"call_weather"`) != 2 {
+		t.Fatalf("Responses retry lost Chat options or tool history: %+v", call)
+	}
 }
 
 func TestNativeResponsesContinuationsAcrossStatefulAndStatelessBackends(t *testing.T) {

@@ -140,6 +140,19 @@ candidates:
 				// Bytes have already been flushed to the client, or client closed the connection.
 				return outcome, lastErrOrNil(committed, lastErr)
 			}
+			// A Chat endpoint can serve the model but require Responses for tools with reasoning.
+			// Stay on this candidate and preserve the effort. Never reverse a Responses-to-Chat retry.
+			if targetProto == ir.ProtoOpenAIChat && clientProto != ir.ProtoOpenAIResp && len(irReq.Tools) > 0 &&
+				!firstPartyChat(r) && cand.Provider.IsNative(ir.ProtoOpenAIResp) && toolsRequireResponses(attemptErr) {
+				if irReq.Store == nil {
+					// This retry does not need a stored Responses turn.
+					stateless := *irReq
+					stateless.Store = new(bool)
+					irReq = &stateless
+				}
+				targetProto, passthrough = ir.ProtoOpenAIResp, false
+				continue
+			}
 			if passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp &&
 				!cand.Provider.ResponsesStateful && isShapeRefusal(attemptErr) && cand.Provider.EndpointFor(ir.ProtoOpenAIChat) != "" {
 				// The backend's Responses API does not take this request's shape (an item type or
@@ -445,7 +458,11 @@ func buildUpstreamPayload(
 	if !ok {
 		return nil, ir.NewError(500, "missing_codec", "no codec registered for "+string(targetProto))
 	}
-	return targetCodec.BuildRequest(irReq, cand.UpstreamModel, true, cand.Provider.Quirks)
+	quirks := cand.Provider.Quirks
+	if targetProto == ir.ProtoGemini {
+		quirks.GeminiToolJSONSchema = cand.Provider.SupportsGeminiToolJSONSchema()
+	}
+	return targetCodec.BuildRequest(irReq, cand.UpstreamModel, true, quirks)
 }
 
 // applyRequestTransforms applies the provider's declarative transforms to the outgoing body, in
@@ -541,6 +558,13 @@ func isShapeRefusal(ge *ir.GatewayError) bool {
 		}
 	}
 	return false
+}
+
+func toolsRequireResponses(ge *ir.GatewayError) bool {
+	message := strings.ToLower(ge.Message)
+	return ge.HTTPStatus == http.StatusBadRequest &&
+		strings.Contains(message, "function tools with reasoning_effort are not supported") &&
+		strings.Contains(message, "use /v1/responses")
 }
 
 func (s *Server) responsesShapeRefused(cand router.Candidate) bool {

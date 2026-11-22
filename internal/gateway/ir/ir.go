@@ -298,11 +298,13 @@ func ArgsOrEmpty(raw string) string {
 // ParseArgs decodes JSON tool arguments into a map, falling back to an empty map on blank/invalid JSON.
 func ParseArgs(raw string) map[string]any {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
 		return map[string]any{}
 	}
 	var out map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &out); err != nil || out == nil {
+	decoder := json.NewDecoder(strings.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&out); err != nil || out == nil {
 		return map[string]any{}
 	}
 	return out

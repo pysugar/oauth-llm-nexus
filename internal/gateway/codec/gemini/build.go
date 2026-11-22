@@ -12,7 +12,7 @@ import (
 const skipThoughtSignatureValidator = "skip_thought_signature_validator"
 
 // BuildRequest encodes an IR Request into a Google Gemini v1beta generateContent JSON payload.
-func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, _ codec.Quirks) ([]byte, *ir.GatewayError) {
+func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q codec.Quirks) ([]byte, *ir.GatewayError) {
 	if req == nil {
 		return nil, ir.NewError(400, "empty_request", "request is required")
 	}
@@ -83,9 +83,11 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, _ co
 	if len(req.Tools) > 0 {
 		decls := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
-			d := map[string]any{
-				"name":       t.Name,
-				"parameters": CleanSchemaForGemini(t.Schema),
+			d := map[string]any{"name": t.Name}
+			if q.GeminiToolJSONSchema && containsFreeObject(t.Schema) {
+				d["parametersJsonSchema"] = t.Schema
+			} else {
+				d["parameters"] = CleanSchemaForGemini(t.Schema)
 			}
 			if t.Description != "" {
 				d["description"] = t.Description
