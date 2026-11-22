@@ -15,7 +15,7 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   let visible = [];
   const label = {
     ready: "后端就绪", cooldown: "冷却中", disabled: "后端停用", unavailable: "后端未就绪",
-    active: "在架", scheduled: "计划下线", retired: "已下线", unknown: "待确认",
+    active: "在架", scheduled: "计划下线", retired: "已下线", unknown: "在架状态待确认",
     text: "文本", image: "图像", audio: "音频", video: "视频", file: "文件", embeddings: "向量",
     conversation: "通用问答", vectorize: "向量检索", "rank-passages": "相关性重排", "make-image": "图像生成",
     "process-audio": "音频处理", "make-video": "视频生成", "content-moderation": "内容审核",

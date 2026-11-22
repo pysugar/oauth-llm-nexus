@@ -11,15 +11,15 @@ import (
 )
 
 func TestInventoryKindsAndSources(t *testing.T) {
-	p := &Provider{ID: "local", Endpoints: Endpoints{OpenAIChat: "https://example.invalid/v1"}, ModelCapabilities: map[string][]string{"private": {"rerank", "embedding"}, "opaque-denied": {"unknown"}}}
+	p := &Provider{ID: "local", Endpoints: Endpoints{OpenAIChat: "https://example.invalid/v1"}, ModelCapabilities: map[string][]string{"private": {"rerank", "embedding"}, "nemotron-3-super:cloud": {"unknown"}}}
 	body := []byte(`{"data":[
 		{"id":"private","architecture":{"output_modalities":["text"]}},
-		{"id":"opaque-denied","capabilities":["chat"]},
+		{"id":"nemotron-3-super:cloud","capabilities":["chat"]},
 		{"id":"vision-assistant","architecture":{"input_modalities":["image","text"],"output_modalities":["text"]}},
 		{"id":"gpt-4-imager","architecture":{"output_modalities":["image"]}},
 		{"id":"text-embedding-3-small","created":1234567890},
 		{"id":"opaque","created":1234567890,"shutdown_date":"garbage"},
-		{"id":"ranker","endpoints":["/v1/rerank"]},
+		{"id":"glm-5.3-flash","endpoints":["/v1/rerank"]},
 		{"id":"model-audio","architecture":{"output_modalities":["audio"]}},
 		{"id":"embedding-vendor/name-with-embed","capabilities":["chat"],"architecture":{"output_modalities":["text"]}}
 	]}`)
@@ -39,8 +39,8 @@ func TestInventoryKindsAndSources(t *testing.T) {
 			t.Fatalf("wrong profiles for %s: %v", m.ID, m.TestProfiles)
 		}
 	}
-	if !slices.Equal(items[0].TestProfiles, []string{"embeddings", "rerank"}) || items[0].TypeSource != "config" {
-		t.Fatal(items[0])
+	if !slices.Equal(items[0].TestProfiles, []string{"embeddings", "rerank"}) || items[0].TypeSource != "config" || items[1].TypeSource != "config" || items[6].TypeSource != "catalog" {
+		t.Fatal("configured and catalog capabilities must take precedence over ID inference")
 	}
 	g, err := parseInventory(p, ir.ProtoGemini, []byte(`{"models":[{"name":"models/private-vector","supportedGenerationMethods":["embedContent","batchEmbedContents"]},{"name":"models/gemini-2.5-flash-image","supportedGenerationMethods":["generateContent"]}]}`))
 	if nameKind("custom", "gemini-arbitrary-private-task") != Unknown || nameKind("custom", "gpt-3.5-turbo-instruct") != Other {
@@ -48,6 +48,56 @@ func TestInventoryKindsAndSources(t *testing.T) {
 	}
 	if err != nil || g[0].Kind != Embedding || g[1].Kind != Image {
 		t.Fatalf("Gemini kinds %+v: %v", g, err)
+	}
+}
+
+func TestBareInventoryRecognizesNVIDIAAndOllamaNames(t *testing.T) {
+	for _, tc := range []struct {
+		provider, id string
+		kind         ModelKind
+	}{
+		{"nvidia", "nvidia/nemotron-3-ultra-550b-a55b", Chat},
+		{"nvidia", "z-ai/glm-5.3-flash", Chat},
+		{"nvidia", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", Chat},
+		{"nvidia", "nvidia/nemotron-3.5-bolt-e4b", Chat},
+		{"nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", Chat},
+		{"nvidia", "nvidia/cosmos-reason2-8b", Chat},
+		{"nvidia", "nvidia/ising-calibration-1.5-31b", Chat},
+		{"nvidia", "nvidia/riva-translate-4b-instruct-v2", Chat},
+		{"nvidia", "mistralai/mistral-large-4-1t-a52b", Chat},
+		{"nvidia", "meta/muse-glimmer-30b", Chat},
+		{"nvidia", "poolside/laguna-xs-2.1", Chat},
+		{"nvidia", "stepfun-ai/step-5-preview", Chat},
+		{"nvidia", "nvidia/nemotron-3.5-content-safety", Moderation},
+		{"nvidia", "nvidia/nemotron-3.5-embed-8b", Embedding},
+		{"nvidia", "nvidia/nvclip", Embedding},
+		{"nvidia", "nvidia/ai-synthetic-video-detector", Other},
+		{"nvidia", "fastino/gliner2-pii", Other},
+		{"nvidia", "bigcode/starcoder2-15b", Other},
+		{"ollama", "glm-5.3-flash:cloud", Chat},
+		{"ollama", "kimi-k2.7-code:cloud", Chat},
+		{"ollama", "minimax-m3:cloud", Chat},
+		{"ollama", "gpt-oss:20b-cloud", Chat},
+		{"ollama", "nemotron-3-nano:30b-cloud", Chat},
+		{"ollama", "glm-5-private-task:latest", Unknown},
+	} {
+		t.Run(tc.provider+"/"+tc.id, func(t *testing.T) {
+			p := &Provider{ID: tc.provider, Endpoints: Endpoints{OpenAIChat: "https://example.invalid/v1"}}
+			items, err := parseInventory(p, ir.ProtoOpenAIChat, []byte(`{"data":[{"id":"`+tc.id+`"}]}`))
+			if err != nil || len(items) != 1 {
+				t.Fatalf("inventory: %+v, %v", items, err)
+			}
+			m := items[0]
+			if m.Kind != tc.kind {
+				t.Fatalf("kind = %q, want %q", m.Kind, tc.kind)
+			}
+			if m.Kind != Unknown && m.TypeSource != "model_id" {
+				t.Fatalf("type source = %q, want model_id", m.TypeSource)
+			}
+			if slices.Contains(m.TestProfiles, "openai-chat") != (tc.kind == Chat) {
+				t.Fatalf("unexpected test profiles: %v", m.TestProfiles)
+			}
+		})
 	}
 }
 

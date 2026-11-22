@@ -1215,7 +1215,7 @@
   }
 
   function kindLabel(kind) {
-    const zh = { chat: "对话", embedding: "向量", rerank: "重排", image: "图像", audio: "语音", video: "视频", moderation: "审核", other: "其他", unknown: "待确认" };
+    const zh = { chat: "对话", embedding: "向量", rerank: "重排", image: "图像", audio: "语音", video: "视频", moderation: "审核", other: "其他", unknown: "类型待确认" };
     return state.lang === "zh" ? zh[kind] || zh.unknown : (kind || "unknown");
   }
 

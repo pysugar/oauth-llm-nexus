@@ -8,7 +8,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 )
 
-// IsEmbeddingModel reports whether modelID looks like a text embedding model
+// IsEmbeddingModel reports whether modelID looks like a text or multimodal embedding model
 // (text-embedding-3-*, gemini-embedding-*, nomic-embed-text, nv-embedqa-*, bge-*, e5-*).
 func IsEmbeddingModel(modelID string) bool {
 	lower := strings.ToLower(strings.TrimSpace(modelID))
@@ -25,7 +25,8 @@ func IsEmbeddingModel(modelID string) bool {
 	if idx := strings.LastIndexByte(base, '/'); idx >= 0 {
 		base = base[idx+1:]
 	}
-	return strings.HasPrefix(base, "bge-") || strings.HasPrefix(base, "e5-") || strings.HasPrefix(base, "voyage-")
+	name, _, _ := strings.Cut(base, ":")
+	return name == "nvclip" || strings.HasPrefix(base, "bge-") || strings.HasPrefix(base, "e5-") || strings.HasPrefix(base, "voyage-")
 }
 
 // SupportsEmbeddings reports whether p exposes an endpoint usable for text embeddings

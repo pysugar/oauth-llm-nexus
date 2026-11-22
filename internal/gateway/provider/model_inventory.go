@@ -113,12 +113,22 @@ func parseInventory(p *Provider, proto ir.Protocol, body []byte) ([]ModelInfo, e
 // Bare model inventories (such as /v1/models) often expose only IDs. Match recognized
 // text model names conservatively; private or new families can declare capabilities.
 var chatModelName = regexp.MustCompile("^(?:" + strings.Join([]string{
-	`(?:gpt-(?:[456](?:\.\d+)?o?|3\.5-turbo|oss-(?:20b|120b))|chatgpt-4o|o[134])(?:-(?:mini|nano|pro|turbo|preview|latest|chat|codex|search|deep|research|astra|sol|terra|luna|[0-9]+))*`,
+	`(?:gpt-(?:[456](?:\.\d+)?o?|3\.5-turbo|oss(?:-(?:20b|120b))?)|chatgpt-4o|o[134])(?:-(?:mini|nano|pro|turbo|preview|latest|chat|codex|search|deep|research|astra|sol|terra|luna|[0-9]+))*`,
 	`claude-(?:(?:sonnet|haiku|opus|instant)-[0-9]|[0-9].*-(?:sonnet|haiku|opus)).*`,
 	`gemini-(?:[1-4](?:\.\d+)?-)?(?:pro|flash|ultra|neon|hydrogen|carbon|argon)(?:-(?:pro|flash|lite|vision|thinking|latest|preview|exp|[0-9]+))*`,
 	`deepseek-(?:flash|chat|reasoner|[rv][0-9][a-z0-9.-]*)`,
 	`(?:qwen[0-9]|llama-?[0-9]|gemma-?[0-9])(?:\.[0-9]+)?(?:-(?:[0-9]+[bm]|a[0-9]+b|it|instruct|chat|vl|coder|thinking|next|latest|[0-9]+))*`,
-	`mistral-(?:large|small|medium|nemo)(?:-(?:latest|instruct|[0-9]+))*`,
+	`mistral-(?:large|small|medium|nemo)(?:-(?:latest|instruct|[0-9]+[bt]?|a[0-9]+b))*`,
+	`glm-[45](?:\.[0-9]+)?v?(?:-(?:air|flash|plus|turbo|instruct|[0-9]+b|a[0-9]+b))*`,
+	`nemotron-3(?:\.[0-9]+)?-(?:nano|super|ultra|bolt|lightning)(?:-(?:omni|vl|reasoning|instruct|[ae]?[0-9]+b))*`,
+	`kimi-k[0-9]+(?:\.[0-9]+)?(?:-(?:code|pro|preview|thinking|[0-9]+[bt]|a[0-9]+b))*`,
+	`minimax-m[0-9]+(?:\.[0-9]+)?(?:-(?:flash|highspeed|preview))*`,
+	`step-[0-9]+(?:\.[0-9]+)?-(?:flash|preview)`,
+	`muse-glimmer-[0-9]+b`,
+	`laguna-xs-[0-9]+(?:\.[0-9]+)?`,
+	`cosmos-reason2-[0-9]+b`,
+	`ising-calibration-[0-9]+(?:\.[0-9]+)?-[0-9]+b`,
+	`riva-translate-[0-9]+b-instruct-v[0-9]+`,
 }, "|") + ")$")
 
 func nameKind(providerID, id string) ModelKind {
@@ -129,7 +139,7 @@ func nameKind(providerID, id string) ModelKind {
 		return Rerank
 	case IsEmbeddingModel(base):
 		return Embedding
-	case strings.Contains(base, "moderation"), strings.Contains(base, "guard-"), strings.Contains(base, "safetyguard"):
+	case strings.Contains(base, "moderation"), strings.Contains(base, "guard-"), strings.Contains(base, "safetyguard"), strings.Contains(base, "content-safety"):
 		return Moderation
 	case strings.HasPrefix(base, "veo-"), strings.HasPrefix(base, "sora-"), strings.HasPrefix(base, "genie-"), strings.Contains(base, "text-to-video"):
 		return Video
@@ -139,9 +149,12 @@ func nameKind(providerID, id string) ModelKind {
 		return Image
 	case strings.Contains(base, "-computer-use"), strings.HasPrefix(base, "gemini-robotics"), strings.HasPrefix(base, "gemini-decision"), strings.HasPrefix(base, "gpt-3.5-turbo-instruct"), strings.HasPrefix(base, "gemini-omni"):
 		return Other
+	case lower == "bigcode/starcoder2-15b", lower == "fastino/gliner2-pii", lower == "nvidia/ai-synthetic-video-detector":
+		return Other
 	case !IsChatCapableModel(providerID, id):
 		return Other
 	}
+	// Ollama stores size, quantization, and cloud placement in tags after the family name.
 	name, _, _ := strings.Cut(base, ":")
 	if chatModelName.MatchString(name) || lower == "openrouter/free" {
 		return Chat
