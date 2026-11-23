@@ -1,6 +1,7 @@
 package db
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -116,5 +117,84 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 	}
 	if got := GetModelPolicy("deepseek-r1"); got != models.StrategyPinned {
 		t.Fatalf("expected pinned strategy, got %q", got)
+	}
+}
+
+func TestMigrateSameProviderModelRoutes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nexus.db")
+	legacy, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.AutoMigrate(&models.ModelRoute{}, &models.ModelPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"DROP INDEX idx_model_route_target",
+		"CREATE UNIQUE INDEX idx_model_provider ON model_routes (client_model, target_provider)",
+	} {
+		if err := legacy.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const client = "translation"
+	terra := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}
+	gemma := models.ModelRoute{ClientModel: client, TargetProvider: "ollama", TargetModel: "gemma4:e2b", Priority: 7, IsActive: true}
+	for _, row := range []*models.ModelRoute{&terra, &gemma} {
+		if err := legacy.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := saveModelPolicy(legacy, client, models.StrategyPinned); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := InitDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if database.Migrator().HasIndex(&models.ModelRoute{}, "idx_model_provider") {
+		t.Fatal("legacy provider-only unique index is still present")
+	}
+	routing := GetModelRouting(client)
+	if routing.Strategy != models.StrategyPinned || len(routing.Candidates) != 2 {
+		t.Fatalf("migration changed the existing bindings or strategy: %+v", routing)
+	}
+	for i, want := range []models.ModelRoute{terra, gemma} {
+		got := routing.Candidates[i]
+		if got.ID != want.ID || got.TargetProvider != want.TargetProvider || got.TargetModel != want.TargetModel || got.Priority != want.Priority {
+			t.Fatalf("migration changed route %+v to %+v", want, got)
+		}
+	}
+
+	const luna = "gpt-6-luna"
+	if err := SelectModelProvider(database, client, "openai", luna, ""); err != nil {
+		t.Fatal(err)
+	}
+	lunaID := GetModelCandidates(client)[0].ID
+	for _, target := range []string{terra.TargetModel, "", luna, luna} {
+		if err := SelectModelProvider(database, client, "openai", target, ""); err != nil {
+			t.Fatal(err)
+		}
+		routes := GetModelCandidates(client)
+		want := target
+		if want == "" {
+			want = terra.TargetModel
+		}
+		if len(routes) != 3 || routes[0].TargetModel != want || GetModelRoute(client, "openai") != want || routes[2].ID != gemma.ID {
+			t.Fatalf("promotion lost a candidate or chose the wrong target: %+v", routes)
+		}
+	}
+	duplicate := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: luna, IsActive: true}
+	if err := CreateModelRoute(database, &duplicate); err == nil {
+		t.Fatal("duplicate provider/model candidate was accepted")
+	}
+	if _, err := InitDB(path); err != nil {
+		t.Fatalf("reopening a migrated database with multiple provider candidates failed: %v", err)
+	}
+	routing = GetModelRouting(client)
+	if routing.Strategy != models.StrategyPinned || len(routing.Candidates) != 3 ||
+		routing.Candidates[0].ID != lunaID || routing.Candidates[1].ID != terra.ID || routing.Candidates[2].ID != gemma.ID {
+		t.Fatalf("candidate identities or policy changed after reopening: %+v", routing)
 	}
 }

@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
@@ -20,10 +24,24 @@ type modelTestPlan struct {
 	candidate     router.Candidate
 }
 
-func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bool) (*modelTestPlan, *ir.GatewayError) {
+func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bool, candidateID uint) (*modelTestPlan, *ir.GatewayError) {
 	caller := clientkey.FromContext(ctx)
 	if ge := checkCallerModel(caller, model); ge != nil {
 		return nil, ge
+	}
+	var selected models.ModelRoute
+	if candidateID != 0 {
+		if native || pin == "" {
+			return nil, ir.NewError(400, "invalid_candidate", "a route candidate requires its backend and client model")
+		}
+		candidates := db.GetModelCandidates(model)
+		i := slices.IndexFunc(candidates, func(route models.ModelRoute) bool {
+			return route.ID == candidateID && route.TargetProvider == db.NormalizeProvider(pin)
+		})
+		if i < 0 {
+			return nil, ir.NewError(409, "test_target_changed", "the selected route candidate is no longer available")
+		}
+		selected = candidates[i]
 	}
 	plan, ge := s.Router.ResolveTest(ctx, model, pin)
 	if ge != nil {
@@ -33,6 +51,12 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		return nil, ge
 	}
 	cand := plan.Candidates[0]
+	if selected.ID != 0 {
+		cand.UpstreamModel, cand.Source, cand.Priority = selected.TargetModel, "db", selected.Priority
+		if cand.UpstreamModel == "" {
+			cand.UpstreamModel = cand.Provider.MapModel(model)
+		}
+	}
 	cat := s.Registry.Catalog()
 	if native || cand.Provider.IsFreeOnly() {
 		if native && pin == "" {
@@ -57,9 +81,19 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 
 // HandleGatewayTestPlan resolves aliases and returns available probes without inference.
 func (s *Server) HandleGatewayTestPlan(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var candidateID uint64
+	if raw := query.Get("candidate_id"); raw != "" {
+		var err error
+		candidateID, err = strconv.ParseUint(raw, 10, strconv.IntSize)
+		if err != nil || candidateID == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid candidate ID", "code": "invalid_candidate"})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	plan, ge := s.modelTestPlan(ctx, strings.TrimSpace(r.URL.Query().Get("model")), r.URL.Query().Get("provider"), r.URL.Query().Get("native") == "true")
+	plan, ge := s.modelTestPlan(ctx, strings.TrimSpace(query.Get("model")), query.Get("provider"), query.Get("native") == "true", uint(candidateID))
 	if ge != nil {
 		writeJSON(w, ge.HTTPStatus, map[string]string{"error": ge.Message, "code": ge.Code})
 		return

@@ -100,14 +100,14 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 	}
 
 	// 2. Explicit DB ModelRoute candidates sorted by (priority ASC, id ASC).
-	routes := db.GetModelCandidates(rawModel)
-	strategy := db.GetModelPolicy(rawModel)
+	routing := db.GetModelRouting(rawModel)
+	strategy := routing.Strategy
 	plan := &Plan{
 		ClientModel: rawModel,
 		Strategy:    strategy,
 	}
 
-	routes, useCatalog := r.ConfiguredRoutes(routes, strategy)
+	routes, useCatalog := r.ConfiguredRoutes(routing.Candidates, strategy)
 	if len(routes) > 0 {
 		var availableCandidates []Candidate
 		var coolingCandidates []Candidate

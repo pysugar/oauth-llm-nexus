@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,12 +19,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// modelRouteCache is an in-memory cache for fast model lookups
-// Key format: "clientModel:targetProvider" -> "targetModel"
 var (
-	modelRouteCache = make(map[string]string)
-	// providerRouteCache maps clientModel -> primary provider (first priority/id wins)
-	providerRouteCache  = make(map[string]string)
 	orderedRoutesCache  = make(map[string][]models.ModelRoute)
 	modelPolicyCache    = make(map[string]string)
 	modelRouteCacheLock sync.RWMutex
@@ -43,7 +39,10 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 	}
 
 	// Auto-migrate all models
-	if err := db.AutoMigrate(&models.Config{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}, &models.ModelTag{}); err != nil {
+	if err := db.AutoMigrate(&models.Config{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}, &models.ModelTag{}); err != nil {
+		return nil, err
+	}
+	if err := migrateModelRoutes(db); err != nil {
 		return nil, err
 	}
 
@@ -54,6 +53,15 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 	ensureModelRoutes(db)
 
 	return db, nil
+}
+
+func migrateModelRoutes(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&models.ModelRoute{}); err != nil {
+			return err
+		}
+		return tx.Exec("DROP INDEX IF EXISTS idx_model_provider").Error
+	})
 }
 
 // ensureAPIKey generates API key if not exists
@@ -191,47 +199,44 @@ func ensureModelRoutes(db *gorm.DB) {
 	loadModelRouteCache(db)
 }
 
-// loadModelRouteCache loads all active routes into memory cache
-// Cache key format: "clientModel:targetProvider"
 // RefreshModelRouteCache reloads active routes and model policies into memory.
 func RefreshModelRouteCache(db *gorm.DB) {
 	loadModelRouteCache(db)
 }
 
 func loadModelRouteCache(db *gorm.DB) {
-	var routes []models.ModelRoute
-	db.Where("is_active = ?", true).
-		Order("priority asc, id asc").
-		Find(&routes)
-
-	policies := make(map[string]string)
-	if db.Migrator().HasTable(&models.ModelPolicy{}) {
-		var policyRows []models.ModelPolicy
-		db.Find(&policyRows)
-		for _, p := range policyRows {
-			policies[p.ClientModel] = normalizePolicyStrategy(p.Strategy)
-		}
-	}
-
 	modelRouteCacheLock.Lock()
 	defer modelRouteCacheLock.Unlock()
 
-	modelRouteCache = make(map[string]string)
-	providerRouteCache = make(map[string]string)
+	var routes []models.ModelRoute
+	policies := make(map[string]string)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("is_active = ?", true).Order("priority asc, id asc").Find(&routes).Error; err != nil {
+			return err
+		}
+		if !tx.Migrator().HasTable(&models.ModelPolicy{}) {
+			return nil
+		}
+		var policyRows []models.ModelPolicy
+		if err := tx.Find(&policyRows).Error; err != nil {
+			return err
+		}
+		for _, p := range policyRows {
+			policies[p.ClientModel] = normalizePolicyStrategy(p.Strategy)
+		}
+		return nil
+	}); err != nil {
+		log.Printf("Cannot reload model routes: %v", err)
+		return
+	}
+
 	orderedRoutesCache = make(map[string][]models.ModelRoute)
 	modelPolicyCache = policies
 
 	for _, r := range routes {
-		provider := NormalizeProvider(r.TargetProvider)
-		r.TargetProvider = provider
-		key := r.ClientModel + ":" + provider
-		modelRouteCache[key] = r.TargetModel
+		r.TargetProvider = NormalizeProvider(r.TargetProvider)
 		orderedRoutesCache[r.ClientModel] = append(orderedRoutesCache[r.ClientModel], r)
-		// Also cache clientModel -> primary provider mapping (highest priority / lowest id wins)
-		if _, exists := providerRouteCache[r.ClientModel]; !exists {
-			providerRouteCache[r.ClientModel] = provider
-		}
-		log.Printf("  - %s -> %s (%s, priority=%d)", r.ClientModel, r.TargetModel, provider, r.Priority)
+		log.Printf("  - %s -> %s (%s, priority=%d)", r.ClientModel, r.TargetModel, r.TargetProvider, r.Priority)
 	}
 	log.Printf("📋 Loaded %d model routes into cache", len(routes))
 }
@@ -258,12 +263,17 @@ func sensitiveLoggingEnabled() bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-// GetModelRoute returns the target model for a given client model and target provider
+// GetModelRoute returns the first active target for a client model and provider.
 func GetModelRoute(clientModel, targetProvider string) string {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
-	key := clientModel + ":" + NormalizeProvider(targetProvider)
-	return modelRouteCache[key]
+	targetProvider = NormalizeProvider(targetProvider)
+	for _, route := range orderedRoutesCache[clientModel] {
+		if route.TargetProvider == targetProvider {
+			return route.TargetModel
+		}
+	}
+	return ""
 }
 
 // ResolveModel returns the target model for a given client model and target provider
@@ -291,7 +301,7 @@ func ResolveModelWithProvider(clientModel string) (targetModel, provider string)
 	return targetModel, provider
 }
 
-// ResolveModelWithProviderForProtocol resolves route using first active row (id ASC),
+// ResolveModelWithProviderForProtocol resolves the first active route by priority and ID,
 // then validates model-prefix policy and protocol/provider compatibility.
 func ResolveModelWithProviderForProtocol(clientModel string, protocol string) (targetModel, provider string, err error) {
 	clientModel = strings.TrimSpace(clientModel)
@@ -304,12 +314,8 @@ func ResolveModelWithProviderForProtocol(clientModel string, protocol string) (t
 
 	targetModel = clientModel
 
-	if prov, ok := providerRouteCache[clientModel]; ok {
-		provider = NormalizeProvider(prov)
-		key := clientModel + ":" + provider
-		if target, exists := modelRouteCache[key]; exists {
-			targetModel = target
-		}
+	if routes := orderedRoutesCache[clientModel]; len(routes) > 0 {
+		provider, targetModel = routes[0].TargetProvider, routes[0].TargetModel
 	}
 
 	if err := ValidateRouteProvider(clientModel, provider); err != nil {
@@ -344,33 +350,47 @@ func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
 func GetModelCandidates(clientModel string) []models.ModelRoute {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
-	src := orderedRoutesCache[clientModel]
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]models.ModelRoute, len(src))
-	copy(out, src)
-	return out
+	return slices.Clone(orderedRoutesCache[clientModel])
 }
 
-// GetAllModelCandidates returns a snapshot of all ordered active routes keyed by clientModel.
-func GetAllModelCandidates() map[string][]models.ModelRoute {
+type ModelRouting struct {
+	Candidates []models.ModelRoute
+	Strategy   string
+}
+
+// GetModelRouting returns the candidates and policy from the same cache snapshot.
+func GetModelRouting(clientModel string) ModelRouting {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
-	out := make(map[string][]models.ModelRoute, len(orderedRoutesCache))
-	for k, v := range orderedRoutesCache {
-		cp := make([]models.ModelRoute, len(v))
-		copy(cp, v)
-		out[k] = cp
+	return modelRoutingLocked(clientModel)
+}
+
+// GetAllModelRouting returns snapshots for all aliases with active candidates or policies.
+func GetAllModelRouting() map[string]ModelRouting {
+	modelRouteCacheLock.RLock()
+	defer modelRouteCacheLock.RUnlock()
+	out := make(map[string]ModelRouting, len(orderedRoutesCache)+len(modelPolicyCache))
+	for model := range orderedRoutesCache {
+		out[model] = modelRoutingLocked(model)
+	}
+	for model, strategy := range modelPolicyCache {
+		if _, exists := out[model]; !exists {
+			out[model] = ModelRouting{Strategy: strategy}
+		}
 	}
 	return out
 }
 
-// SelectModelProvider promotes targetProvider to Priority 0 for clientModel and shifts other
-// candidates down in deterministic order, creating the route if it does not yet exist.
+func modelRoutingLocked(clientModel string) ModelRouting {
+	return ModelRouting{Candidates: slices.Clone(orderedRoutesCache[clientModel]), Strategy: modelPolicyLocked(clientModel)}
+}
+
+// SelectModelProvider promotes the selected provider/model pair, creating it if necessary.
+// Without a target model, it selects the provider's first active route by priority and ID.
 func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, strategy string) error {
 	clientModel = strings.TrimSpace(clientModel)
 	targetProvider = NormalizeProvider(targetProvider)
+	targetModel = strings.TrimSpace(targetModel)
 	if clientModel == "" || targetProvider == "" {
 		return fmt.Errorf("clientModel and targetProvider are required")
 	}
@@ -381,19 +401,16 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, 
 			return err
 		}
 
-		var selected *models.ModelRoute
-		var others []models.ModelRoute
-		for i := range existing {
-			if NormalizeProvider(existing[i].TargetProvider) == targetProvider {
-				copyRow := existing[i]
-				selected = &copyRow
-			} else {
-				others = append(others, existing[i])
-			}
+		matches := func(row models.ModelRoute) bool {
+			return NormalizeProvider(row.TargetProvider) == targetProvider && (targetModel == "" || row.TargetModel == targetModel)
+		}
+		selected := slices.IndexFunc(existing, func(row models.ModelRoute) bool { return row.IsActive && matches(row) })
+		if selected < 0 {
+			selected = slices.IndexFunc(existing, matches)
 		}
 
-		if selected == nil {
-			mapped := strings.TrimSpace(targetModel)
+		if selected < 0 {
+			mapped := targetModel
 			if mapped == "" {
 				mapped = clientModel
 			}
@@ -412,18 +429,20 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, 
 				"priority":  0,
 				"is_active": true,
 			}
-			if m := strings.TrimSpace(targetModel); m != "" {
-				updates["target_model"] = m
-			}
-			if err := tx.Model(&models.ModelRoute{}).Where("id = ?", selected.ID).Updates(updates).Error; err != nil {
+			if err := tx.Model(&existing[selected]).Updates(updates).Error; err != nil {
 				return err
 			}
 		}
 
-		for idx, other := range others {
-			if err := tx.Model(&models.ModelRoute{}).Where("id = ?", other.ID).Update("priority", idx+1).Error; err != nil {
+		priority := 1
+		for i := range existing {
+			if i == selected {
+				continue
+			}
+			if err := tx.Model(&existing[i]).Update("priority", priority).Error; err != nil {
 				return err
 			}
+			priority++
 		}
 		if strategy != "" {
 			return saveModelPolicy(tx, clientModel, strategy)
@@ -441,6 +460,10 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, 
 func GetModelPolicy(clientModel string) string {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
+	return modelPolicyLocked(clientModel)
+}
+
+func modelPolicyLocked(clientModel string) string {
 	if s, ok := modelPolicyCache[clientModel]; ok && s != "" {
 		return s
 	}
@@ -492,7 +515,7 @@ func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.Mod
 		}
 		for _, row := range routes {
 			row.Priority = last + 1
-			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "client_model"}, {Name: "target_provider"}}, DoNothing: true}).Create(&row)
+			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "client_model"}, {Name: "target_provider"}, {Name: "target_model"}}, DoNothing: true}).Create(&row)
 			if result.Error != nil {
 				return result.Error
 			}

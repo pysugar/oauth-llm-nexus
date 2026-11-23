@@ -13,6 +13,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"gorm.io/gorm/clause"
 )
@@ -111,16 +112,26 @@ func (s *Server) HandlePutFamilyEffort(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, familyEffortView{family, update.Effort, options})
 }
 
-func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
-	if (cand.Provider.Preset != "openai" && cand.Provider.ID != "openai") || cand.Provider.Quirks.OmitReasoningEffort ||
-		(proto != ir.ProtoOpenAIChat && proto != ir.ProtoOpenAIResp) {
-		return payload, nil
+// defaultFamilyEffort is the Gateway fallback when the request leaves effort unspecified.
+func (s *Server) defaultFamilyEffort(p *provider.Provider, model string) string {
+	if (p.Preset != "openai" && p.ID != "openai") || p.Quirks.OmitReasoningEffort {
+		return ""
 	}
-	match := openAIModelFamily.FindStringSubmatch(cand.UpstreamModel)
+	match := openAIModelFamily.FindStringSubmatch(model)
 	if match == nil {
+		return ""
+	}
+	return s.familyEffort(match[1])
+}
+
+func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
+	if proto != ir.ProtoOpenAIChat && proto != ir.ProtoOpenAIResp {
 		return payload, nil
 	}
-	effort := s.familyEffort(match[1])
+	effort := s.defaultFamilyEffort(cand.Provider, cand.UpstreamModel)
+	if effort == "" {
+		return payload, nil
+	}
 	if effort == "upstream" {
 		effort = ""
 	}

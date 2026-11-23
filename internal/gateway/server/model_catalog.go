@@ -71,8 +71,8 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 			rows[catalogKey{p.ID, entry.ID}] = &catalogModel{ModelInfo: entry, ProviderName: p.DisplayName, BackendState: state, Origin: origin}
 		}
 	}
-	for alias, routes := range db.GetAllModelCandidates() {
-		eligible, _ := s.Router.ConfiguredRoutes(routes, db.GetModelPolicy(alias))
+	for alias, routing := range db.GetAllModelRouting() {
+		eligible, _ := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy)
 		for _, route := range eligible {
 			p, ok := s.Registry.Get(route.TargetProvider)
 			if !ok {

@@ -39,15 +39,18 @@ func (s *Server) collectModels(ctx context.Context, geminiList bool) []aggregate
 	}
 
 	// Publish aliases with at least one available target permitted for this caller.
-	candidatesByModel := db.GetAllModelCandidates()
-	routedNames := make([]string, 0, len(candidatesByModel))
-	for name := range candidatesByModel {
-		routedNames = append(routedNames, name)
+	routingByModel := db.GetAllModelRouting()
+	routedNames := make([]string, 0, len(routingByModel))
+	for name, routing := range routingByModel {
+		if len(routing.Candidates) > 0 {
+			routedNames = append(routedNames, name)
+		}
 	}
 	sort.Strings(routedNames)
 	bound := make(map[string]bool)
 	for _, name := range routedNames {
-		routes, useCatalog := s.Router.ConfiguredRoutes(candidatesByModel[name], db.GetModelPolicy(name))
+		routing := routingByModel[name]
+		routes, useCatalog := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy)
 		bound[name] = !useCatalog
 		for _, route := range routes {
 			p, ok := s.Registry.Get(route.TargetProvider)

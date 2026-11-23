@@ -400,8 +400,8 @@ func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, mo
 		}
 	}
 	// The chat catalog omits embedding models. Preserve their official metadata for Gemini SDKs.
-	routes := db.GetModelCandidates(modelID)
-	if _, useCatalog := s.Router.ConfiguredRoutes(routes, db.GetModelPolicy(modelID)); useCatalog && caller.AllowsProvider("gemini") {
+	routing := db.GetModelRouting(modelID)
+	if _, useCatalog := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy); useCatalog && caller.AllowsProvider("gemini") {
 		if p, ok := s.Registry.Get("gemini"); ok && p.Available() {
 			if _, exact, _ := s.Registry.Catalog().MatchEmbeddingModel(ctx, p, modelID); exact && s.forwardGeminiProviderAction(w, r, modelID, "") {
 				return

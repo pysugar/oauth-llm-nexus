@@ -49,18 +49,20 @@ type adminProviderDTO struct {
 }
 
 type adminCandidateDTO struct {
-	ID           uint                 `json:"id,omitempty"`
-	Provider     string               `json:"provider"`
-	TargetModel  string               `json:"target_model"`
-	Priority     int                  `json:"priority"`
-	Source       string               `json:"source"`
-	MatchKind    string               `json:"match_kind,omitempty"`
-	Available    bool                 `json:"available"`
-	Unregistered bool                 `json:"unregistered,omitempty"`
-	FreeOnly     bool                 `json:"free_only,omitempty"`
-	Native       []string             `json:"native,omitempty"`
-	LatencyMS    int64                `json:"latency_ms,omitempty"`
-	Cooldown     *router.CooldownInfo `json:"cooldown,omitempty"`
+	ID                     uint                 `json:"id,omitempty"`
+	ClientModel            string               `json:"client_model,omitempty"`
+	Provider               string               `json:"provider"`
+	TargetModel            string               `json:"target_model"`
+	DefaultReasoningEffort string               `json:"default_reasoning_effort,omitempty"`
+	Priority               int                  `json:"priority"`
+	Source                 string               `json:"source"`
+	MatchKind              string               `json:"match_kind,omitempty"`
+	Available              bool                 `json:"available"`
+	Unregistered           bool                 `json:"unregistered,omitempty"`
+	FreeOnly               bool                 `json:"free_only,omitempty"`
+	Native                 []string             `json:"native,omitempty"`
+	LatencyMS              int64                `json:"latency_ms,omitempty"`
+	Cooldown               *router.CooldownInfo `json:"cooldown,omitempty"`
 }
 
 type adminModelViewDTO struct {
@@ -68,6 +70,7 @@ type adminModelViewDTO struct {
 	CanonicalID    string              `json:"canonical_id,omitempty"`
 	Strategy       string              `json:"strategy"`
 	ActiveProvider string              `json:"active_provider,omitempty"`
+	ActiveModel    string              `json:"active_model,omitempty"`
 	MultiBackend   bool                `json:"multi_backend,omitempty"`
 	Candidates     []adminCandidateDTO `json:"candidates"`
 }
@@ -77,6 +80,7 @@ type adminMatrixEntryDTO struct {
 	DisplayName    string              `json:"display_name"`
 	PrimaryModel   string              `json:"primary_model"`
 	ActiveProvider string              `json:"active_provider,omitempty"`
+	ActiveModel    string              `json:"active_model,omitempty"`
 	Strategy       string              `json:"strategy"`
 	BackendCount   int                 `json:"backend_count"`
 	MultiBackend   bool                `json:"multi_backend"`
@@ -338,12 +342,14 @@ func (s *Server) HandleListGatewayModels(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	grouped := db.GetAllModelCandidates()
+	grouped := db.GetAllModelRouting()
 	cooldowns := s.Cooldown.Snapshot()
 
 	modelSet := make(map[string]bool, len(grouped))
-	for k := range grouped {
-		modelSet[k] = true
+	for model, routing := range grouped {
+		if len(routing.Candidates) > 0 {
+			modelSet[model] = true
+		}
 	}
 	for _, p := range s.Registry.Available() {
 		catModels, _, _ := s.Registry.Catalog().Snapshot(p.ID)
@@ -543,15 +549,16 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	multiOnly := strings.EqualFold(r.URL.Query().Get("multi_only"), "true") || r.URL.Query().Get("multi_only") == "1"
 
-	groupedRoutes := db.GetAllModelCandidates()
+	groupedRoutes := db.GetAllModelRouting()
 	cooldowns := s.Cooldown.Snapshot()
 
 	type matrixAcc struct {
 		canonID   string
 		primary   string
 		rawSet    map[string]bool
-		byProv    map[string]adminCandidateDTO
-		provOrder []string
+		providers map[string]bool
+		targets   map[[2]string]bool
+		backends  []adminCandidateDTO
 	}
 	groups := make(map[string]*matrixAcc)
 	getOrCreate := func(rawID string) *matrixAcc {
@@ -562,9 +569,10 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 		acc := groups[canon]
 		if acc == nil {
 			acc = &matrixAcc{
-				canonID: canon,
-				rawSet:  make(map[string]bool),
-				byProv:  make(map[string]adminCandidateDTO),
+				canonID:   canon,
+				rawSet:    make(map[string]bool),
+				providers: make(map[string]bool),
+				targets:   make(map[[2]string]bool),
 			}
 			groups[canon] = acc
 		}
@@ -581,7 +589,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(dbModelNames)
 	for _, clientName := range dbModelNames {
-		for _, rt := range groupedRoutes[clientName] {
+		for _, rt := range groupedRoutes[clientName].Candidates {
 			provID := db.NormalizeProvider(rt.TargetProvider)
 			p, ok := s.Registry.Get(provID)
 			if !ok || !p.Available() {
@@ -591,10 +599,11 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			if acc.primary == "" {
 				acc.primary = clientName
 			}
-			dto := s.makeCandidateDTO(rt.ID, provID, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
-			if _, exists := acc.byProv[provID]; !exists {
-				acc.provOrder = append(acc.provOrder, provID)
-				acc.byProv[provID] = dto
+			target := [2]string{provID, rt.TargetModel}
+			if !acc.targets[target] {
+				acc.targets[target] = true
+				acc.providers[provID] = true
+				acc.backends = append(acc.backends, s.makeRouteCandidateDTO(rt, cooldowns))
 			}
 		}
 	}
@@ -605,7 +614,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			catModels, _, _ := s.Registry.Catalog().Snapshot(p.ID)
 			for _, m := range catModels {
 				acc := getOrCreate(m.ID)
-				if _, exists := acc.byProv[p.ID]; exists {
+				if acc.providers[p.ID] {
 					continue
 				}
 				matchKind := "canonical"
@@ -613,8 +622,8 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 					matchKind = "exact"
 				}
 				dto := s.makeCandidateDTO(0, p.ID, p.MapModel(m.ID), 100, "catalog", matchKind, cooldowns)
-				acc.provOrder = append(acc.provOrder, p.ID)
-				acc.byProv[p.ID] = dto
+				acc.providers[p.ID] = true
+				acc.backends = append(acc.backends, dto)
 			}
 		}
 	}
@@ -622,7 +631,8 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	entries := make([]adminMatrixEntryDTO, 0, len(groups))
 	multiCount := 0
 	for _, acc := range groups {
-		multi := len(acc.provOrder) >= 2
+		backendCount := len(acc.providers)
+		multi := backendCount >= 2
 		if multi {
 			multiCount++
 		}
@@ -647,14 +657,14 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		backends := make([]adminCandidateDTO, 0, len(acc.provOrder))
-		for _, pid := range acc.provOrder {
-			backends = append(backends, acc.byProv[pid])
+		routing := groupedRoutes[primary]
+		strategy := routing.Strategy
+		if strategy == "" {
+			strategy = models.StrategyFailover
 		}
-		strategy := db.GetModelPolicy(primary)
-		activeProv := s.activeBackend(groupedRoutes[primary], strategy, backends, cooldowns)
+		activeProv, activeModel := s.activeBackend(routing.Candidates, strategy, acc.backends, cooldowns)
 
-		if query != "" && !matrixEntryMatchesQuery(acc.canonID, primary, raws, backends, query) {
+		if query != "" && !matrixEntryMatchesQuery(acc.canonID, primary, raws, acc.backends, query) {
 			continue
 		}
 
@@ -663,11 +673,12 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			DisplayName:    db.InferDisplayName(primary),
 			PrimaryModel:   primary,
 			ActiveProvider: activeProv,
+			ActiveModel:    activeModel,
 			Strategy:       strategy,
-			BackendCount:   len(backends),
+			BackendCount:   backendCount,
 			MultiBackend:   multi,
 			RawIDs:         raws,
-			Backends:       backends,
+			Backends:       acc.backends,
 		})
 	}
 
@@ -713,6 +724,7 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 	}
 	if p, ok := s.Registry.Get(provID); ok {
 		dto.Available = p.Available()
+		dto.DefaultReasoningEffort = s.defaultFamilyEffort(p, targetModel)
 		dto.FreeOnly = p.IsFreeOnly()
 		dto.Native = make([]string, 0, len(p.Native))
 		for _, proto := range p.Native {
@@ -731,14 +743,23 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 	return dto
 }
 
-func (s *Server) buildModelView(_ *http.Request, client string) adminModelViewDTO {
-	routes := db.GetModelCandidates(client)
-	cooldowns := s.Cooldown.Snapshot()
-	return s.buildModelViewWithData(client, routes, cooldowns)
+func (s *Server) makeRouteCandidateDTO(rt models.ModelRoute, cooldowns map[string]router.CooldownInfo) adminCandidateDTO {
+	candidate := s.makeCandidateDTO(rt.ID, rt.TargetProvider, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
+	candidate.ClientModel = rt.ClientModel
+	return candidate
 }
 
-func (s *Server) buildModelViewWithData(client string, routes []models.ModelRoute, cooldowns map[string]router.CooldownInfo) adminModelViewDTO {
-	strategy := db.GetModelPolicy(client)
+func (s *Server) buildModelView(_ *http.Request, client string) adminModelViewDTO {
+	routing := db.GetModelRouting(client)
+	cooldowns := s.Cooldown.Snapshot()
+	return s.buildModelViewWithData(client, routing, cooldowns)
+}
+
+func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, cooldowns map[string]router.CooldownInfo) adminModelViewDTO {
+	strategy := routing.Strategy
+	if strategy == "" {
+		strategy = models.StrategyFailover
+	}
 	view := adminModelViewDTO{
 		ClientModel: client,
 		CanonicalID: provider.CanonicalModelID(client),
@@ -746,14 +767,13 @@ func (s *Server) buildModelViewWithData(client string, routes []models.ModelRout
 		Candidates:  make([]adminCandidateDTO, 0),
 	}
 
-	availableCount := 0
+	availableProviders := make(map[string]bool)
 	seenProv := make(map[string]bool)
-	for _, rt := range routes {
-		provID := db.NormalizeProvider(rt.TargetProvider)
-		seenProv[provID] = true
-		dto := s.makeCandidateDTO(rt.ID, provID, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
+	for _, rt := range routing.Candidates {
+		seenProv[rt.TargetProvider] = true
+		dto := s.makeRouteCandidateDTO(rt, cooldowns)
 		if dto.Available {
-			availableCount++
+			availableProviders[dto.Provider] = true
 		}
 		view.Candidates = append(view.Candidates, dto)
 	}
@@ -772,17 +792,17 @@ func (s *Server) buildModelViewWithData(client string, routes []models.ModelRout
 			matchKind = "exact"
 		}
 		dto := s.makeCandidateDTO(0, p.ID, p.MapModel(upstreamID), 100, "catalog", matchKind, cooldowns)
-		availableCount++
+		availableProviders[dto.Provider] = true
 		view.Candidates = append(view.Candidates, dto)
 	}
 
-	view.MultiBackend = availableCount >= 2
-	view.ActiveProvider = s.activeBackend(routes, strategy, view.Candidates, cooldowns)
+	view.MultiBackend = len(availableProviders) >= 2
+	view.ActiveProvider, view.ActiveModel = s.activeBackend(routing.Candidates, strategy, view.Candidates, cooldowns)
 	return view
 }
 
 // activeBackend follows configured priority and pinned semantics using cached catalog candidates.
-func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO, cooldowns map[string]router.CooldownInfo) string {
+func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO, cooldowns map[string]router.CooldownInfo) (providerID, targetModel string) {
 	eligible, useCatalog := s.Router.ConfiguredRoutes(routes, strategy)
 	for _, rt := range eligible {
 		p, ok := s.Registry.Get(rt.TargetProvider)
@@ -790,17 +810,17 @@ func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, cand
 			continue
 		}
 		if _, cooling := cooldowns[p.ID]; !cooling || strategy == models.StrategyPinned {
-			return p.ID
+			return p.ID, rt.TargetModel
 		}
 	}
 	if useCatalog {
 		for _, c := range candidates {
 			if c.Available && c.Cooldown == nil {
-				return c.Provider
+				return c.Provider, c.TargetModel
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func resolveClientModelParam(r *http.Request, bodyVal string) string {

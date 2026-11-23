@@ -25,6 +25,7 @@ type gatewayTestRequest struct {
 	Native           bool   `json:"native,omitempty"`
 	ExpectedProvider string `json:"expected_provider,omitempty"`
 	ExpectedModel    string `json:"expected_model,omitempty"`
+	CandidateID      uint   `json:"candidate_id,omitempty"`
 	Protocol         string `json:"protocol"`
 	Model            string `json:"model"`
 	Provider         string `json:"provider,omitempty"`
@@ -91,7 +92,7 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	plan, ge := s.modelTestPlan(ctx, req.Model, req.Provider, req.Native)
+	plan, ge := s.modelTestPlan(ctx, req.Model, req.Provider, req.Native, req.CandidateID)
 	res := gatewayTestResponse{Model: req.Model, RequestedProvider: req.Provider, Protocol: string(proto)}
 	if ge != nil {
 		res.Code, res.StatusCode, res.Error = ge.Code, ge.HTTPStatus, ge.Message

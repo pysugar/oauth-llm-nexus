@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -117,5 +118,77 @@ func TestFamilyEffortSettings(t *testing.T) {
 				t.Fatalf("%s: got %s, want %s", family, got, want)
 			}
 		}
+	}
+}
+
+func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
+	srv, database := setupTestServer(t, &mockUpstreamBehavior{})
+	const client = "translation"
+	terra := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}
+	gemini := models.ModelRoute{ClientModel: client, TargetProvider: "gemini", TargetModel: "gemini-2.5-flash", Priority: 1, IsActive: true}
+	for _, route := range []*models.ModelRoute{&terra, &gemini} {
+		if err := db.CreateModelRoute(database, route); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := chi.NewRouter()
+	r.Post("/api/gateway/models/{client}/select", srv.HandleSelectModelBackend)
+	r.Get("/api/gateway/models/matrix", srv.HandleModelsMatrix)
+	r.Get("/api/gateway/test/plan", srv.HandleGatewayTestPlan)
+	r.Post("/api/gateway/test", srv.HandleGatewayTest)
+	r.Post("/v1/chat/completions", srv.HandleOpenAIChat)
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s: HTTP %d: %s", method, path, rec.Code, rec.Body)
+		}
+		return rec
+	}
+
+	const luna = "gpt-6-luna"
+	selectPath := "/api/gateway/models/" + client + "/select"
+	rec := call(http.MethodPost, selectPath, `{"provider":"openai","target_model":"gpt-6-luna","strategy":"pinned"}`)
+	var view adminModelViewDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.ActiveProvider != "openai" || view.ActiveModel != luna || len(view.Candidates) != 3 ||
+		view.Candidates[0].DefaultReasoningEffort != "xhigh" ||
+		view.Candidates[1].ID != terra.ID || view.Candidates[1].DefaultReasoningEffort != "medium" ||
+		view.Candidates[2].ID != gemini.ID || view.Candidates[2].DefaultReasoningEffort != "" {
+		t.Fatalf("unexpected routing candidates: %+v", view)
+	}
+	var matrix struct{ Models []adminMatrixEntryDTO }
+	rec = call(http.MethodGet, "/api/gateway/models/matrix?q="+client, "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &matrix); err != nil {
+		t.Fatal(err)
+	}
+	if len(matrix.Models) != 1 || matrix.Models[0].BackendCount != 2 || len(matrix.Models[0].Backends) != 3 ||
+		matrix.Models[0].ActiveModel != luna {
+		t.Fatalf("matrix lost a candidate or used the wrong primary: %+v", matrix)
+	}
+
+	rec = call(http.MethodGet, fmt.Sprintf("/api/gateway/test/plan?model=%s&provider=openai&candidate_id=%d", client, terra.ID), "")
+	var plan modelTestPlan
+	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil || plan.UpstreamModel != terra.TargetModel {
+		t.Fatalf("test plan did not select the requested candidate: %s", rec.Body)
+	}
+	rec = call(http.MethodPost, "/api/gateway/test", fmt.Sprintf(`{"model":%q,"provider":"openai","protocol":"openai-chat","candidate_id":%d}`, client, terra.ID))
+	var result gatewayTestResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || !result.OK || result.UpstreamModel != terra.TargetModel {
+		t.Fatalf("test did not call the requested inactive candidate: %s", rec.Body)
+	}
+	chat := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"Translate the sentence."}]}`, client)
+	rec = call(http.MethodPost, "/v1/chat/completions", chat)
+	if got := rec.Header().Get("X-Nexus-Upstream-Model"); got != luna {
+		t.Fatalf("Pinned request went to %q, want %q", got, luna)
+	}
+	call(http.MethodPost, selectPath, `{"provider":"openai","target_model":"gpt-6.1-terra"}`)
+	rec = call(http.MethodPost, "/v1/chat/completions", chat)
+	if got := rec.Header().Get("X-Nexus-Upstream-Model"); got != terra.TargetModel {
+		t.Fatalf("Pinned request after promotion went to %q, want %q", got, terra.TargetModel)
 	}
 }

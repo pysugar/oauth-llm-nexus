@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
@@ -39,6 +40,8 @@ func CreateModelRouteHandler(database *gorm.DB) http.HandlerFunc {
 		}
 
 		// Validate required fields
+		route.ClientModel = strings.TrimSpace(route.ClientModel)
+		route.TargetModel = strings.TrimSpace(route.TargetModel)
 		if route.ClientModel == "" || route.TargetModel == "" {
 			writeModelRouteError(w, "client_model and target_model are required", http.StatusBadRequest)
 			return
@@ -79,6 +82,8 @@ func UpdateModelRouteHandler(database *gorm.DB) http.HandlerFunc {
 			return
 		}
 
+		route.ClientModel = strings.TrimSpace(route.ClientModel)
+		route.TargetModel = strings.TrimSpace(route.TargetModel)
 		if route.ClientModel == "" || route.TargetModel == "" {
 			writeModelRouteError(w, "client_model and target_model are required", http.StatusBadRequest)
 			return

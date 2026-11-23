@@ -64,6 +64,9 @@
       route_editor_title: "模型映射与跨后端矩阵",
       effort_title: "OpenAI 默认推理强度",
       effort_help: "按实际命中的模型家族生效。客户端可按请求指定强度。修改后即刻保存。",
+      effort_candidate: "默认推理 {effort}",
+      effort_unconfigured: "未配置",
+      candidate_count: "{count} 个候选",
       effort_upstream: "上游默认",
       effort_saved: "{family} 已保存",
       effort_error: "推理强度设置不可用",
@@ -220,6 +223,9 @@
       lbl_strategy: "Strategy",
       effort_title: "OpenAI default reasoning effort",
       effort_help: "Applies to the resolved model family. Clients can specify effort per request. Changes save immediately.",
+      effort_candidate: "Default reasoning {effort}",
+      effort_unconfigured: "Not configured",
+      candidate_count: "{count} candidates",
       effort_upstream: "Upstream default",
       effort_saved: "{family} saved",
       effort_error: "Reasoning settings unavailable",
@@ -349,6 +355,7 @@
       planError: "",
       selected: false,
       autoSeeded: false,
+      candidateID: 0,
       native: false
     },
     connect: {
@@ -789,6 +796,7 @@
     }
     state.tester.model = first.m.id;
     state.tester.provider = first.p.id;
+    state.tester.candidateID = 0;
     state.tester.native = true;
     state.tester.selected = true;
     state.tester.autoSeeded = true;
@@ -1414,12 +1422,13 @@
     return Array.isArray(m.candidates) && m.candidates.length > 0 && m.candidates.some((c) => c.unregistered);
   }
 
-  function renderCandidateRow(clientModel, c, idx, isActiveProvider) {
-    const isActive = c.provider === isActiveProvider;
+  function renderCandidateRow(clientModel, c, idx, activeProvider, activeModel) {
+    const isActive = c.provider === activeProvider && c.target_model === activeModel;
     const cd = c.cooldown && c.cooldown.cooling_down ? c.cooldown : null;
     let dotCls = c.available ? "ok" : "err";
     if (cd) dotCls = "warn";
     const nativeStr = Array.isArray(c.native) && c.native.length > 0 ? c.native.join(" / ") : "";
+    const effort = c.default_reasoning_effort === "upstream" ? t("effort_upstream") : c.default_reasoning_effort || t("effort_unconfigured");
 
     return el("div", { class: "cand-row" + (isActive ? " active" : "") },
       el("div", { class: "cand-left" },
@@ -1429,6 +1438,7 @@
         el("span", { class: "mono", text: "→ " + (c.target_model || clientModel) }),
         el("span", { class: "tag", text: c.source + (c.unregistered ? " · " + t("tab_unregistered") : (c.match_kind === "canonical" ? "·canon" : "")) }),
         nativeStr ? el("span", { class: "tag", text: nativeStr }) : null,
+        el("span", { class: "tag", text: t("effort_candidate", { effort }), title: t("effort_help") }),
         c.free_only ? el("span", { class: "tag ok", text: "free" }) : null,
         c.latency_ms > 0 ? el("span", { class: "tag", text: c.latency_ms + " ms" }) : null,
         cd ? el("span", { class: "tag warn", text: "CD " + formatDurationSec(cd.remaining_seconds) }) : null
@@ -1439,7 +1449,9 @@
           class: "btn sm subtle",
           text: t("btn_test"),
           disabled: !c.available,
-          onClick: () => jumpToTester(c.source === "catalog" ? (c.target_model || clientModel) : clientModel, c.provider, true, c.source === "catalog")
+          onClick: () => c.source === "catalog"
+            ? jumpToTester(c.target_model || clientModel, c.provider, true, true)
+            : jumpToTester(c.client_model || clientModel, c.provider, true, false, c.id)
         }),
         isActive
           ? el("span", { class: "tag accent", text: "★ " + t("active_label") })
@@ -1486,14 +1498,14 @@
       const clientModel = m.primary_model || m.canonical_id;
       const hasAllDB = (m.backends || []).every((b) => b.source === "db");
       const rawNote = (m.raw_ids || []).filter((id) => id !== clientModel).slice(0, 4).join(", ");
-      const candNodes = (m.backends || []).map((b, idx) => renderCandidateRow(clientModel, b, idx, m.active_provider));
+      const candNodes = (m.backends || []).map((b, idx) => renderCandidateRow(clientModel, b, idx, m.active_provider, m.active_model));
 
       frag.appendChild(el("div", { class: "route-card" },
         el("div", { class: "route-card-head" },
           el("div", { class: "route-title" },
-            el("code", { style: "font-size:13px;font-weight:600;cursor:pointer", text: clientModel, title: "Fill editor", onClick: () => jumpToRoutingEditor(clientModel, m.active_provider || "", clientModel) }),
-            el("span", { class: "tag " + (m.multi_backend ? "ok" : ""), text: m.backend_count + " Backend" + (m.backend_count > 1 ? "s" : "") }),
-            m.active_provider ? el("span", { class: "tag accent", text: t("active_label") + ": " + m.active_provider }) : null,
+            el("code", { style: "font-size:13px;font-weight:600;cursor:pointer", text: clientModel, title: "Fill editor", onClick: () => jumpToRoutingEditor(clientModel, m.active_provider, m.active_model || clientModel, m.strategy) }),
+            el("span", { class: "tag " + (m.multi_backend ? "ok" : ""), text: t("candidate_count", { count: candNodes.length }) }),
+            m.active_provider ? el("span", { class: "tag accent", text: t("active_label") + ": " + m.active_provider + " → " + m.active_model }) : null,
             rawNote ? el("span", { class: "muted-count mono", text: "aliases: " + rawNote }) : null
           ),
           el("div", { class: "top-actions" },
@@ -1554,6 +1566,7 @@
             if (!saved.ok) throw new Error(saved.data.error || t("effort_error"));
             row.effort = saved.data.effort;
             status.textContent = t("effort_saved", { family: name });
+            syncAll().catch((err) => showToast(err.message));
           } catch (e) {
             select.value = row.effort;
             status.textContent = e.message;
@@ -1650,16 +1663,16 @@
       const isPinned = strategy === "pinned";
       const explicit = hasExplicitRoute(m);
 
-      const candNodes = (m.candidates || []).map((c, idx) => renderCandidateRow(m.client_model, c, idx, m.active_provider));
+      const candNodes = (m.candidates || []).map((c, idx) => renderCandidateRow(m.client_model, c, idx, m.active_provider, m.active_model));
       const firstReadyCand = (m.candidates || []).find((c) => c.available);
       const card = el("div", { class: "route-card" },
         el("div", { class: "route-card-head" },
           el("div", { class: "route-title" },
-            el("code", { style: "font-size:13px;font-weight:600;cursor:pointer", text: m.client_model, title: "Fill editor", onClick: () => jumpToRoutingEditor(m.client_model, m.active_provider || "", m.client_model) }),
+            el("code", { style: "font-size:13px;font-weight:600;cursor:pointer", text: m.client_model, title: "Fill editor", onClick: () => jumpToRoutingEditor(m.client_model, m.active_provider, m.active_model || m.client_model, m.strategy) }),
             m.active_provider
-              ? el("span", { class: "tag ok", text: t("active_label") + ": " + m.active_provider })
+              ? el("span", { class: "tag ok", text: t("active_label") + ": " + m.active_provider + " → " + m.active_model })
               : el("span", { class: "tag err", text: "No active backend" }),
-            m.multi_backend ? el("span", { class: "tag purple", text: (m.candidates || []).filter((c) => c.available).length + " backends" }) : null,
+            candNodes.length > 1 ? el("span", { class: "tag purple", text: t("candidate_count", { count: candNodes.length }) }) : null,
             !explicit ? el("span", { class: "tag", text: hasUnregisteredRoute(m) ? t("tab_unregistered") : "Catalog" }) : null
           ),
           el("div", { class: "top-actions" },
@@ -1713,7 +1726,7 @@
     listEl.replaceChildren(frag);
   }
 
-  function jumpToRoutingEditor(clientModel, providerId, targetModel) {
+  function jumpToRoutingEditor(clientModel, providerId, targetModel, strategy) {
     setView("routing");
     if (clientModel) $("#bindClientModel").value = clientModel;
     if (providerId) {
@@ -1721,6 +1734,7 @@
       updateBindProviderModelsDatalist();
     }
     if (targetModel) $("#bindTargetModel").value = targetModel;
+    if (strategy) $("#bindStrategy").value = strategy;
   }
 
   async function syncModelFailover(clientModel) {
@@ -1835,6 +1849,7 @@
     const rev = tester.revision;
     const query = new URLSearchParams({ model: tester.model, provider: tester.provider });
     if (tester.native) query.set("native", "true");
+    if (tester.candidateID) query.set("candidate_id", tester.candidateID);
     tester.pending = apiJSON("/api/gateway/test/plan?" + query)
       .then(({ ok, data }) => {
         if (tester.revision !== rev) return null;
@@ -1855,12 +1870,13 @@
     return tester.pending;
   }
 
-  async function jumpToTester(modelId, providerId, runImmediately, native = false) {
+  async function jumpToTester(modelId, providerId, runImmediately, native = false, candidateID = 0) {
     const tester = state.tester;
     tester.autoSeeded = false;
     tester.native = native;
     tester.model = modelId || "";
     tester.provider = providerId || "";
+    tester.candidateID = candidateID;
     $("#testerModelInput").value = tester.model;
     $("#testerProviderSelect").value = tester.provider;
     resetTesterPlan();
@@ -1888,6 +1904,10 @@
 
   function buildTesterCurl(def, st) {
     const origin = window.location.origin;
+    if (st?.probeRequest?.candidate_id) {
+      const payload = JSON.stringify(st.probeRequest).replace(/'/g, "'\\''");
+      return "curl -s " + JSON.stringify(origin + "/api/gateway/test") + " -H 'Content-Type: application/json' -d '" + payload + "'";
+    }
     const key = state.connect.apiKey || "YOUR_NEXUS_API_KEY";
     const path = (st && st.path) || def.path.replace(/^POST\s+/, "").replace("{model}", state.tester.model || "gpt-4o-mini");
     const hdrs = ['-H "Content-Type: application/json"'];
@@ -2061,18 +2081,20 @@
     tester.results[protoId] = { busy: true };
     renderTesterResults();
     try {
+      const probeRequest = {
+        protocol: protoId, model: tester.model, provider: tester.provider, native: tester.native,
+        candidate_id: tester.candidateID || undefined,
+        expected_provider: plan.provider, expected_model: plan.upstream_model,
+        prompt: chat ? prompt : undefined,
+        stream: chat && tester.mode === "stream", tools: chat && tester.mode === "tools"
+      };
       const { data } = await apiJSON("/api/gateway/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          protocol: protoId, model: tester.model, provider: tester.provider, native: tester.native,
-          expected_provider: plan.provider, expected_model: plan.upstream_model,
-          prompt: chat ? prompt : undefined,
-          stream: chat && tester.mode === "stream", tools: chat && tester.mode === "tools"
-        })
+        body: JSON.stringify(probeRequest)
       });
       if (rev !== tester.revision) return;
-      tester.results[protoId] = data;
+      tester.results[protoId] = { ...data, probeRequest };
       if (data.code === "test_target_changed" || data.code === "not_applicable") {
         showToast(data.error);
         resetTesterPlan();
@@ -2578,12 +2600,14 @@
     $("#testerModelInput").addEventListener("input", (ev) => {
       state.tester.autoSeeded = false;
       state.tester.native = false;
+      state.tester.candidateID = 0;
       state.tester.model = ev.target.value.trim();
       resetTesterPlan();
       state.tester.timer = setTimeout(loadTesterPlan, 220);
     });
     $("#testerProviderSelect").addEventListener("change", (ev) => {
       state.tester.native = false;
+      state.tester.candidateID = 0;
       state.tester.provider = ev.target.value.trim();
       if (state.tester.autoSeeded && state.tester.provider) seedDefaultTesterModel(state.tester.provider);
       resetTesterPlan();
