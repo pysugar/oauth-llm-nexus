@@ -192,3 +192,97 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 		t.Fatalf("Pinned request after promotion went to %q, want %q", got, terra.TargetModel)
 	}
 }
+
+func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing.T) {
+	srv, database := setupTestServer(t, &mockUpstreamBehavior{})
+	translate := models.ModelRoute{ClientModel: "pkm-translate", TargetProvider: "openai", TargetModel: "gpt-6-luna", IsActive: true}
+	fast := models.ModelRoute{ClientModel: "pkm-fast", TargetProvider: "openai", TargetModel: translate.TargetModel, IsActive: true}
+	plain := models.ModelRoute{ClientModel: "plain", TargetProvider: "openai", TargetModel: "gpt-4o", IsActive: true}
+	for _, route := range []*models.ModelRoute{&translate, &fast, &plain} {
+		if err := db.CreateModelRoute(database, route); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sent map[string]any
+	client := srv.Registry.HTTPClient()
+	original := client.Transport
+	client.Transport = rtFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPost {
+			data, err := io.ReadAll(req.Body)
+			sent = nil
+			if err != nil || json.Unmarshal(data, &sent) != nil {
+				t.Fatal("invalid upstream body")
+			}
+			req.Body.Close()
+			req.Body = io.NopCloser(bytes.NewReader(data))
+		}
+		return original.RoundTrip(req)
+	})
+	r := chi.NewRouter()
+	r.Put("/candidates/{id}/reasoning", srv.HandleSetCandidateReasoning)
+	r.Post("/chat", srv.HandleOpenAIChat)
+	r.Post("/responses", srv.HandleOpenAIResponses)
+	r.Post("/test", srv.HandleGatewayTest)
+	call := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("%s %s: HTTP %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	update := func(id uint, body string, status int) *httptest.ResponseRecorder {
+		return call(http.MethodPut, fmt.Sprintf("/candidates/%d/reasoning", id), body, status)
+	}
+	update(plain.ID, `{"effort":"low"}`, http.StatusUnprocessableEntity)
+	update(translate.ID, `{"effort":"unsupported"}`, http.StatusUnprocessableEntity)
+	update(translate.ID, `{}`, http.StatusBadRequest)
+	rec := update(translate.ID, `{"effort":"none"}`, http.StatusOK)
+	var candidate adminCandidateDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &candidate); err != nil || candidate.Reasoning == nil ||
+		candidate.DefaultReasoningEffort != "none" || candidate.Reasoning.Effort != "none" ||
+		candidate.Reasoning.InheritedEffort != "xhigh" {
+		t.Fatalf("candidate did not report the saved setting and family default: %s", rec.Body)
+	}
+
+	for _, check := range []struct{ model, explicit, want string }{
+		{"pkm-translate", "", "none"},
+		{"openai/pkm-translate", "", "none"},
+		{"pkm-translate", "low", "low"},
+		{"pkm-fast", "", "xhigh"},
+	} {
+		body, err := json.Marshal(map[string]any{
+			"model": check.model, "messages": []map[string]string{{"role": "user", "content": "Translate this"}},
+			"reasoning_effort": check.explicit,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(http.MethodPost, "/chat", string(body), http.StatusOK)
+		if got := sent["reasoning_effort"]; got != check.want {
+			t.Fatalf("%s with %q sent effort %v, want %s", check.model, check.explicit, got, check.want)
+		}
+	}
+	call(http.MethodPost, "/responses", `{"model":"pkm-translate","input":"Translate","reasoning":{"summary":"auto"}}`, http.StatusOK)
+	reasoning, ok := sent["reasoning"].(map[string]any)
+	if !ok || reasoning["effort"] != "none" || reasoning["summary"] != "auto" {
+		t.Fatalf("unexpected Responses reasoning: %v", sent["reasoning"])
+	}
+	call(http.MethodPost, "/test", fmt.Sprintf(`{"model":"pkm-translate","provider":"openai","protocol":"openai-chat","candidate_id":%d}`, translate.ID), http.StatusOK)
+	if got := sent["reasoning_effort"]; got != "none" {
+		t.Fatalf("candidate Test sent %v instead of its configured effort", got)
+	}
+
+	const translateChat = `{"model":"pkm-translate","messages":[{"role":"user","content":"Translate this"}]}`
+	update(translate.ID, `{"effort":"upstream"}`, http.StatusOK)
+	call(http.MethodPost, "/chat", translateChat, http.StatusOK)
+	if _, exists := sent["reasoning_effort"]; exists {
+		t.Fatalf("upstream default injected an effort: %v", sent["reasoning_effort"])
+	}
+	update(translate.ID, `{"effort":""}`, http.StatusOK)
+	call(http.MethodPost, "/chat", translateChat, http.StatusOK)
+	if got := sent["reasoning_effort"]; got != "xhigh" {
+		t.Fatalf("clearing the candidate override sent %v, want family default xhigh", got)
+	}
+}

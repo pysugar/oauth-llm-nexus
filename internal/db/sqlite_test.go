@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -132,6 +133,7 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	for _, sql := range []string{
 		"DROP INDEX idx_model_route_target",
 		"CREATE UNIQUE INDEX idx_model_provider ON model_routes (client_model, target_provider)",
+		"ALTER TABLE model_routes DROP COLUMN reasoning_effort",
 	} {
 		if err := legacy.Exec(sql).Error; err != nil {
 			t.Fatal(err)
@@ -141,7 +143,7 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	terra := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}
 	gemma := models.ModelRoute{ClientModel: client, TargetProvider: "ollama", TargetModel: "gemma4:e2b", Priority: 7, IsActive: true}
 	for _, row := range []*models.ModelRoute{&terra, &gemma} {
-		if err := legacy.Create(row).Error; err != nil {
+		if err := legacy.Omit("ReasoningEffort").Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,12 +191,32 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	if err := CreateModelRoute(database, &duplicate); err == nil {
 		t.Fatal("duplicate provider/model candidate was accepted")
 	}
-	if _, err := InitDB(path); err != nil {
+	if err := SetModelRouteReasoning(database, GetModelCandidates(client)[0], "none"); err != nil {
+		t.Fatal(err)
+	}
+	database, err = InitDB(path)
+	if err != nil {
 		t.Fatalf("reopening a migrated database with multiple provider candidates failed: %v", err)
 	}
 	routing = GetModelRouting(client)
 	if routing.Strategy != models.StrategyPinned || len(routing.Candidates) != 3 ||
 		routing.Candidates[0].ID != lunaID || routing.Candidates[1].ID != terra.ID || routing.Candidates[2].ID != gemma.ID {
 		t.Fatalf("candidate identities or policy changed after reopening: %+v", routing)
+	}
+	lunaRoute := routing.Candidates[0]
+	if lunaRoute.ReasoningEffort != "none" || routing.Candidates[1].ReasoningEffort != "" {
+		t.Fatalf("candidate reasoning did not survive reopening or leaked to Terra: %+v", routing)
+	}
+	edit := lunaRoute
+	edit.ReasoningEffort, edit.Priority = "", 2
+	if err := UpdateModelRoute(database, &edit); err != nil || edit.ReasoningEffort != "none" {
+		t.Fatalf("a route priority edit discarded the reasoning setting: %+v, %v", edit, err)
+	}
+	edit.TargetModel = "gpt-6.2-sol"
+	if err := UpdateModelRoute(database, &edit); err != nil || edit.ReasoningEffort != "" {
+		t.Fatalf("rebinding inherited an unrelated candidate's reasoning setting: %+v, %v", edit, err)
+	}
+	if err := SetModelRouteReasoning(database, lunaRoute, "low"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("editing the former Luna candidate after rebinding returned %v", err)
 	}
 }

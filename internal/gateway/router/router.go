@@ -13,11 +13,12 @@ import (
 
 // Candidate represents a resolved upstream backend attempt target for a request.
 type Candidate struct {
-	Provider      *provider.Provider
-	UpstreamModel string
-	Source        string // "header", "prefix", "db", "catalog"
-	Priority      int
-	Cooling       bool // provider is in cooldown: tried only after every healthy candidate
+	Provider        *provider.Provider
+	UpstreamModel   string
+	ReasoningEffort string
+	Source          string // "header", "prefix", "db", "catalog"
+	Priority        int
+	Cooling         bool // provider is in cooldown: tried only after every healthy candidate
 }
 
 // Plan holds ordered gateway candidates for a model.
@@ -129,10 +130,11 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 				targetModel = p.MapModel(rawModel)
 			}
 			cand := Candidate{
-				Provider:      p,
-				UpstreamModel: targetModel,
-				Source:        "db",
-				Priority:      route.Priority,
+				Provider:        p,
+				UpstreamModel:   targetModel,
+				ReasoningEffort: route.ReasoningEffort,
+				Source:          "db",
+				Priority:        route.Priority,
 			}
 
 			if strategy == models.StrategyPinned {
@@ -262,12 +264,12 @@ func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provI
 			fmt.Sprintf("provider %q is disabled or lacks an endpoint or credentials", p.ID))
 	}
 
-	targetModel := ""
-	if dbTarget := db.GetModelRoute(rawModel, p.ID); dbTarget != "" {
-		targetModel = dbTarget
-	} else if bareModel != rawModel && db.GetModelRoute(bareModel, p.ID) != "" {
-		targetModel = db.GetModelRoute(bareModel, p.ID)
-	} else {
+	route := db.GetProviderModelRoute(rawModel, p.ID)
+	if route.TargetModel == "" && bareModel != rawModel {
+		route = db.GetProviderModelRoute(bareModel, p.ID)
+	}
+	targetModel := route.TargetModel
+	if targetModel == "" {
 		candidateModel := bareModel
 		if bareModel == rawModel {
 			if pfx, rest, hasPfx := r.splitProviderPrefix(rawModel); hasPfx && pfx == p.ID && r.Registry.Catalog() != nil {
@@ -284,9 +286,10 @@ func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provI
 		Strategy:    models.StrategyPinned,
 		Forced:      true,
 		Candidates: []Candidate{{
-			Provider:      p,
-			UpstreamModel: targetModel,
-			Source:        source,
+			Provider:        p,
+			UpstreamModel:   targetModel,
+			ReasoningEffort: route.ReasoningEffort,
+			Source:          source,
 		}},
 	}, nil
 }

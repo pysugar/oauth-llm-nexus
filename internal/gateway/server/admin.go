@@ -49,20 +49,21 @@ type adminProviderDTO struct {
 }
 
 type adminCandidateDTO struct {
-	ID                     uint                 `json:"id,omitempty"`
-	ClientModel            string               `json:"client_model,omitempty"`
-	Provider               string               `json:"provider"`
-	TargetModel            string               `json:"target_model"`
-	DefaultReasoningEffort string               `json:"default_reasoning_effort,omitempty"`
-	Priority               int                  `json:"priority"`
-	Source                 string               `json:"source"`
-	MatchKind              string               `json:"match_kind,omitempty"`
-	Available              bool                 `json:"available"`
-	Unregistered           bool                 `json:"unregistered,omitempty"`
-	FreeOnly               bool                 `json:"free_only,omitempty"`
-	Native                 []string             `json:"native,omitempty"`
-	LatencyMS              int64                `json:"latency_ms,omitempty"`
-	Cooldown               *router.CooldownInfo `json:"cooldown,omitempty"`
+	ID                     uint                    `json:"id,omitempty"`
+	ClientModel            string                  `json:"client_model,omitempty"`
+	Provider               string                  `json:"provider"`
+	TargetModel            string                  `json:"target_model"`
+	DefaultReasoningEffort string                  `json:"default_reasoning_effort,omitempty"`
+	Reasoning              *candidateReasoningView `json:"reasoning,omitempty"`
+	Priority               int                     `json:"priority"`
+	Source                 string                  `json:"source"`
+	MatchKind              string                  `json:"match_kind,omitempty"`
+	Available              bool                    `json:"available"`
+	Unregistered           bool                    `json:"unregistered,omitempty"`
+	FreeOnly               bool                    `json:"free_only,omitempty"`
+	Native                 []string                `json:"native,omitempty"`
+	LatencyMS              int64                   `json:"latency_ms,omitempty"`
+	Cooldown               *router.CooldownInfo    `json:"cooldown,omitempty"`
 }
 
 type adminModelViewDTO struct {
@@ -621,7 +622,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 				if m.ID == acc.canonID {
 					matchKind = "exact"
 				}
-				dto := s.makeCandidateDTO(0, p.ID, p.MapModel(m.ID), 100, "catalog", matchKind, cooldowns)
+				dto := s.makeCandidateDTO(0, p.ID, p.MapModel(m.ID), 100, "catalog", matchKind, "", cooldowns)
 				acc.providers[p.ID] = true
 				acc.backends = append(acc.backends, dto)
 			}
@@ -713,7 +714,7 @@ func matrixEntryMatchesQuery(canonID, primary string, raws []string, backends []
 	return false
 }
 
-func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority int, source, matchKind string, cooldowns map[string]router.CooldownInfo) adminCandidateDTO {
+func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority int, source, matchKind, reasoningEffort string, cooldowns map[string]router.CooldownInfo) adminCandidateDTO {
 	dto := adminCandidateDTO{
 		ID:          id,
 		Provider:    provID,
@@ -724,7 +725,16 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 	}
 	if p, ok := s.Registry.Get(provID); ok {
 		dto.Available = p.Available()
-		dto.DefaultReasoningEffort = s.defaultFamilyEffort(p, targetModel)
+		if family := openAIReasoningFamily(p, targetModel); family != "" {
+			inherited := s.familyEffort(family)
+			dto.DefaultReasoningEffort = inherited
+			if id != 0 {
+				dto.Reasoning = &candidateReasoningView{Effort: reasoningEffort, InheritedEffort: inherited, Options: effortOptions(family)}
+				if reasoningEffort != "" {
+					dto.DefaultReasoningEffort = reasoningEffort
+				}
+			}
+		}
 		dto.FreeOnly = p.IsFreeOnly()
 		dto.Native = make([]string, 0, len(p.Native))
 		for _, proto := range p.Native {
@@ -744,7 +754,7 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 }
 
 func (s *Server) makeRouteCandidateDTO(rt models.ModelRoute, cooldowns map[string]router.CooldownInfo) adminCandidateDTO {
-	candidate := s.makeCandidateDTO(rt.ID, rt.TargetProvider, rt.TargetModel, rt.Priority, "db", "db", cooldowns)
+	candidate := s.makeCandidateDTO(rt.ID, rt.TargetProvider, rt.TargetModel, rt.Priority, "db", "db", rt.ReasoningEffort, cooldowns)
 	candidate.ClientModel = rt.ClientModel
 	return candidate
 }
@@ -791,7 +801,7 @@ func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, 
 		if upstreamID == client {
 			matchKind = "exact"
 		}
-		dto := s.makeCandidateDTO(0, p.ID, p.MapModel(upstreamID), 100, "catalog", matchKind, cooldowns)
+		dto := s.makeCandidateDTO(0, p.ID, p.MapModel(upstreamID), 100, "catalog", matchKind, "", cooldowns)
 		availableProviders[dto.Provider] = true
 		view.Candidates = append(view.Candidates, dto)
 	}

@@ -65,6 +65,10 @@
       effort_title: "OpenAI 默认推理强度",
       effort_help: "按实际命中的模型家族生效。客户端可按请求指定强度。修改后即刻保存。",
       effort_candidate: "默认推理 {effort}",
+      effort_candidate_label: "默认推理",
+      effort_candidate_help: "仅此路由候选使用。请求显式指定档位时，以请求档位为准。",
+      effort_inherit: "继承 · {effort}",
+      effort_candidate_saved: "{model} 的候选推理档位已保存",
       effort_unconfigured: "未配置",
       candidate_count: "{count} 个候选",
       effort_upstream: "上游默认",
@@ -224,6 +228,10 @@
       effort_title: "OpenAI default reasoning effort",
       effort_help: "Applies to the resolved model family. Clients can specify effort per request. Changes save immediately.",
       effort_candidate: "Default reasoning {effort}",
+      effort_candidate_label: "Default reasoning",
+      effort_candidate_help: "Applies only to this route candidate. An explicit request effort takes precedence.",
+      effort_inherit: "Inherit · {effort}",
+      effort_candidate_saved: "Reasoning saved for the {model} candidate",
       effort_unconfigured: "Not configured",
       candidate_count: "{count} candidates",
       effort_upstream: "Upstream default",
@@ -1422,13 +1430,49 @@
     return Array.isArray(m.candidates) && m.candidates.length > 0 && m.candidates.some((c) => c.unregistered);
   }
 
+  function effortText(effort) {
+    return effort === "upstream" ? t("effort_upstream") : effort || t("effort_unconfigured");
+  }
+
+  function renderCandidateReasoning(candidate) {
+    const settings = candidate.reasoning;
+    if (!candidate.id || !settings?.options?.length) {
+      return el("span", { class: "tag", text: t("effort_candidate", { effort: effortText(candidate.default_reasoning_effort) }) });
+    }
+    const select = el("select", { "aria-label": t("effort_candidate_label") + " · " + candidate.target_model },
+      el("option", { value: "", text: t("effort_inherit", { effort: effortText(settings.inherited_effort) }) }),
+      settings.options.map((effort) => el("option", { value: effort, text: effortText(effort) }))
+    );
+    select.value = settings.effort;
+    select.addEventListener("change", async () => {
+      select.disabled = true;
+      try {
+        const result = await apiJSON("/api/gateway/candidates/" + encodeURIComponent(candidate.id) + "/reasoning", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ effort: select.value })
+        });
+        if (!result.ok) throw new Error(result.data.error || t("effort_error"));
+        settings.effort = result.data.reasoning.effort;
+        showToast(t("effort_candidate_saved", { model: candidate.target_model }));
+        syncAll().catch((err) => showToast(err.message));
+      } catch (err) {
+        select.value = settings.effort;
+        showToast(err.message);
+      } finally {
+        select.disabled = false;
+      }
+    });
+    return el("label", { class: "cand-reasoning", title: t("effort_candidate_help") },
+      el("span", { text: t("effort_candidate_label") }), select);
+  }
+
   function renderCandidateRow(clientModel, c, idx, activeProvider, activeModel) {
     const isActive = c.provider === activeProvider && c.target_model === activeModel;
     const cd = c.cooldown && c.cooldown.cooling_down ? c.cooldown : null;
     let dotCls = c.available ? "ok" : "err";
     if (cd) dotCls = "warn";
     const nativeStr = Array.isArray(c.native) && c.native.length > 0 ? c.native.join(" / ") : "";
-    const effort = c.default_reasoning_effort === "upstream" ? t("effort_upstream") : c.default_reasoning_effort || t("effort_unconfigured");
 
     return el("div", { class: "cand-row" + (isActive ? " active" : "") },
       el("div", { class: "cand-left" },
@@ -1438,7 +1482,7 @@
         el("span", { class: "mono", text: "→ " + (c.target_model || clientModel) }),
         el("span", { class: "tag", text: c.source + (c.unregistered ? " · " + t("tab_unregistered") : (c.match_kind === "canonical" ? "·canon" : "")) }),
         nativeStr ? el("span", { class: "tag", text: nativeStr }) : null,
-        el("span", { class: "tag", text: t("effort_candidate", { effort }), title: t("effort_help") }),
+        renderCandidateReasoning(c),
         c.free_only ? el("span", { class: "tag ok", text: "free" }) : null,
         c.latency_ms > 0 ? el("span", { class: "tag", text: c.latency_ms + " ms" }) : null,
         cd ? el("span", { class: "tag warn", text: "CD " + formatDurationSec(cd.remaining_seconds) }) : null

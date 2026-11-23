@@ -53,6 +53,7 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 	cand := plan.Candidates[0]
 	if selected.ID != 0 {
 		cand.UpstreamModel, cand.Source, cand.Priority = selected.TargetModel, "db", selected.Priority
+		cand.ReasoningEffort = selected.ReasoningEffort
 		if cand.UpstreamModel == "" {
 			cand.UpstreamModel = cand.Provider.MapModel(model)
 		}
@@ -71,6 +72,7 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 		if native {
 			cand.UpstreamModel, cand.Source = model, "catalog"
+			cand.ReasoningEffort = ""
 		}
 	} else {
 		cat.EnsureFresh(ctx, cand.Provider)

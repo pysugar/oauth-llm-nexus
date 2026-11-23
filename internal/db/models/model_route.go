@@ -9,12 +9,13 @@ import (
 // - TargetProvider: The registered API provider ID
 // - TargetModel: The actual model name on the backend (e.g., "gemini-3-pro-high")
 type ModelRoute struct {
-	ID             uint      `gorm:"primaryKey" json:"id"`
-	ClientModel    string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"client_model"`    // e.g., "gpt-4"
-	TargetProvider string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"target_provider"` // e.g., "gemini"
-	TargetModel    string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"target_model"`    // e.g., "gemini-3-pro-high"
-	Priority       int       `gorm:"default:0" json:"priority"`                                          // Lower value means higher priority
-	IsActive       bool      `gorm:"default:true" json:"is_active"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	ClientModel     string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"client_model"`    // e.g., "gpt-4"
+	TargetProvider  string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"target_provider"` // e.g., "gemini"
+	TargetModel     string    `gorm:"uniqueIndex:idx_model_route_target;not null" json:"target_model"`    // e.g., "gemini-3-pro-high"
+	Priority        int       `gorm:"default:0" json:"priority"`                                          // Lower value means higher priority
+	IsActive        bool      `gorm:"default:true" json:"is_active"`
+	ReasoningEffort string    `gorm:"not null;default:''" json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }

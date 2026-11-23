@@ -1050,6 +1050,18 @@ input:focus, select:focus {
   overflow-wrap: anywhere;
 }
 
+.cand-reasoning {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cand-reasoning select {
+  width: auto;
+  min-width: 0;
+  padding: 3px 24px 3px 7px;
+}
+
 /* Tester */
 .tester-controls {
   display: flex;

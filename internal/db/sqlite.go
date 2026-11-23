@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -265,15 +266,20 @@ func sensitiveLoggingEnabled() bool {
 
 // GetModelRoute returns the first active target for a client model and provider.
 func GetModelRoute(clientModel, targetProvider string) string {
+	return GetProviderModelRoute(clientModel, targetProvider).TargetModel
+}
+
+// GetProviderModelRoute returns the first active binding for a client model and provider.
+func GetProviderModelRoute(clientModel, targetProvider string) models.ModelRoute {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
 	targetProvider = NormalizeProvider(targetProvider)
 	for _, route := range orderedRoutesCache[clientModel] {
 		if route.TargetProvider == targetProvider {
-			return route.TargetModel
+			return route
 		}
 	}
-	return ""
+	return models.ModelRoute{}
 }
 
 // ResolveModel returns the target model for a given client model and target provider
@@ -544,8 +550,36 @@ func CreateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 // UpdateModelRoute updates a route and refreshes cache
 func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 	route.TargetProvider = NormalizeProvider(route.TargetProvider)
-	if err := db.Save(route).Error; err != nil {
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var current models.ModelRoute
+		err := tx.Where("id = ?", route.ID).First(&current).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		route.ReasoningEffort = ""
+		if err == nil && current.ClientModel == route.ClientModel &&
+			NormalizeProvider(current.TargetProvider) == route.TargetProvider && current.TargetModel == route.TargetModel {
+			route.ReasoningEffort = current.ReasoningEffort
+		}
+		return tx.Save(route).Error
+	}); err != nil {
 		return err
+	}
+	loadModelRouteCache(db)
+	return nil
+}
+
+// SetModelRouteReasoning updates only the candidate the caller inspected.
+func SetModelRouteReasoning(db *gorm.DB, route models.ModelRoute, effort string) error {
+	result := db.Model(&models.ModelRoute{}).
+		Where("id = ? AND client_model = ? AND target_provider = ? AND target_model = ?",
+			route.ID, route.ClientModel, route.TargetProvider, route.TargetModel).
+		Update("reasoning_effort", effort)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
 	}
 	loadModelRouteCache(db)
 	return nil

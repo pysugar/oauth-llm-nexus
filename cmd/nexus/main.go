@@ -213,6 +213,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Patch("/gateway/model-catalog/tags", gatewayServer.HandleModelCatalogTags)
 		r.Get("/gateway/reasoning-defaults", gatewayServer.HandleGetFamilyEfforts)
 		r.Put("/gateway/reasoning-defaults/{family}", gatewayServer.HandlePutFamilyEffort)
+		r.Put("/gateway/candidates/{id}/reasoning", gatewayServer.HandleSetCandidateReasoning)
 		r.Get("/gateway/models/{client}", gatewayServer.HandleGetGatewayModel)
 		r.Post("/gateway/models/{client}/select", gatewayServer.HandleSelectModelBackend)
 		r.Post("/gateway/models/{client}/failover", gatewayServer.HandleSyncModelFailover)
