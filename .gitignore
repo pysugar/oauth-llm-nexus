@@ -20,3 +20,6 @@ nexus.db
 
 # Logs
 *.log
+
+# Local Magpie research documents
+/docs/**/*magpie*.md
