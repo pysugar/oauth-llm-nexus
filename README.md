@@ -30,6 +30,8 @@
   
 📌 **OpenClaw Integration SOP**: [docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
 
+🔌 **Client integration (Claude Code, Codex, Gemini CLI, OpenCode, Cline, Continue, Aider, chat apps, SDKs)**: [docs/client-integration.md](docs/client-integration.md) — the same guide, filled in with your instance's URL and key, is in `/ui` → Connect.
+
 ## 🖼️ Preview
 
 ### Monitor Overview

@@ -10,6 +10,9 @@
       nav_tester: "模型测试台",
       nav_connect: "客户端接入",
       nav_logs: "调用日志",
+      guide_title: "常见 Harness 接入 SOP",
+      guide_sub: "每个客户端一把命名密钥、一个 Nexus 提供方；配置片段已填入本实例地址与当前密钥。",
+      guide_model: "示例模型",
       nav_usage: "用量与成本",
       usage_title: "用量与成本",
       usage_sub: "持久化账本：每次调用的 token、缓存与按 models.dev / 自定义价格计算的成本（美元）",
@@ -169,6 +172,9 @@
       nav_tester: "Model Test Bench",
       nav_connect: "Connect",
       nav_logs: "Logs",
+      guide_title: "Harness setup SOP",
+      guide_sub: "One named key and one Nexus provider per client; snippets carry this instance's URL and the current key.",
+      guide_model: "Example model",
       nav_usage: "Usage & Cost",
       usage_title: "Usage & Cost",
       usage_sub: "Persisted ledger: tokens, cache and cost per call, priced from models.dev or your overrides (USD)",
@@ -664,6 +670,9 @@
     $("#connectSub").textContent = t("connect_sub");
     $("#copySnippetBtn").textContent = "📋 " + t("copy_snippet");
     $("#activityTitle").textContent = t("activity_title");
+    $("#guideTitle").textContent = t("guide_title");
+    $("#guideSub").textContent = t("guide_sub");
+    $("#lblGuideModel").textContent = t("guide_model");
     $("#activitySub").textContent = t("activity_sub");
     $("#keysTitle").textContent = t("keys_title");
     $("#keysSub").textContent = t("keys_sub");
@@ -2287,6 +2296,28 @@
 
     const langKey = state.connect.lang === "shell" ? "envVars" : state.connect.lang;
     codeEl.textContent = spec[langKey] || spec.envVars;
+    renderHarnessGuide();
+  }
+
+  function guideModel() {
+    const input = $("#guideModelInput");
+    const typed = input ? input.value.trim() : "";
+    if (typed) return typed;
+    // Routed client model names (the same list the model inputs suggest), preferring the everyday alias.
+    const ids = (state.models || []).filter((m) => m.active_provider).map((m) => m.client_model).filter(Boolean);
+    return ["pkm-chat"].find((id) => ids.includes(id)) || ids[0] || "pkm-chat";
+  }
+
+  function renderHarnessGuide() {
+    if (!window.NexusConnectGuide) return;
+    window.NexusConnectGuide.render({
+      origin: window.location.origin,
+      key: state.connect.apiKey || "YOUR_NEXUS_API_KEY",
+      model: guideModel(),
+      lang: state.lang,
+      el,
+      copy: copyText
+    });
   }
 
   function renderActivityLogs() {
@@ -2740,6 +2771,7 @@
     });
     $("#refreshLogsBtn").addEventListener("click", loadLogsData);
     $("#refreshKeysBtn").addEventListener("click", loadClientKeys);
+    $("#guideModelInput").addEventListener("input", renderHarnessGuide);
     $("#createKeyBtn").addEventListener("click", createClientKey);
     $("#keyNameInput").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") createClientKey();

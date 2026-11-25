@@ -30,6 +30,8 @@
 
 📌 **OpenClaw 集成 SOP**：[docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
 
+🔌 **客户端接入指南（Claude Code、Codex、Gemini CLI、OpenCode、Cline、Continue、Aider、聊天客户端、SDK）**：[docs/client-integration.md](docs/client-integration.md)；`/ui` 的「客户端接入」页有同一份指南，并自动填入本实例地址与密钥。
+
 ## 🖼️ 界面预览
 
 ### 请求监控
@@ -266,7 +268,7 @@ brew services restart oauth-llm-nexus
 
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway 控制台 UI（后端与模型、多后端矩阵、模型测试台、接入与日志） |
+| `GET /ui` | - | Gateway 控制台 UI（后端与模型、路由与矩阵、模型测试台、用量与成本、客户端接入、调用日志、模型目录） |
 | `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
 | `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
 | `GET /` | — | 跳转到 `/ui` 控制台 |

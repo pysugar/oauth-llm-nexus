@@ -291,6 +291,24 @@
         <pre class="code-block" id="connectSnippetPre"><code id="connectSnippetCode"></code></pre>
       </div>
 
+      <div class="card panel" id="harnessGuidePanel">
+        <div class="panel-head">
+          <div>
+            <h2 id="guideTitle"></h2>
+            <p class="sub" id="guideSub"></p>
+          </div>
+          <div class="field guide-model-field">
+            <label for="guideModelInput" id="lblGuideModel"></label>
+            <input type="text" id="guideModelInput" list="allModelOptions" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div class="guide-steps" id="guideSop"></div>
+        <div class="guide-layout">
+          <div class="guide-list" id="guideHarnessList" role="tablist"></div>
+          <div class="guide-detail" id="guideHarnessDetail"></div>
+        </div>
+      </div>
+
       <div class="card panel" id="clientKeysPanel">
         <div class="panel-head">
           <div>
@@ -344,6 +362,7 @@
   <datalist id="allModelOptions"></datalist>
   <div class="toast" id="toast" hidden></div>
   <script src="/ui/model-catalog.js"></script>
+  <script src="/ui/connect-guide.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

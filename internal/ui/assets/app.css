@@ -1363,3 +1363,22 @@ input:focus, select:focus {
 .usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .usage-table th, .usage-table td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--line, rgba(127,127,127,.18)); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage-table th:first-child, .usage-table td:first-child { text-align: left; }
+
+/* Connect view: harness setup guide */
+.guide-model-field { min-width: 220px; }
+.guide-sop { margin: 0 0 14px; padding: 12px 14px 12px 32px; background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px; color: var(--fg-2); line-height: 1.65; }
+.guide-sop li + li { margin-top: 4px; }
+.guide-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+.guide-list { display: grid; gap: 4px; }
+.guide-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
+.guide-item:hover { background: var(--pill); }
+.guide-item.on { background: var(--accent-soft); border-color: var(--accent); }
+.guide-name { font-weight: 600; }
+.guide-proto { font-size: 12px; color: var(--muted); }
+.guide-detail { min-width: 0; }
+.guide-detail h3 { margin: 0 0 4px; }
+.guide-steps-list { margin: 10px 0 12px; padding-left: 20px; line-height: 1.65; color: var(--fg-2); }
+.guide-snippet { margin-bottom: 12px; }
+.guide-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+.guide-notes { margin: 6px 0 0; padding: 10px 12px 10px 28px; border-radius: 8px; background: var(--amber-soft); color: var(--fg-2); line-height: 1.6; }
+@media (max-width: 860px) { .guide-layout { grid-template-columns: 1fr; } }

@@ -55,7 +55,7 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 	}
 }
 
-// The console's tabs end with Logs and then the model catalog, and the activity log lives under Logs.
+// The console's tabs end with Logs and then the model catalog, and the connect guide ships with it.
 func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 	h := Handler()
 	rec := httptest.NewRecorder()
@@ -72,10 +72,18 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 			t.Fatalf("tab %q comes before %q", view, order[len(order)-2])
 		}
 	}
-	if !strings.Contains(body, `data-view-panel="logs"`) {
-		t.Fatal("index is missing the logs view")
+	if !strings.Contains(body, `data-view-panel="logs"`) || !strings.Contains(body, `id="harnessGuidePanel"`) ||
+		!strings.Contains(body, "/ui/connect-guide.js") {
+		t.Fatal("index is missing the logs view or the harness guide")
 	}
 	if strings.Index(body, `id="activityTitle"`) < strings.Index(body, `data-view-panel="logs"`) {
 		t.Fatal("the activity log should live in the logs view, not the connect view")
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/connect-guide.js", nil))
+	for _, want := range []string{"Claude Code", "Codex CLI", "Gemini CLI", "OpenCode", "wire_api", "ANTHROPIC_BASE_URL"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("connect guide missing %q", want)
+		}
 	}
 }
