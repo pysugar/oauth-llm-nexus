@@ -54,3 +54,28 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		}
 	}
 }
+
+// The console's tabs end with Logs and then the model catalog, and the activity log lives under Logs.
+func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
+	h := Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
+	body := rec.Body.String()
+	var order []string
+	for _, view := range []string{"providers", "routing", "tester", "usage", "connect", "logs", "catalog"} {
+		i := strings.Index(body, `data-view="`+view+`"`)
+		if i < 0 {
+			t.Fatalf("nav has no %q tab", view)
+		}
+		order = append(order, view)
+		if len(order) > 1 && i < strings.Index(body, `data-view="`+order[len(order)-2]+`"`) {
+			t.Fatalf("tab %q comes before %q", view, order[len(order)-2])
+		}
+	}
+	if !strings.Contains(body, `data-view-panel="logs"`) {
+		t.Fatal("index is missing the logs view")
+	}
+	if strings.Index(body, `id="activityTitle"`) < strings.Index(body, `data-view-panel="logs"`) {
+		t.Fatal("the activity log should live in the logs view, not the connect view")
+	}
+}

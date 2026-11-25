@@ -8,7 +8,8 @@
       nav_catalog: "模型目录",
       nav_routing: "路由与矩阵",
       nav_tester: "模型测试台",
-      nav_connect: "接入与日志",
+      nav_connect: "客户端接入",
+      nav_logs: "调用日志",
       nav_usage: "用量与成本",
       usage_title: "用量与成本",
       usage_sub: "持久化账本：每次调用的 token、缓存与按 models.dev / 自定义价格计算的成本（美元）",
@@ -166,7 +167,8 @@
       nav_catalog: "Model catalog",
       nav_routing: "Routing",
       nav_tester: "Model Test Bench",
-      nav_connect: "Connect & Logs",
+      nav_connect: "Connect",
+      nav_logs: "Logs",
       nav_usage: "Usage & Cost",
       usage_title: "Usage & Cost",
       usage_sub: "Persisted ledger: tokens, cache and cost per call, priced from models.dev or your overrides (USD)",
@@ -616,7 +618,8 @@
       routing: t("nav_routing"),
       tester: t("nav_tester"),
       usage: t("nav_usage"),
-      connect: t("nav_connect")
+      connect: t("nav_connect"),
+      logs: t("nav_logs")
     };
     document.querySelectorAll("#mainNav [data-view]").forEach((btn) => {
       btn.textContent = navMap[btn.dataset.view] || btn.dataset.view;
@@ -671,7 +674,7 @@
   }
 
   function setView(viewName, syncHash = true) {
-    const allowed = ["providers", "catalog", "routing", "tester", "usage", "connect"];
+    const allowed = ["providers", "routing", "tester", "usage", "connect", "logs", "catalog"];
     if (!allowed.includes(viewName)) viewName = "providers";
     state.view = viewName;
     if (syncHash && window.location.hash !== "#" + viewName) {
@@ -688,6 +691,9 @@
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
+    }
+    if (viewName === "logs") {
+      loadLogsData();
     }
     if (viewName === "usage") {
       loadUsage();
@@ -759,7 +765,7 @@
         state.connect.masked = !!keyRes.data.masked;
       }
       if (provRes.ok) {
-        state.providers = provRes.data.providers || [];
+        state.providers = sortProvidersForDisplay(provRes.data.providers || []);
         if (!state.selectedProviderId || !state.providers.some((p) => p.id === state.selectedProviderId)) {
           const firstAvail = state.providers.find((p) => p.available) || state.providers[0];
           state.selectedProviderId = firstAvail ? firstAvail.id : "";
@@ -911,6 +917,17 @@
     }
     if (p.available) return { cls: "ok", label: p.no_key ? "Ready (Local)" : "Ready", tag: "tag ok" };
     return { cls: "err", label: "No Key", tag: "tag err" };
+  }
+
+  // Display order only (routing keeps providers.yaml order): the paid first-party APIs configured in
+  // pn51's .env lead, then the aggregator, special-purpose services, free hosted tiers and local models.
+  const PROVIDER_DISPLAY_ORDER = ["openai", "gemini", "deepseek", "openrouter", "voyage", "cloudflare", "nvidia", "amd", "ollama"];
+  function sortProvidersForDisplay(list) {
+    const rank = (p) => {
+      const i = PROVIDER_DISPLAY_ORDER.indexOf(p.id);
+      return i === -1 ? PROVIDER_DISPLAY_ORDER.length : i;
+    };
+    return list.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([p]) => p);
   }
 
   function renderProvidersRail() {
@@ -2166,22 +2183,26 @@
   // View 4: Connect Snippets & Recent Activity
   async function loadConnectData() {
     loadClientKeys();
-    const [keyRes, statusRes, logsRes] = await Promise.all([
-      apiJSON("/api/config/apikey"),
-      apiJSON("/api/request-logs/status"),
-      apiJSON("/api/request-logs?limit=40&since=120")
-    ]);
+    const keyRes = await apiJSON("/api/config/apikey");
     if (keyRes.ok && state.connect.keySource === "legacy") {
       state.connect.apiKey = keyRes.data.api_key || "";
       state.connect.masked = !!keyRes.data.masked;
     }
+    renderConnectMetaAndSnippet();
+  }
+
+  // The Logs view: request log switch and the latest gateway calls.
+  async function loadLogsData() {
+    const [statusRes, logsRes] = await Promise.all([
+      apiJSON("/api/request-logs/status"),
+      apiJSON("/api/request-logs?limit=40&since=120")
+    ]);
     if (statusRes.ok) {
       state.connect.loggingEnabled = !!statusRes.data.enabled;
     }
     if (logsRes.ok) {
       state.connect.logs = logsRes.data.logs || [];
     }
-    renderConnectMetaAndSnippet();
     renderActivityLogs();
   }
 
@@ -2714,10 +2735,10 @@
       });
       if (r.ok) {
         state.connect.loggingEnabled = !!r.data.enabled;
-        loadConnectData();
+        loadLogsData();
       }
     });
-    $("#refreshLogsBtn").addEventListener("click", loadConnectData);
+    $("#refreshLogsBtn").addEventListener("click", loadLogsData);
     $("#refreshKeysBtn").addEventListener("click", loadClientKeys);
     $("#createKeyBtn").addEventListener("click", createClientKey);
     $("#keyNameInput").addEventListener("keydown", (ev) => {
