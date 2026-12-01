@@ -166,8 +166,10 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 
 	// Standalone Magpie-inspired Gateway UI console (protected if NEXUS_ADMIN_PASSWORD is set)
 	uiHandler := ui.Handler()
-	r.With(optionalAdminAuth).Get("/ui", uiHandler.ServeHTTP)
-	r.With(optionalAdminAuth).Get("/ui/*", uiHandler.ServeHTTP)
+	for _, pattern := range []string{"/ui", "/ui/*"} {
+		r.With(optionalAdminAuth).Get(pattern, uiHandler.ServeHTTP)
+		r.With(optionalAdminAuth).Head(pattern, uiHandler.ServeHTTP)
+	}
 
 	// Monitor page (protected if NEXUS_ADMIN_PASSWORD is set)
 	r.With(optionalAdminAuth).Get("/monitor", handlers.MonitorPageHandler(proxyMonitor))

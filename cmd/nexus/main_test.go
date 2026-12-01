@@ -127,6 +127,11 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	if loc := call("GET", "/", "", "", 302).Header().Get("Location"); loc != "/ui" {
 		t.Fatalf("console redirect: %s", loc)
 	}
+	for _, path := range []string{"/ui", "/ui/app.js"} {
+		if call("HEAD", path, "", "", 200).Header().Get("ETag") == "" {
+			t.Fatalf("HEAD %s has no ETag", path)
+		}
+	}
 	for _, path := range []string{"/auth/google/login", "/auth/google/callback", "/genai/v1beta/models", "/api/accounts", "/api/discovery/scan", "/v1/codex/quota"} {
 		call("GET", path, "", "", 404)
 	}

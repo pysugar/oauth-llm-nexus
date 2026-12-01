@@ -87,3 +87,41 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 		}
 	}
 }
+
+// Assets and the index revalidate on every load: no-cache with a content ETag, 304 when unchanged.
+func TestHandler_RevalidatesWithETags(t *testing.T) {
+	h := Handler()
+	for _, path := range []string{"/ui", "/ui/providers", "/ui/app.js", "/ui/chat-catalog.js", "/ui/app.css"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		tag := rec.Header().Get("ETag")
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-cache" || len(tag) < 10 || !strings.HasPrefix(tag, `"`) {
+			t.Fatalf("GET %s: %d, Cache-Control %q, ETag %q", path, rec.Code, rec.Header().Get("Cache-Control"), tag)
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("If-None-Match", tag)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+			t.Fatalf("GET %s with its ETag: %d, %d body bytes", path, rec.Code, rec.Body.Len())
+		}
+		req = httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("If-None-Match", `"stale"`)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s with an old ETag: %d", path, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, path, nil))
+		if rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("ETag") != tag {
+			t.Fatalf("HEAD %s: %d, %d body bytes, ETag %q", path, rec.Code, rec.Body.Len(), rec.Header().Get("ETag"))
+		}
+	}
+	app, css := httptest.NewRecorder(), httptest.NewRecorder()
+	h.ServeHTTP(app, httptest.NewRequest(http.MethodGet, "/ui/app.js", nil))
+	h.ServeHTTP(css, httptest.NewRequest(http.MethodGet, "/ui/app.css", nil))
+	if app.Header().Get("ETag") == css.Header().Get("ETag") {
+		t.Fatal("different files share an ETag")
+	}
+}
