@@ -232,7 +232,7 @@ func TestClientKeysAdminAPIEndToEnd(t *testing.T) {
 		return rec
 	}
 
-	rec := do(http.MethodPost, "/api/gateway/keys", `{"name":"pkm-app","allowed_providers":["AMD"," amd "],"allowed_models":["r1"]}`, nil)
+	rec := do(http.MethodPost, "/api/gateway/keys", `{"name":"pkm-app","allowed_providers":["AMD"," amd "],"allowed_models":["r1"],"full_chat_catalog":true}`, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create failed %d: %s", rec.Code, rec.Body.String())
 	}
@@ -242,7 +242,7 @@ func TestClientKeysAdminAPIEndToEnd(t *testing.T) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 	if !strings.HasPrefix(created.APIKey, clientkey.KeyPrefix) || created.Key.MaskedKey == created.APIKey ||
-		strings.Join(created.Key.AllowedProviders, ",") != "amd" || !created.Key.Restricted {
+		strings.Join(created.Key.AllowedProviders, ",") != "amd" || !created.Key.Restricted || !created.Key.FullChatCatalog {
 		t.Fatalf("unexpected create response %s", rec.Body.String())
 	}
 	var row models.ClientKey
@@ -291,8 +291,13 @@ func TestClientKeysAdminAPIEndToEnd(t *testing.T) {
 	rec = do(http.MethodPatch, "/api/gateway/keys/pkm-app", `{"allowed_providers":[]}`, nil)
 	var patched adminClientKeyDTO
 	_ = json.Unmarshal(rec.Body.Bytes(), &patched)
-	if rec.Code != http.StatusOK || len(patched.AllowedProviders) != 0 || strings.Join(patched.AllowedModels, ",") != "r1" {
+	if rec.Code != http.StatusOK || len(patched.AllowedProviders) != 0 || strings.Join(patched.AllowedModels, ",") != "r1" || !patched.FullChatCatalog {
 		t.Fatalf("unexpected patch result %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodPatch, "/api/gateway/keys/pkm-app", `{"full_chat_catalog":false}`, nil)
+	_ = json.Unmarshal(rec.Body.Bytes(), &patched)
+	if rec.Code != http.StatusOK || patched.FullChatCatalog || strings.Join(patched.AllowedModels, ",") != "r1" {
+		t.Fatalf("revoking the catalog grant must keep the existing allowlist: %d %s", rec.Code, rec.Body.String())
 	}
 	rec = do(http.MethodPost, "/v1/chat/completions", `{"model":"r1","messages":[{"role":"user","content":"hi"}]}`, auth)
 	if rec.Code != http.StatusOK || rec.Header().Get("X-Nexus-Provider") != "deepseek" {

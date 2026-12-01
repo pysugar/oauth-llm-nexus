@@ -140,6 +140,8 @@
       key_name: "名称",
       key_providers: "允许的后端（不选 = 全部）",
       key_models: "允许的模型别名（逗号分隔，支持 前缀*；留空 = 全部）",
+      key_full_chat_catalog: "允许完整聊天目录",
+      key_full_chat_hint: "文本对话接口可使用全部已发布的聊天路由。其他接口继续按原有白名单授权。",
       btn_create_key: "+ 签发密钥",
       key_issued: "密钥「{name}」已签发。明文仅显示这一次，请立即保存：",
       btn_use_in_snippets: "用于上方代码片段",
@@ -302,6 +304,8 @@
       key_name: "Name",
       key_providers: "Allowed backends (none = all)",
       key_models: "Allowed model aliases (comma-separated, prefix* supported; empty = all)",
+      key_full_chat_catalog: "Allow full chat catalog",
+      key_full_chat_hint: "The text-chat API can use all published chat routes. Other APIs continue to use the key's allowlists.",
       btn_create_key: "+ Issue Key",
       key_issued: "Key \"{name}\" issued. The plaintext is shown only once — store it now:",
       btn_use_in_snippets: "Use in snippets above",
@@ -679,6 +683,8 @@
     $("#lblKeyName").textContent = t("key_name");
     $("#lblKeyModels").textContent = t("key_models");
     $("#lblKeyProviders").textContent = t("key_providers");
+    $("#lblKeyFullChatCatalog").textContent = t("key_full_chat_catalog");
+    $("#keyFullChatCatalogHint").textContent = t("key_full_chat_hint");
     $("#createKeyBtn").textContent = t("btn_create_key");
   }
 
@@ -2432,13 +2438,15 @@
       const r = await clientKeyCall("POST", "/api/gateway/keys", {
         name,
         allowed_providers: state.keys.draftProviders,
-        allowed_models: parseModelList($("#keyModelsInput").value)
+        allowed_models: parseModelList($("#keyModelsInput").value),
+        full_chat_catalog: $("#keyFullChatCatalog").checked
       });
       if (!r.ok) return;
       state.keys.issued = { name: r.data.key.name, apiKey: r.data.api_key };
       state.keys.draftProviders = [];
       $("#keyNameInput").value = "";
       $("#keyModelsInput").value = "";
+      $("#keyFullChatCatalog").checked = false;
       showToast(t("key_created_toast", { name }));
       await loadClientKeys();
     } finally {
@@ -2526,6 +2534,15 @@
           onInput: (ev) => { edit.models = ev.target.value; }
         })
       ),
+      el("div", { class: "key-chat-catalog" },
+        el("label", {}, el("input", {
+          type: "checkbox",
+          checked: edit.fullChatCatalog,
+          "aria-describedby": "key-chat-hint-" + row.id,
+          onChange: (ev) => { edit.fullChatCatalog = ev.target.checked; }
+        }), " " + t("key_full_chat_catalog")),
+        el("p", { class: "sub", id: "key-chat-hint-" + row.id, text: t("key_full_chat_hint") })
+      ),
       el("div", { class: "form-actions" },
         el("button", {
           type: "button",
@@ -2533,7 +2550,8 @@
           text: t("btn_save"),
           onClick: () => patchClientKey(row, {
             allowed_providers: edit.providers,
-            allowed_models: parseModelList(edit.models)
+            allowed_models: parseModelList(edit.models),
+            full_chat_catalog: edit.fullChatCatalog
           })
         }),
         el("button", {
@@ -2582,7 +2600,8 @@
               class: "btn sm subtle",
               text: t("btn_edit"),
               onClick: () => {
-                state.keys.editing[row.id] = { providers: providers.slice(), models: modelsList.join(", ") };
+                state.keys.editing[row.id] = { providers: providers.slice(), models: modelsList.join(", "),
+                  fullChatCatalog: Boolean(row.full_chat_catalog) };
                 renderClientKeys();
               }
             }),
@@ -2597,6 +2616,7 @@
         )
       ),
       row.legacy ? null : el("div", { class: "key-meta" },
+        row.full_chat_catalog ? el("span", { class: "tag accent", text: t("key_full_chat_catalog") }) : null,
         providers.length
           ? providers.map((p) => el("span", { class: "tag accent", text: p }))
           : el("span", { class: "tag", text: t("all_providers") }),

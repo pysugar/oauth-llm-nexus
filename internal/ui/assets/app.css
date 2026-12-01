@@ -1301,6 +1301,20 @@ input:focus, select:focus {
   margin-top: 10px;
 }
 
+.key-chat-catalog {
+  margin-block: 8px;
+}
+
+.key-chat-catalog label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.key-chat-catalog .sub {
+  margin: 4px 0 0;
+}
+
 .pill-row {
   display: flex;
   flex-wrap: wrap;

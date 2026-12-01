@@ -38,12 +38,14 @@ type Spec struct {
 	Name             string
 	AllowedProviders []string
 	AllowedModels    []string
+	FullChatCatalog  bool
 }
 
 // Patch updates a client key: nil fields are left unchanged, empty slices clear an allowlist.
 type Patch struct {
 	AllowedProviders *[]string
 	AllowedModels    *[]string
+	FullChatCatalog  *bool
 	Disabled         *bool
 }
 
@@ -135,6 +137,7 @@ func ToCaller(row models.ClientKey) *Caller {
 		Name:             row.Name,
 		AllowedProviders: AllowedProvidersOf(row),
 		AllowedModels:    AllowedModelsOf(row),
+		FullChatCatalog:  row.FullChatCatalog,
 	}
 }
 
@@ -159,6 +162,7 @@ func Create(gdb *gorm.DB, spec Spec) (*models.ClientKey, string, error) {
 		KeyHint:          Mask(plaintext),
 		AllowedProviders: encodeList(NormalizeProviders(spec.AllowedProviders)),
 		AllowedModels:    encodeList(NormalizeModels(spec.AllowedModels)),
+		FullChatCatalog:  spec.FullChatCatalog,
 	}
 	if err := gdb.Create(&row).Error; err != nil {
 		return nil, "", err
@@ -202,6 +206,9 @@ func Update(gdb *gorm.DB, id uint, p Patch) (*models.ClientKey, error) {
 	}
 	if p.AllowedModels != nil {
 		updates["allowed_models"] = encodeList(NormalizeModels(*p.AllowedModels))
+	}
+	if p.FullChatCatalog != nil {
+		updates["full_chat_catalog"] = *p.FullChatCatalog
 	}
 	if p.Disabled != nil {
 		updates["disabled"] = *p.Disabled

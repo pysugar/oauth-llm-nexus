@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 type aggregatedModel struct {
@@ -24,9 +26,12 @@ type aggregatedModel struct {
 }
 
 func (s *Server) collectModels(ctx context.Context, geminiList bool) []aggregatedModel {
+	return s.collectModelsForCaller(ctx, geminiList, clientkey.FromContext(ctx))
+}
+
+func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller) []aggregatedModel {
 	seen := make(map[string]aggregatedModel)
 	order := make([]string, 0)
-	caller := clientkey.FromContext(ctx)
 	add := func(id, ownedBy, providerID, native string) {
 		if id == "" || !caller.AllowsModel(id) {
 			return
@@ -135,6 +140,76 @@ func (s *Server) HandleOpenAIModelsList(w http.ResponseWriter, r *http.Request) 
 		"object": "list",
 		"data":   data,
 	})
+}
+
+type chatDirectoryModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Provider    string `json:"provider"`
+	Strategy    string `json:"strategy"`
+}
+
+// HandleChatModelsList lists caller-visible models that can serve streamed text chat.
+// The default provider is resolved by the same router and caller policy as inference.
+func (s *Server) HandleChatModelsList(w http.ResponseWriter, r *http.Request) {
+	s.writeChatModelDirectory(w, r, false)
+}
+
+// HandleTextChatModelsList lists the exact published IDs accepted by the text-chat policy.
+func (s *Server) HandleTextChatModelsList(w http.ResponseWriter, r *http.Request) {
+	s.writeChatModelDirectory(w, r, true)
+}
+
+func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request, policy bool) {
+	ctx := r.Context()
+	caller := clientkey.FromContext(ctx)
+	selected := strings.TrimSpace(r.URL.Query().Get("id"))
+	today := time.Now().UTC().Format(time.DateOnly)
+	data := make([]chatDirectoryModel, 0)
+	response := map[string]any{"object": "list", "capability": "text-chat"}
+	if policy {
+		caller = textChatCaller(caller)
+		response["policy"] = "text-chat"
+		response["scope"] = "all"
+		if caller.Restricted() {
+			response["scope"] = "restricted"
+		}
+	}
+	add := func(id string) {
+		if policy {
+			if plan, ge := s.resolveTextChat(ctx, id, caller, today); ge == nil {
+				data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
+			}
+			return
+		}
+		plan, ge := s.Router.Resolve(ctx, id, "")
+		if ge != nil || applyCallerPolicy(caller, plan) != nil || len(plan.Candidates) == 0 {
+			return
+		}
+		// Legacy clients use ordinary inference, which may use any eligible failover candidate.
+		if slices.ContainsFunc(plan.Candidates, func(candidate router.Candidate) bool {
+			return !s.supportsTextChat(candidate, today)
+		}) {
+			return
+		}
+		data = append(data, chatDirectoryModel{
+			ID: id, DisplayName: db.InferDisplayName(id),
+			Provider: plan.Candidates[0].Provider.ID, Strategy: plan.Strategy,
+		})
+	}
+	if policy && selected != "" {
+		add(selected)
+	} else {
+		for _, model := range s.collectModelsForCaller(ctx, false, caller) {
+			if selected == "" || model.ID == selected {
+				add(model.ID)
+			}
+		}
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
+	response["data"] = data
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, response)
 }
 
 // HandleAnthropicModelsList serves GET /anthropic/v1/models and GET /v1/messages models metadata.

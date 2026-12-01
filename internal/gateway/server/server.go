@@ -285,12 +285,16 @@ func (s *Server) handleInference(
 	// Client key allowlists: the model alias is checked before routing, providers are filtered from the resolved plan before any upstream call.
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
-	ge = checkCallerModel(caller, irReq.Model)
-	if ge == nil {
-		plan, ge = resolveRequestPlan(r, irReq.Model, s.Router.Resolve)
-	}
-	if ge == nil {
-		ge = applyCallerPolicy(caller, plan)
+	if r.Context().Value(textChatKey{}) == true {
+		plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly))
+	} else {
+		ge = checkCallerModel(caller, irReq.Model)
+		if ge == nil {
+			plan, ge = resolveRequestPlan(r, irReq.Model, s.Router.Resolve)
+		}
+		if ge == nil {
+			ge = applyCallerPolicy(caller, plan)
+		}
 	}
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)

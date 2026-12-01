@@ -19,6 +19,7 @@ type Caller struct {
 	Legacy           bool     // the unrestricted configs.api_key credential
 	AllowedProviders []string // normalized provider IDs; empty = any provider
 	AllowedModels    []string // client model aliases, "prefix*" wildcards allowed; empty = any model
+	FullChatCatalog  bool     // expands permissions only for the text-chat policy
 }
 
 // LegacyCaller returns the unrestricted caller for the legacy gateway API key.

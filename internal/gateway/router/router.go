@@ -64,12 +64,17 @@ func (r *Router) ConfiguredRoutes(routes []models.ModelRoute, strategy string) (
 // Resolve builds an execution Plan for clientModel, honoring explicit header/prefix overrides,
 // DB route priorities + policy ("failover" | "pinned"), and exact catalog model discovery.
 func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolve(ctx, clientModel, headerProvider, r.Registry.Catalog())
+	return r.resolve(ctx, clientModel, headerProvider, r.Registry.Catalog(), false)
+}
+
+// ResolvePublished uses explicit bindings and exact catalog names, without accepting routing overrides or shorthand.
+func (r *Router) ResolvePublished(ctx context.Context, clientModel string) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, clientModel, "", r.Registry.Catalog(), true)
 }
 
 // ResolveTest applies normal route precedence to the complete provider inventory, including auxiliary models.
 func (r *Router) ResolveTest(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolve(ctx, clientModel, headerProvider, provider.InventoryLookup{Catalog: r.Registry.Catalog()})
+	return r.resolve(ctx, clientModel, headerProvider, provider.InventoryLookup{Catalog: r.Registry.Catalog()}, false)
 }
 
 type modelLookup interface {
@@ -77,7 +82,7 @@ type modelLookup interface {
 	MatchCanonicalModel(context.Context, *provider.Provider, string) (string, bool)
 }
 
-func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string, catalog modelLookup) (*Plan, *ir.GatewayError) {
+func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string, catalog modelLookup, publishedOnly bool) (*Plan, *ir.GatewayError) {
 	rawModel := strings.TrimSpace(clientModel)
 	if rawModel == "" {
 		return nil, ir.NewError(400, "missing_model", "model is required")
@@ -87,7 +92,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 	overrideSource := "header"
 	bareModel := rawModel
 
-	if overrideProvider == "" {
+	if overrideProvider == "" && !publishedOnly {
 		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok && r.shouldTreatAsProviderPrefix(ctx, rawModel, pfx, rest, catalog) {
 			overrideProvider = pfx
 			bareModel = rest
@@ -174,7 +179,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 	// Exact model ID matches are preferred; canonical normalization (CanonicalModelID) kicks in
 	// when the caller passes an un-namespaced alias such as "deepseek-r1".
 	if r.Registry != nil && r.Registry.Catalog() != nil {
-		resolved, ge := r.resolveCatalogCandidates(ctx, rawModel, plan, catalog)
+		resolved, ge := r.resolveCatalogCandidates(ctx, rawModel, plan, catalog, publishedOnly)
 		if ge != nil {
 			return nil, ge
 		}
@@ -192,7 +197,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 		fmt.Sprintf("model %q was not found in configured routes or discovered provider catalogs", rawModel))
 }
 
-func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan, cat modelLookup) (*Plan, *ir.GatewayError) {
+func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan, cat modelLookup, publishedOnly bool) (*Plan, *ir.GatewayError) {
 	providers := r.Registry.Available()
 
 	var exactAvail, exactCool []Candidate
@@ -221,6 +226,9 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 	if len(exactCool) > 0 {
 		return nil, ir.NewError(503, "all_backends_cooling_down",
 			fmt.Sprintf("all matched backends for %q are cooling down (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
+	}
+	if publishedOnly {
+		return nil, nil
 	}
 
 	var canonAvail, canonCool []Candidate

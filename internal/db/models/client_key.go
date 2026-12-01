@@ -12,6 +12,7 @@ type ClientKey struct {
 	// AllowedProviders and AllowedModels are JSON string arrays; empty means unrestricted.
 	AllowedProviders string `gorm:"type:text"`
 	AllowedModels    string `gorm:"type:text"`
+	FullChatCatalog  bool   `gorm:"not null;default:false"`
 	Disabled         bool   `gorm:"not null;default:false"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
