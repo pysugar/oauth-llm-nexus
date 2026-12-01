@@ -167,7 +167,15 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	today := time.Now().UTC().Format(time.DateOnly)
 	data := make([]chatDirectoryModel, 0)
 	response := map[string]any{"object": "list", "capability": "text-chat"}
+	var view *chatCatalogView
+	hidden := 0
 	if policy {
+		var err error
+		if view, err = s.chatCatalogView(ctx); err != nil {
+			ge := chatCatalogUnavailable()
+			writeJSON(w, ge.HTTPStatus, map[string]any{"error": map[string]string{"type": ge.Type, "code": ge.Code, "message": ge.Message}})
+			return
+		}
 		caller = textChatCaller(caller)
 		response["policy"] = "text-chat"
 		response["scope"] = "all"
@@ -177,8 +185,11 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	}
 	add := func(id string) {
 		if policy {
-			if plan, ge := s.resolveTextChat(ctx, id, caller, today); ge == nil {
+			plan, ge := s.resolveTextChat(ctx, id, caller, today, view)
+			if ge == nil {
 				data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
+			} else if ge.Code == "chat_catalog_hidden" {
+				hidden++
 			}
 			return
 		}
@@ -208,6 +219,10 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	}
 	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
 	response["data"] = data
+	if policy {
+		// Published models that a chat catalog rule removes; the ordinary chat directory has no rules.
+		response["hidden"] = hidden
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 }

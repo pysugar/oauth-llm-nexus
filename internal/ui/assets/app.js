@@ -397,9 +397,13 @@
     }
   };
 
+  const chatCatalog = window.createChatCatalog({
+    el, apiJSON, chinese: () => state.lang === "zh", togglePill: renderTogglePill
+  });
   const modelCatalog = window.createModelCatalog({
     el, apiJSON, kindLabel, modelDate, chinese: () => state.lang === "zh",
-    openTester: (model, provider) => jumpToTester(model, provider, false, true)
+    openTester: (model, provider) => jumpToTester(model, provider, false, true),
+    onTagsChanged: () => chatCatalog.load()
   });
   let toastTimer = null;
 
@@ -702,7 +706,7 @@
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
     if (viewName === "routing") loadFamilyEfforts();
-    if (viewName === "catalog") modelCatalog.load();
+    if (viewName === "catalog") { modelCatalog.load(); chatCatalog.load(); }
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
@@ -915,7 +919,7 @@
   }
 
   function renderAll() {
-    if (state.view === "catalog") modelCatalog.render();
+    if (state.view === "catalog") { modelCatalog.render(); chatCatalog.render(); }
     renderProvidersRail();
     renderProviderDetail();
     renderRoutingView();
@@ -2661,7 +2665,7 @@
     $("#usageRefreshBtn").addEventListener("click", loadUsage);
 
     $("#syncAllBtn").addEventListener("click", () => {
-      if (state.view === "catalog") modelCatalog.load();
+      if (state.view === "catalog") { modelCatalog.load(); chatCatalog.load(); }
       syncAll();
     });
     $("#clearAllCooldownsBtn").addEventListener("click", () => clearCooldown(""));

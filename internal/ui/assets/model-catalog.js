@@ -1,6 +1,6 @@
 "use strict";
 
-window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester}) {
+window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester, onTagsChanged}) {
   const node = (id) => document.getElementById("catalog-" + id);
   const tr = (zh, en) => chinese() ? zh : en;
   const unique = (items) => [...new Set(items.filter(Boolean))];
@@ -130,7 +130,7 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   function editor() {
     node("editor").hidden = !selected.size;
     node("selected").textContent = tr("已选 " + selected.size + " 项", selected.size + " selected");
-    for (const id of ["add", "remove", "cancel", "tag-input"]) node(id).disabled = saving;
+    for (const id of ["add", "remove", "chat-hide", "chat-show", "cancel", "tag-input"]) node(id).disabled = saving;
     const all = node("select-page");
     if (all) {
       all.checked = visible.length > 0 && visible.every((r) => selected.has(key(r)));
@@ -234,6 +234,9 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     node("tag-input").setAttribute("aria-label", tr("要更改的标签", "Tags to edit"));
     node("add").textContent = tr("添加标签", "Add tags");
     node("remove").textContent = tr("移除标签", "Remove tags");
+    node("chat-hide").textContent = tr("从聊天目录隐藏", "Hide from chat");
+    node("chat-show").textContent = tr("恢复到聊天目录", "Show in chat");
+    node("chat-hide").title = tr("添加 chat-hidden 标签：文本对话接口不再使用这些后端模型", "Adds the chat-hidden tag: the text-chat API stops using these backend models");
     node("cancel").textContent = tr("取消选择", "Deselect");
     node("prev").textContent = tr("上一页", "Previous");
     node("next").textContent = tr("下一页", "Next");
@@ -257,9 +260,9 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     }
     render();
   }
-  async function edit(mode) {
+  async function edit(mode, preset) {
     if (saving || !selected.size) return;
-    const tags = unique(node("tag-input").value.split(/[,，]/).map((v) => v.trim()));
+    const tags = preset || unique(node("tag-input").value.split(/[,，]/).map((v) => v.trim()));
     const status = node("edit-status");
     status.hidden = false;
     if (!tags.length) { status.textContent = tr("请先输入标签。", "Enter a tag first."); node("tag-input").focus(); return; }
@@ -273,6 +276,7 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       if (!res.ok) throw Error(res.data.error || "HTTP " + res.status);
       resetSelection();
       await load();
+      if (onTagsChanged) onTagsChanged();
       status.textContent = tr("已保存 " + models.length + " 个模型的标签更改。", "Saved tags for " + models.length + " models.");
     } catch (err) {
       status.textContent = tr("保存失败：", "Could not save: ") + err.message;
@@ -292,6 +296,8 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   node("cancel").addEventListener("click", () => { resetSelection(); renderRows(); });
   node("add").addEventListener("click", () => edit("add"));
   node("remove").addEventListener("click", () => edit("remove"));
+  node("chat-hide").addEventListener("click", () => edit("add", ["chat-hidden"]));
+  node("chat-show").addEventListener("click", () => edit("remove", ["chat-hidden"]));
   node("prev").addEventListener("click", () => { page--; resetSelection(); renderRows(); });
   node("next").addEventListener("click", () => { page++; resetSelection(); renderRows(); });
   return {load, render};

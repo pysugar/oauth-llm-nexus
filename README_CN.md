@@ -271,11 +271,17 @@ brew services restart oauth-llm-nexus
 | `GET /ui` | - | Gateway 控制台 UI（后端与模型、路由与矩阵、模型测试台、用量与成本、客户端接入、调用日志、模型目录） |
 | `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
 | `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
+| `GET /api/gateway/chat-catalog` | 管理 | 聊天目录规则，以及每个已发布文本对话模型是否列出、各后端路由被哪条规则剔除 |
+| `PUT /api/gateway/chat-catalog/rules` | 管理 | 设置 `disabled_providers` 和 `hide: [{pattern, provider?}]`（`*` 通配，默认隐藏 `*:free`），未提供的字段保持不变。模型目录标签 `chat-hidden` 隐藏单个后端模型。规则只作用于文本对话策略接口。 |
+| `DELETE /api/gateway/chat-catalog/rules` | 管理 | 恢复默认聊天目录规则 |
 | `GET /` | — | 跳转到 `/ui` 控制台 |
 | `POST /v1/chat/completions` | OpenAI | 聊天补全 |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | 用普通密钥、预算和公开模型名发起私有问答。仅调用 OpenAI 官方 Chat Completions 端点，强制 `store:false` 并拒绝重定向。 |
 | `POST /v1/responses` | OpenAI | Responses API（支持跨后端 `previous_response_id` 会话桥接） |
 | `GET /v1/models` | OpenAI | 列出模型 |
+| `GET /v1/models/chat` | Nexus | 列出调用方有权使用的流式文本对话模型，附默认 Provider 和路由策略。`?id=` 查询单个公开模型 ID。 |
+| `GET /v1/policies/text-chat/models` | Nexus | 列出该密钥可见的已发布文本对话模型，附首选 Provider 和路由策略。支持「完整聊天目录」授权和 `?id=` 查询，`hidden` 为聊天目录规则隐藏的数量。 |
+| `POST /v1/policies/text-chat/chat/completions` | OpenAI | 按配置的路由，对合格的已发布模型 ID 执行聊天补全，并执行聊天目录规则。 |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API（亦支持 `POST /v1/messages`） |
 | `GET /anthropic/v1/models` | Anthropic | 列出 Claude 模型 |
 | `POST /v1/publishers/google/models/{model}:generateContent` | Vertex AI | 透明代理到 Vertex `generateContent` |

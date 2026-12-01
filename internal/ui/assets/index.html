@@ -76,6 +76,14 @@
     </section>
 
     <section class="view" id="view-catalog" data-view-panel="catalog" hidden aria-labelledby="catalog-title">
+      <div class="card panel chat-catalog-panel" aria-labelledby="chat-catalog-title">
+        <div class="panel-head">
+          <h2 id="chat-catalog-title"></h2>
+          <span class="muted-count" id="chat-catalog-count" aria-live="polite"></span>
+        </div>
+        <p class="sub" id="chat-catalog-intro"></p>
+        <div id="chat-catalog-body"></div>
+      </div>
       <div class="card panel catalog-panel">
         <div class="panel-head">
           <h2 id="catalog-title"></h2>
@@ -94,6 +102,8 @@
           <datalist id="catalog-tag-options"></datalist>
           <button type="button" class="btn primary" id="catalog-add"></button>
           <button type="button" class="btn" id="catalog-remove"></button>
+          <button type="button" class="btn" id="catalog-chat-hide"></button>
+          <button type="button" class="btn" id="catalog-chat-show"></button>
           <button type="button" class="btn subtle" id="catalog-cancel"></button>
         </div>
         <p class="catalog-notice" id="catalog-edit-status" role="status" hidden></p>
@@ -367,6 +377,7 @@
   <datalist id="allModelOptions"></datalist>
   <div class="toast" id="toast" hidden></div>
   <script src="/ui/model-catalog.js"></script>
+  <script src="/ui/chat-catalog.js"></script>
   <script src="/ui/connect-guide.js"></script>
   <script src="/ui/app.js"></script>
 </body>

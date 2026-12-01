@@ -38,27 +38,60 @@ func (s *Server) supportsTextChat(candidate router.Candidate, today string) bool
 		(len(m.OutputModalities) == 0 || slices.Contains(m.OutputModalities, "text"))
 }
 
-func (s *Server) resolveTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string) (*router.Plan, *ir.GatewayError) {
+type chatRoute struct {
+	candidate router.Candidate
+	chatExclusion
+}
+
+// classifyTextChat resolves a published model for the caller and says, for every resolved route,
+// whether the text-chat policy keeps it. Listing and sending share this decision.
+func (s *Server) classifyTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView) (*router.Plan, []chatRoute, *ir.GatewayError) {
 	if ge := checkCallerModel(caller, model); ge != nil {
-		return nil, ge
+		return nil, nil, ge
 	}
 	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	plan, ge := s.Router.ResolvePublished(lookup, model)
 	if ge != nil {
-		return nil, ge
+		return nil, nil, ge
 	}
 	if ge = applyCallerPolicy(caller, plan); ge != nil {
-		return nil, ge
+		return nil, nil, ge
 	}
-	plan.Candidates = slices.DeleteFunc(plan.Candidates, func(candidate router.Candidate) bool {
+	routes := make([]chatRoute, 0, len(plan.Candidates))
+	for _, candidate := range plan.Candidates {
 		// An explicit binding can resolve before the provider inventory has been read.
 		if candidate.Source == "db" {
 			s.Registry.Catalog().EnsureFresh(lookup, candidate.Provider)
 		}
-		return !s.supportsTextChat(candidate, today)
-	})
+		route := chatRoute{candidate: candidate}
+		if !s.supportsTextChat(candidate, today) {
+			route.Reason = "capability"
+		} else {
+			route.chatExclusion = view.exclude(model, candidate)
+		}
+		routes = append(routes, route)
+	}
+	return plan, routes, nil
+}
+
+func (s *Server) resolveTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView) (*router.Plan, *ir.GatewayError) {
+	plan, routes, ge := s.classifyTextChat(ctx, model, caller, today, view)
+	if ge != nil {
+		return nil, ge
+	}
+	plan.Candidates = plan.Candidates[:0]
+	capable := false
+	for _, route := range routes {
+		capable = capable || route.Reason != "capability"
+		if route.Reason == "" {
+			plan.Candidates = append(plan.Candidates, route.candidate)
+		}
+	}
 	if len(plan.Candidates) == 0 {
+		if capable {
+			return nil, ir.NewError(http.StatusBadRequest, "chat_catalog_hidden", "a Nexus chat catalog rule hides every text-chat route of this model")
+		}
 		return nil, ir.NewError(http.StatusBadRequest, "text_chat_not_supported", "the published model has no permitted text-chat route")
 	}
 	return plan, nil

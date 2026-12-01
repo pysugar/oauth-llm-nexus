@@ -148,6 +148,18 @@ button, input, select {
 .catalog-table .catalog-secondary { display: block; color: var(--muted); margin-top: 3px; font-size: 12px; }
 .catalog-pager { justify-content: flex-end; margin-top: 12px; font-variant-numeric: tabular-nums; }
 .catalog-table button.tag { cursor: pointer; }
+
+/* Chat catalog rules */
+.chat-catalog-panel { margin-bottom: 16px; }
+.chat-catalog-panel h3 { margin: 16px 0 8px; font-size: 14px; }
+.chat-catalog-panel .form-actions { align-items: center; margin: 12px 0; }
+.chat-rules { display: grid; gap: 6px; justify-items: start; }
+.chat-rule { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; width: 100%; }
+.chat-rule input { flex: 1 1 200px; min-width: 0; }
+.chat-preview { margin-top: 8px; }
+.chat-preview summary { cursor: pointer; font-weight: 600; }
+.chat-preview ul { margin: 6px 0 0; padding-left: 18px; max-height: 320px; overflow-y: auto; }
+.chat-preview li { margin: 3px 0; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .catalog-table { min-width: 660px; }
   .catalog-panel { min-width: 0; }

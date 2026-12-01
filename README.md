@@ -271,14 +271,17 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /ui` | - | Gateway Console UI (Providers, Model Matrix, Model Test Bench, Connect) |
 | `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags |
 | `PATCH /api/gateway/model-catalog/tags` | Admin | Apply `add` and `remove` tag lists to `models: [{provider_id, id}]` atomically |
+| `GET /api/gateway/chat-catalog` | Admin | Chat catalog rules, and for each published text-chat model whether it is listed and which rule drops each route |
+| `PUT /api/gateway/chat-catalog/rules` | Admin | Set `disabled_providers` and `hide: [{pattern, provider?}]` (`*` wildcard; default hides `*:free`). A field left out is kept. The `chat-hidden` catalog tag hides one backend model. Only the text-chat policy uses these rules. |
+| `DELETE /api/gateway/chat-catalog/rules` | Admin | Restore the default chat catalog rules |
 | `GET /` | — | Redirect to the gateway console at `/ui` |
 | `POST /v1/chat/completions` | OpenAI | Chat completions |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | Resolve the public model with normal key and budget checks. Dispatch only to OpenAI's official Chat Completions URL, enforce `store:false` and reject redirects. |
 | `POST /v1/responses` | OpenAI | Responses API (with cross-backend `previous_response_id` bridge) |
 | `GET /v1/models` | OpenAI | List models |
 | `GET /v1/models/chat` | Nexus | List caller-authorized models for streamed text chat, with the default Provider and routing strategy. Use `?id=` to check one public model ID. |
-| `GET /v1/policies/text-chat/models` | Nexus | List published text-chat models visible to the key, with the primary Provider and routing strategy. Supports the Full Chat Catalog grant and `?id=` lookup. |
-| `POST /v1/policies/text-chat/chat/completions` | OpenAI | Run chat completions on an eligible published model ID using its configured route. |
+| `GET /v1/policies/text-chat/models` | Nexus | List published text-chat models visible to the key, with the primary Provider and routing strategy. Supports the Full Chat Catalog grant and `?id=` lookup. `hidden` counts models removed by chat catalog rules. |
+| `POST /v1/policies/text-chat/chat/completions` | OpenAI | Run chat completions on an eligible published model ID using its configured route, with chat catalog rules applied. |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API (also available at `POST /v1/messages`) |
 | `GET /anthropic/v1/models` | Anthropic | List available Claude models |
 | `POST /v1/publishers/google/models/{model}:generateContent` | Vertex AI | Transparent proxy to Vertex `generateContent` |

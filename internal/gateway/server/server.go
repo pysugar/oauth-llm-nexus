@@ -52,6 +52,7 @@ type Server struct {
 	// shape, so later Responses requests for them go through Chat translation at once.
 	respRefused sync.Map
 	masking     *maskState
+	chatRules   chatRulesStore
 
 	pricesMu sync.RWMutex
 	prices   map[string]modelmeta.Meta
@@ -286,7 +287,11 @@ func (s *Server) handleInference(
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
 	if r.Context().Value(textChatKey{}) == true {
-		plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly))
+		if view, err := s.chatCatalogView(r.Context()); err != nil {
+			ge = chatCatalogUnavailable()
+		} else {
+			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly), view)
+		}
 	} else {
 		ge = checkCallerModel(caller, irReq.Model)
 		if ge == nil {
