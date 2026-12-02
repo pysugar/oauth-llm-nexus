@@ -132,6 +132,7 @@ Open **Routing → OpenAI default reasoning effort** to set Luna, Terra, Sol, an
 | `NEXUS_MASKING` | off | `on` masks secrets/personal data before requests leave the gateway (also `PUT /api/gateway/masking`) |
 | `NEXUS_USAGE_RETENTION_DAYS` | `90` | Days of usage ledger to keep (`0` keeps everything) |
 | `NEXUS_REQUEST_LOGGING` | on | Default for the call log (request/response payloads in `request_logs`); `off` starts with it off. The console switch is saved and wins after a restart |
+| `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | Days of call log to keep; older records are deleted at startup and every 6 hours (`0` keeps everything) |
 | `NEXUS_MODELS_DEV` / `NEXUS_MODELS_DEV_URL` | on / `https://models.dev/api.json` | Model pricing & context catalogue (`off` disables network access) |
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | Fail over when a provider sends no first token in time (e.g. `20s`) |
 | `NEXUS_<ID>_CACHE_TTL` | - | `1h` for one-hour Anthropic prompt-cache marks on translated Claude requests |

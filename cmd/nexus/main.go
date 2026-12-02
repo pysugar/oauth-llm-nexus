@@ -55,6 +55,12 @@ func main() {
 		retentionDays = v
 	}
 	gatewayServer.EnableUsageLedger(time.Duration(retentionDays) * 24 * time.Hour)
+	// Call log with payloads (NEXUS_REQUEST_LOG_RETENTION_DAYS, default 7; 0 keeps everything).
+	logRetentionDays := 7
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("NEXUS_REQUEST_LOG_RETENTION_DAYS"))); err == nil && v >= 0 {
+		logRetentionDays = v
+	}
+	proxyMonitor.StartRetention(context.Background(), time.Duration(logRetentionDays)*24*time.Hour)
 
 	// Warm upstream model catalogs concurrently in the background so first-request routing has 0ms discovery overhead.
 	go func() {

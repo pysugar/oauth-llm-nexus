@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"context"
 	"log"
 	"os"
 	"strconv"
@@ -24,12 +25,17 @@ const (
 	MaxMemoryLogs = 100
 	// loggingConfigKey is the models.Config row that remembers the request logging switch.
 	loggingConfigKey = "request_logging"
+	// pruneInterval is how often expired request logs are deleted.
+	pruneInterval = 6 * time.Hour
+	// pruneBatch bounds each delete so a large first prune never holds the write lock for long.
+	pruneBatch = 500
 )
 
 // ProxyMonitor manages API request logging and statistics
 type ProxyMonitor struct {
-	db      *gorm.DB
-	enabled atomic.Bool
+	db        *gorm.DB
+	enabled   atomic.Bool
+	retention atomic.Int64 // time.Duration; 0 keeps every log
 
 	// In-memory cache for recent logs (thread-safe)
 	recentLogs []models.RequestLog
@@ -148,6 +154,59 @@ func (pm *ProxyMonitor) LogRequest(logEntry models.RequestLog) {
 			log.Printf("[Monitor] Failed to save log: %v", err)
 		}
 	}(logEntry)
+}
+
+// StartRetention deletes request logs older than retention now and then every six hours until
+// ctx ends. A retention of zero or less keeps every log.
+func (pm *ProxyMonitor) StartRetention(ctx context.Context, retention time.Duration) {
+	if retention <= 0 {
+		return
+	}
+	pm.retention.Store(int64(retention))
+	go func() {
+		pm.Prune(retention)
+		t := time.NewTicker(pruneInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pm.Prune(retention)
+			}
+		}
+	}()
+}
+
+// RetentionDays reports how many days of request logs are kept (0 = all of them).
+func (pm *ProxyMonitor) RetentionDays() int {
+	return int(time.Duration(pm.retention.Load()) / (24 * time.Hour))
+}
+
+// Prune deletes request logs older than retention, a batch at a time, and returns how many it
+// removed.
+func (pm *ProxyMonitor) Prune(retention time.Duration) (int64, error) {
+	if retention <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-retention).UnixMilli()
+	var total int64
+	for {
+		res := pm.db.Exec("DELETE FROM request_logs WHERE id IN (SELECT id FROM request_logs WHERE timestamp < ? LIMIT ?)", cutoff, pruneBatch)
+		if res.Error != nil {
+			log.Printf("[Monitor] Failed to prune request logs: %v", res.Error)
+			return total, res.Error
+		}
+		total += res.RowsAffected
+		if res.RowsAffected < pruneBatch {
+			break
+		}
+	}
+	if total > 0 {
+		log.Printf("[Monitor] Pruned %d request logs older than %s", total, retention)
+		pm.loadStatsFromDB()
+	}
+	return total, nil
 }
 
 // GetLogs returns recent request logs with optional time filter

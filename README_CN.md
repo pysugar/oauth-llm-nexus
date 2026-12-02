@@ -126,6 +126,7 @@ docker-compose up -d
 | `NEXUS_MASKING` | 关闭 | 设为 `on` 后在请求离开网关前脱敏密钥与个人信息（也可用 `PUT /api/gateway/masking`） |
 | `NEXUS_USAGE_RETENTION_DAYS` | `90` | 用量账本保留天数（`0` 为永久） |
 | `NEXUS_REQUEST_LOGGING` | 开启 | 调用日志（含请求/响应报文，存于 `request_logs`）的默认状态，`off` 为默认关闭；控制台里的开关会保存，重启后以它为准 |
+| `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | 调用日志保留天数，启动时及每 6 小时删除更早的记录（`0` 为永久） |
 | `NEXUS_MODELS_DEV` / `NEXUS_MODELS_DEV_URL` | 开启 / `https://models.dev/api.json` | 模型价格与上下文窗口数据源（`off` 关闭联网） |
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | 上游迟迟不出首个 token 时故障转移（如 `20s`） |
 | `NEXUS_<ID>_CACHE_TTL` | - | 设为 `1h` 时为翻译到 Claude 的请求使用一小时提示缓存 |

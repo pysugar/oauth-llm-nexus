@@ -131,6 +131,7 @@
       logging_off_hint: "请求记录已关闭：新的调用不会写入，下面是关闭前的记录。",
       no_logs: "暂无调用记录。",
       logs_more: "加载更多（已显示 {n} / {total}）",
+      logs_retention: "只保留最近 {n} 天，更早的记录会自动删除。",
       copied: "已复制到剪贴板",
       switched: "已切换主后端：{model} → {provider}",
       added_route: "已添加备选路由：{model} → {provider}",
@@ -297,6 +298,7 @@
       logging_off_hint: "Request logging is off: new calls are not recorded. The records below are from before.",
       no_logs: "No requests logged yet.",
       logs_more: "Load more ({n} of {total} shown)",
+      logs_retention: " Only the last {n} days are kept; older records are deleted automatically.",
       copied: "Copied to clipboard",
       switched: "Primary switched: {model} → {provider}",
       added_route: "Added backup route: {model} → {provider}",
@@ -393,6 +395,7 @@
       logs: [],
       logsPage: 0,
       logsTotal: 0,
+      logRetentionDays: 0,
       expandedLogs: {}
     },
     keys: {
@@ -686,7 +689,7 @@
     $("#guideTitle").textContent = t("guide_title");
     $("#guideSub").textContent = t("guide_sub");
     $("#lblGuideModel").textContent = t("guide_model");
-    $("#activitySub").textContent = t("activity_sub");
+    $("#activitySub").textContent = activitySubText();
     $("#keysTitle").textContent = t("keys_title");
     $("#keysSub").textContent = t("keys_sub");
     $("#lblKeyName").textContent = t("key_name");
@@ -2230,6 +2233,7 @@
     ]);
     if (statusRes.ok) {
       state.connect.loggingEnabled = !!statusRes.data.enabled;
+      state.connect.logRetentionDays = Number(statusRes.data.retention_days || 0);
     }
     if (logsRes.ok) {
       const rows = logsRes.data.logs || [];
@@ -2345,10 +2349,16 @@
     });
   }
 
+  function activitySubText() {
+    const days = state.connect.logRetentionDays;
+    return t("activity_sub") + (days > 0 ? t("logs_retention", { n: days }) : "");
+  }
+
   function renderActivityLogs() {
     const toggleBtn = $("#toggleLoggingBtn");
     const box = $("#activityLogsList");
     if (!box) return;
+    $("#activitySub").textContent = activitySubText();
     if (toggleBtn) {
       toggleBtn.textContent = state.connect.loggingEnabled ? t("disable_logging") : t("enable_logging");
       toggleBtn.className = "btn " + (state.connect.loggingEnabled ? "danger" : "primary");

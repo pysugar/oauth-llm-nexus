@@ -115,12 +115,14 @@ func ToggleLoggingHandler(pm *monitor.ProxyMonitor) http.HandlerFunc {
 	}
 }
 
-// GetLoggingStatusHandler returns the current logging status
+// GetLoggingStatusHandler returns the current logging status and how many days of logs are kept
+// (0 = all of them).
 func GetLoggingStatusHandler(pm *monitor.ProxyMonitor) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
-			"enabled": pm.IsEnabled(),
+			"enabled":        pm.IsEnabled(),
+			"retention_days": pm.RetentionDays(),
 		})
 	}
 }
