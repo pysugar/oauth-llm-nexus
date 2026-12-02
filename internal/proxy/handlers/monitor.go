@@ -103,7 +103,10 @@ func ToggleLoggingHandler(pm *monitor.ProxyMonitor) http.HandlerFunc {
 			return
 		}
 
-		pm.SetEnabled(req.Enabled)
+		if err := pm.SaveEnabled(req.Enabled); err != nil {
+			http.Error(w, "Failed to save logging switch: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{

@@ -2,6 +2,9 @@ package monitor
 
 import (
 	"log"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -9,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -18,6 +22,8 @@ const (
 	MaxResponseBodySize = 512 * 1024
 	// MaxMemoryLogs limits in-memory log cache
 	MaxMemoryLogs = 100
+	// loggingConfigKey is the models.Config row that remembers the request logging switch.
+	loggingConfigKey = "request_logging"
 )
 
 // ProxyMonitor manages API request logging and statistics
@@ -50,10 +56,39 @@ func NewProxyMonitor(db *gorm.DB) *ProxyMonitor {
 	// Load initial stats from DB
 	pm.loadStatsFromDB()
 
-	// Default to disabled
-	pm.enabled.Store(false)
+	pm.enabled.Store(pm.initialEnabled())
 
 	return pm
+}
+
+// initialEnabled decides the switch at startup: a saved choice wins, then NEXUS_REQUEST_LOGGING
+// (off/false/0/no turns logging off), and otherwise logging is on.
+func (pm *ProxyMonitor) initialEnabled() bool {
+	var rows []models.Config
+	if err := pm.db.Where("key = ?", loggingConfigKey).Limit(1).Find(&rows).Error; err != nil {
+		log.Printf("[Monitor] Failed to load logging switch: %v", err)
+	} else if len(rows) > 0 {
+		if v, err := strconv.ParseBool(strings.TrimSpace(rows[0].Value)); err == nil {
+			return v
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("NEXUS_REQUEST_LOGGING"))) {
+	case "off", "false", "0", "no":
+		return false
+	}
+	return true
+}
+
+// SaveEnabled sets the switch and saves it, so it survives a restart.
+func (pm *ProxyMonitor) SaveEnabled(enabled bool) error {
+	if err := pm.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&models.Config{Key: loggingConfigKey, Value: strconv.FormatBool(enabled)}).Error; err != nil {
+		return err
+	}
+	pm.SetEnabled(enabled)
+	return nil
 }
 
 // SetEnabled enables or disables request logging
