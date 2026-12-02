@@ -76,7 +76,11 @@
     </section>
 
     <section class="view" id="view-catalog" data-view-panel="catalog" hidden aria-labelledby="catalog-title">
-      <div class="card panel chat-catalog-panel" aria-labelledby="chat-catalog-title">
+      <div class="seg catalog-tabs" id="catalogTabs" role="tablist">
+        <button type="button" class="seg-btn on" role="tab" data-ctab="models" id="catalogTabModels"></button>
+        <button type="button" class="seg-btn" role="tab" data-ctab="rules" id="catalogTabRules"></button>
+      </div>
+      <div class="card panel chat-catalog-panel" id="catalogRulesPanel" hidden aria-labelledby="chat-catalog-title">
         <div class="panel-head">
           <h2 id="chat-catalog-title"></h2>
           <span class="muted-count" id="chat-catalog-count" aria-live="polite"></span>
@@ -84,40 +88,43 @@
         <p class="sub" id="chat-catalog-intro"></p>
         <div id="chat-catalog-body"></div>
       </div>
-      <div class="card panel catalog-panel">
-        <div class="panel-head">
-          <h2 id="catalog-title"></h2>
-          <span class="muted-count" id="catalog-count" aria-live="polite"></span>
-        </div>
-        <div class="catalog-search">
-          <input type="search" id="catalog-search">
-          <button type="button" class="btn subtle" id="catalog-reset"></button>
-        </div>
-        <div class="catalog-filters" id="catalog-filters"></div>
-        <div class="catalog-chips" id="catalog-tag-filters"></div>
-        <p class="catalog-notice" id="catalog-notice" role="status" hidden></p>
-        <div class="catalog-editor" id="catalog-editor" hidden>
-          <span id="catalog-selected"></span>
-          <input type="text" id="catalog-tag-input" maxlength="512" list="catalog-tag-options">
-          <datalist id="catalog-tag-options"></datalist>
-          <button type="button" class="btn primary" id="catalog-add"></button>
-          <button type="button" class="btn" id="catalog-remove"></button>
-          <button type="button" class="btn" id="catalog-chat-hide"></button>
-          <button type="button" class="btn" id="catalog-chat-show"></button>
-          <button type="button" class="btn subtle" id="catalog-cancel"></button>
-        </div>
-        <p class="catalog-notice" id="catalog-edit-status" role="status" hidden></p>
-        <div class="catalog-scroll">
-          <table class="catalog-table">
-            <thead id="catalog-head"></thead>
-            <tbody id="catalog-rows"></tbody>
-          </table>
-        </div>
-        <div class="empty-state" id="catalog-empty" hidden></div>
-        <div class="catalog-pager" id="catalog-pager" hidden>
-          <button type="button" class="btn sm" id="catalog-prev"></button>
-          <span id="catalog-page"></span>
-          <button type="button" class="btn sm" id="catalog-next"></button>
+      <div class="catalog-layout" id="catalogModelsPanel">
+        <aside class="card catalog-facets" id="catalog-facets"></aside>
+        <div class="card panel catalog-panel">
+          <div class="panel-head">
+            <h2 id="catalog-title"></h2>
+            <span class="muted-count" id="catalog-count" aria-live="polite"></span>
+          </div>
+          <div class="catalog-search">
+            <input type="search" id="catalog-search">
+            <label class="catalog-merge"><input type="checkbox" id="catalog-merge"> <span id="catalog-merge-label"></span></label>
+            <button type="button" class="btn subtle" id="catalog-reset"></button>
+          </div>
+          <div class="catalog-chips" id="catalog-tag-filters"></div>
+          <p class="catalog-notice" id="catalog-notice" role="status" hidden></p>
+          <div class="catalog-editor" id="catalog-editor" hidden>
+            <span id="catalog-selected"></span>
+            <input type="text" id="catalog-tag-input" maxlength="512" list="catalog-tag-options">
+            <datalist id="catalog-tag-options"></datalist>
+            <button type="button" class="btn primary" id="catalog-add"></button>
+            <button type="button" class="btn" id="catalog-remove"></button>
+            <button type="button" class="btn" id="catalog-chat-hide"></button>
+            <button type="button" class="btn" id="catalog-chat-show"></button>
+            <button type="button" class="btn subtle" id="catalog-cancel"></button>
+          </div>
+          <p class="catalog-notice" id="catalog-edit-status" role="status" hidden></p>
+          <div class="catalog-scroll">
+            <table class="catalog-table">
+              <thead id="catalog-head"></thead>
+              <tbody id="catalog-rows"></tbody>
+            </table>
+          </div>
+          <div class="empty-state" id="catalog-empty" hidden></div>
+          <div class="catalog-pager" id="catalog-pager" hidden>
+            <button type="button" class="btn sm" id="catalog-prev"></button>
+            <span id="catalog-page"></span>
+            <button type="button" class="btn sm" id="catalog-next"></button>
+          </div>
         </div>
       </div>
     </section>

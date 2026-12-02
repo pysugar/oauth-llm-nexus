@@ -201,6 +201,8 @@
       policy_failed: "修改策略失败",
       refreshed: "已刷新 {id} 模型目录（{n} 个）",
       cleared_cd: "已恢复，冷却中的后端和密钥重新参与路由",
+      catalog_tab_models: "全部模型",
+      catalog_tab_rules: "聊天目录规则",
       keys_title: "客户端密钥",
       btn_new_access: "+ 新建接入",
       new_access_rail: "新建接入…",
@@ -484,6 +486,8 @@
       policy_failed: "Changing the strategy failed",
       refreshed: "Refreshed {id} catalog ({n} models)",
       cleared_cd: "Cooldowns ended; those backends and keys are back in routing",
+      catalog_tab_models: "All models",
+      catalog_tab_rules: "Chat catalog rules",
       keys_title: "Client keys",
       btn_new_access: "+ New client",
       new_access_rail: "New client…",
@@ -598,6 +602,7 @@
     probeExpanded: {},
     routing: { selected: "", query: "", creating: false, showStale: false, advanced: false, addProvider: "", addModel: "" },
     familyEfforts: null,
+    catalogTab: "models", // "models" or "rules" (chat catalog rules)
     tester: {
       model: "",
       provider: "",
@@ -650,7 +655,9 @@
   const modelCatalog = window.createModelCatalog({
     el, apiJSON, kindLabel, modelDate, chinese: () => state.lang === "zh",
     openTester: (model, provider) => jumpToTester(model, provider, false, true),
-    onTagsChanged: () => chatCatalog.load()
+    onTagsChanged: () => chatCatalog.load(),
+    aliasNames: () => state.models.filter((m) => m.explicit).map((m) => m.client_model).sort(),
+    addToRoute: (alias, provider, model) => jumpToRoutingEditor(alias, provider, model)
   });
   let toastTimer = null;
 
@@ -920,6 +927,7 @@
     let sel = "";
     if (state.view === "routing" && !state.routing.creating) sel = state.routing.selected;
     if (state.view === "connect" && !state.keys.creating) sel = state.keys.selected;
+    if (state.view === "catalog" && state.catalogTab === "rules") sel = "rules";
     return "#" + state.view + (sel ? "/" + encodeURIComponent(sel) : "");
   }
 
@@ -933,6 +941,7 @@
         state.routing.selected = arg;
         state.routing.creating = false;
       }
+      if (viewName === "catalog") state.catalogTab = arg === "rules" ? "rules" : "models";
       if (viewName === "connect" && arg && arg !== state.keys.selected) {
         state.keys.selected = arg;
         state.keys.creating = false;
@@ -953,7 +962,7 @@
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
     if (viewName === "routing") renderRoutingView();
-    if (viewName === "catalog") { modelCatalog.load(); chatCatalog.load(); }
+    if (viewName === "catalog") { renderCatalogTabs(); modelCatalog.load(); chatCatalog.load(); }
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
       loadConnectData();
@@ -964,6 +973,19 @@
     if (viewName === "usage") {
       loadUsage();
     }
+  }
+
+  function renderCatalogTabs() {
+    const rules = state.catalogTab === "rules";
+    $("#catalogTabModels").textContent = t("catalog_tab_models");
+    $("#catalogTabRules").textContent = t("catalog_tab_rules");
+    document.querySelectorAll("#catalogTabs [data-ctab]").forEach((b) => {
+      const on = b.dataset.ctab === state.catalogTab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("#catalogRulesPanel").hidden = !rules;
+    $("#catalogModelsPanel").hidden = rules;
   }
 
   function formatUSD(v) {
@@ -1158,7 +1180,7 @@
   }
 
   function renderAll() {
-    if (state.view === "catalog") { modelCatalog.render(); chatCatalog.render(); }
+    if (state.view === "catalog") { renderCatalogTabs(); modelCatalog.render(); chatCatalog.render(); }
     renderProvidersRail();
     renderProviderDetail();
     renderRoutingView();
@@ -3697,6 +3719,14 @@
     $("#testChatProtocols").addEventListener("click", runModelTests);
     document.querySelectorAll("[data-single-proto]").forEach((btn) => {
       btn.addEventListener("click", () => runProtocolProbe(btn.dataset.singleProto));
+    });
+
+    $("#catalogTabs").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-ctab]");
+      if (!btn || btn.dataset.ctab === state.catalogTab) return;
+      state.catalogTab = btn.dataset.ctab;
+      if (state.view === "catalog") history.replaceState(null, "", viewHash());
+      renderCatalogTabs();
     });
 
     // Connect bindings

@@ -1,16 +1,20 @@
 "use strict";
 
-window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester, onTagsChanged}) {
+// Model catalog: facet filters on the left; one row per model (merged across backends by default)
+// with context, price, capabilities and lifecycle; a row opens a per-backend comparison.
+window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester, onTagsChanged, aliasNames, addToRoute}) {
   const node = (id) => document.getElementById("catalog-" + id);
   const tr = (zh, en) => chinese() ? zh : en;
   const unique = (items) => [...new Set(items.filter(Boolean))];
   const key = (row) => JSON.stringify([row.provider_id, row.id]);
-  const pageSize = 40;
+  const pageSize = 50;
   const selected = new Set();
-  const tagFilters = new Set();
-  const useFilters = new Set();
-  const defaults = {provider: "", kind: "", task: "", feature: "", pkm: "", selection: "", input: "", output: "", tag: "", backend: "ready", status: ""};
-  const filters = {...defaults};
+  const opened = new Set();
+  const openFacets = new Set(["quick", "kind", "feature", "provider", "backend"]);
+  const expandedFacets = new Set();
+  const defaults = () => ({backend: new Set(["ready"])});
+  let filters = defaults();
+  let quick = "", merge = true, sort = {col: "", dir: 1};
   let rows = [], stale = [], page = 0, loaded = false, saving = false, request = 0, loadError = "";
   let visible = [];
   const label = {
@@ -44,16 +48,25 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     index_passage_local: "本地段落索引", embed_query_local: "本地查询向量",
     rerank_passages: "本地段落重排", rerank_cloud_passages: "云端段落重排"
   };
-  const name = (id) => chinese() && Object.hasOwn(label, id) ? label[id] : id.replace(/[-_]/g, " ");
+  const name = (id) => chinese() && Object.hasOwn(label, id) ? label[id] : String(id).replace(/[-_]/g, " ");
+  // [facet, zh, en, match]: "any" keeps rows with one of the picked values, "all" rows with every one.
   const facets = [
-    ["task", "模型用途（可多选）", "Uses (match all)"], ["feature", "技术能力", "Capabilities"],
-    ["input", "输入模态", "Input"], ["output", "输出模态", "Output"],
-    ["pkm", "PKM 工作流任务", "PKM workflow"], ["selection", "PKM 选型策略", "PKM selection policy"],
-    ["provider", "后端", "Provider"], ["kind", "模型类型", "Type"], ["tag", "自定义标签", "Custom tags"],
-    ["backend", "后端状态", "Backend state"], ["status", "生命周期", "Lifecycle"]
+    ["kind", "类型", "Type", "any"], ["feature", "能力", "Capabilities", "all"],
+    ["input", "输入", "Input", "all"], ["output", "输出", "Output", "all"],
+    ["task", "用途", "Uses", "all"], ["provider", "后端", "Provider", "any"],
+    ["backend", "后端状态", "Backend state", "any"], ["status", "生命周期", "Lifecycle", "any"],
+    ["tag", "自定义标签", "Custom tags", "all"],
+    ["pkm", "PKM 工作流任务", "PKM workflow", "any"], ["selection", "PKM 选型策略", "PKM selection policy", "any"]
   ];
-  const tagPrefix = "tag:";
+  const facetCap = 8;
   const noTags = "untagged";
+  const quickViews = [
+    ["chat", "可聊天", "Chat", (r) => r.kind === "chat"],
+    ["free", "免费", "Free", (r) => !!r.price && r.price.input === 0 && r.price.output === 0],
+    ["local", "本地", "Local", (r) => r.provider_id === "ollama" && !/[:-]cloud$/.test(r.id)],
+    ["embedding", "向量", "Embeddings", (r) => r.kind === "embedding"],
+    ["rerank", "重排", "Rerank", (r) => r.kind === "rerank"]
+  ];
   const vals = (r, facet) => {
     switch (facet) {
       case "kind": return unique([r.kind, ...(r.operations || [])]);
@@ -66,150 +79,371 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       case "provider": return [r.provider_id];
       case "backend": return [r.backend_state];
       case "status": return [r.status];
-      case "tag": return (r.tags || []).map((tag) => tagPrefix + tag);
+      case "tag": return (r.tags || []).length ? r.tags : [noTags];
     }
+    return [];
   };
   const display = (facet, value) => {
     if (facet === "provider") return value;
     if (facet === "kind") return kindLabel(value);
-    if (facet === "tag") return value === noTags ? tr("尚未打标签", "Untagged") : value.slice(tagPrefix.length);
+    if (facet === "tag") return value === noTags ? tr("尚未打标签", "Untagged") : value;
     return name(value);
   };
-  function matches(r, words) {
-    for (const [facet] of facets) {
-      if (facet !== "tag" && filters[facet] && !vals(r, facet).includes(filters[facet])) return false;
-    }
-    if (filters.pkm && filters.selection && !(r.pkm_assignments || []).some((a) =>
-      a.selection === filters.selection && (a.tasks || []).includes(filters.pkm))) return false;
-    const uses = vals(r, "task");
-    for (const use of useFilters) if (!uses.includes(use)) return false;
-    const tags = r.tags || [];
-    for (const value of tagFilters) {
-      if (value === noTags ? tags.length : !tags.includes(value.slice(tagPrefix.length))) return false;
-    }
+
+  function facetMatches(r, facet, picked) {
+    if (!picked || !picked.size) return true;
+    const mode = facets.find((f) => f[0] === facet)[3];
+    const have = vals(r, facet);
+    return mode === "all" ? [...picked].every((v) => have.includes(v)) : [...picked].some((v) => have.includes(v));
+  }
+
+  function searchWords() {
+    return node("search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  function matchesSearch(r, words) {
     if (!words.length) return true;
-    const terms = unique([r.task, ...uses, ...vals(r, "feature"), ...vals(r, "pkm"), ...vals(r, "selection"),
+    const terms = unique([r.task, ...vals(r, "task"), ...vals(r, "feature"), ...vals(r, "pkm"), ...vals(r, "selection"),
       ...vals(r, "input"), ...vals(r, "output")]);
-    const haystack = [r.id, r.provider_id, r.provider_name, ...(r.aliases || []), ...tags,
+    const haystack = [r.id, r.canonical, r.provider_id, r.provider_name, ...(r.aliases || []), ...(r.tags || []),
       r.kind, kindLabel(r.kind), ...terms, ...terms.map(name)].join(" ").toLowerCase();
     return words.every((word) => haystack.includes(word));
   }
-  function options() {
-    for (const [facet, zh, en] of facets) {
-      const values = unique(rows.flatMap((r) => vals(r, facet)));
-      if (facet === "backend") values.push(...["ready", "cooldown", "disabled", "unavailable"].filter((v) => !values.includes(v)));
-      if (filters[facet] && !values.includes(filters[facet])) values.push(filters[facet]);
-      values.sort((a, b) => display(facet, a).localeCompare(display(facet, b), chinese() ? "zh-CN" : "en"));
-      if (facet === "tag") values.unshift(noTags);
-      const select = node("filter-" + facet);
-      select.previousElementSibling.textContent = tr(zh, en);
-      const placeholder = facet === "task" || facet === "tag" ? tr("添加筛选…", "Add filter…") : tr("全部", "All");
-      select.replaceChildren(el("option", {value: "", text: placeholder}),
-        ...values.map((v) => el("option", {value: v, text: display(facet, v)})));
-      select.value = filters[facet];
+
+  // matches applies every filter except the facet named in skip (used for that facet's counts).
+  function matches(r, words, skip) {
+    if (quick && !quickViews.find((q) => q[0] === quick)[3](r)) return false;
+    for (const [facet] of facets) {
+      if (facet !== skip && !facetMatches(r, facet, filters[facet])) return false;
     }
-    node("tag-options").replaceChildren(...unique(rows.flatMap((r) => r.tags || [])).sort().map((v) => el("option", {value: v})));
+    const pkm = filters.pkm, sel = filters.selection;
+    if (skip !== "pkm" && skip !== "selection" && pkm && pkm.size && sel && sel.size &&
+      !(r.pkm_assignments || []).some((a) => sel.has(a.selection) && (a.tasks || []).some((task) => pkm.has(task)))) return false;
+    return matchesSearch(r, words);
   }
-  function resetSelection() {
-    selected.clear();
-    node("tag-input").value = "";
-    node("edit-status").hidden = true;
+
+  function pickedCount() {
+    return Object.values(filters).reduce((n, set) => n + set.size, 0) + (quick ? 1 : 0);
   }
-  function filterChanged() {
-    page = 0;
-    resetSelection();
-    renderRows();
-  }
-  function addTagFilter(value) {
-    if (!value) return;
-    if (value === noTags) tagFilters.clear();
-    else tagFilters.delete(noTags);
-    tagFilters.add(value);
+
+  function toggleFilter(facet, value) {
+    const set = filters[facet] || (filters[facet] = new Set());
+    if (set.has(value)) set.delete(value);
+    else set.add(value);
     filterChanged();
   }
-  function editor() {
-    node("editor").hidden = !selected.size;
-    node("selected").textContent = tr("已选 " + selected.size + " 项", selected.size + " selected");
-    for (const id of ["add", "remove", "chat-hide", "chat-show", "cancel", "tag-input"]) node(id).disabled = saving;
-    const all = node("select-page");
-    if (all) {
-      all.checked = visible.length > 0 && visible.every((r) => selected.has(key(r)));
-      all.indeterminate = visible.some((r) => selected.has(key(r))) && !all.checked;
+
+  function renderFacets(words) {
+    const box = node("facets");
+    const section = (id, title, body, count) => el("details", {
+      class: "facet",
+      open: openFacets.has(id) || count ? "" : null,
+      onToggle: (ev) => { if (ev.target.open) openFacets.add(id); else openFacets.delete(id); }
+    }, el("summary", null, el("span", {text: title}), count ? el("span", {class: "facet-picked", text: String(count)}) : null), body);
+    const quickBody = el("div", {class: "pill-row facet-quick"}, quickViews.map(([id, zh, en]) => el("button", {
+      type: "button",
+      class: "toggle-pill" + (quick === id ? " on" : ""),
+      "aria-pressed": quick === id ? "true" : "false",
+      text: tr(zh, en),
+      onClick: () => { quick = quick === id ? "" : id; filterChanged(); }
+    })));
+    const parts = [
+      el("div", {class: "facets-head"},
+        el("h2", {text: tr("筛选", "Filters")}),
+        pickedCount() ? el("button", {type: "button", class: "btn sm subtle", text: tr("清除", "Clear"), onClick: resetFilters}) : null),
+      section("quick", tr("快捷视图", "Quick views"), quickBody, quick ? 1 : 0)
+    ];
+    const pkmParts = [];
+    for (const [facet, zh, en, mode] of facets) {
+      const counts = new Map();
+      for (const r of rows) {
+        if (!matches(r, words, facet)) continue;
+        for (const v of vals(r, facet)) if (v) counts.set(v, (counts.get(v) || 0) + 1);
+      }
+      const picked = filters[facet] || new Set();
+      for (const v of picked) if (!counts.has(v)) counts.set(v, 0);
+      let values = [...counts.keys()];
+      if (!values.length) continue;
+      values.sort((a, b) => (counts.get(b) - counts.get(a)) ||
+        display(facet, a).localeCompare(display(facet, b), chinese() ? "zh-CN" : "en"));
+      const more = values.length > facetCap && !expandedFacets.has(facet);
+      const shown = more ? values.filter((v, i) => i < facetCap || picked.has(v)) : values;
+      const body = el("div", {class: "facet-list"},
+        mode === "all" && values.length > 1 ? el("p", {class: "facet-hint", text: tr("多选时需同时满足", "Picked values must all match")}) : null,
+        shown.map((v) => {
+          const id = "facet-" + facet + "-" + v.replace(/[^A-Za-z0-9_-]/g, "_");
+          const box = el("input", {type: "checkbox", id});
+          box.checked = picked.has(v);
+          box.addEventListener("change", () => toggleFilter(facet, v));
+          return el("label", {class: "facet-item" + (counts.get(v) ? "" : " empty"), for: id},
+            box, el("span", {class: "facet-name", text: display(facet, v)}), el("span", {class: "facet-count", text: String(counts.get(v))}));
+        }),
+        values.length > facetCap ? el("button", {
+          type: "button",
+          class: "btn sm subtle facet-more",
+          text: expandedFacets.has(facet) ? tr("收起", "Show fewer") : tr("更多（" + (values.length - facetCap) + "）", "More (" + (values.length - facetCap) + ")"),
+          onClick: () => {
+            if (expandedFacets.has(facet)) expandedFacets.delete(facet);
+            else expandedFacets.add(facet);
+            renderFacets(searchWords());
+          }
+        }) : null);
+      const part = section(facet, tr(zh, en), body, picked.size);
+      if (facet === "pkm" || facet === "selection") pkmParts.push(part);
+      else parts.push(part);
     }
+    if (pkmParts.length) {
+      const picked = (filters.pkm ? filters.pkm.size : 0) + (filters.selection ? filters.selection.size : 0);
+      parts.push(section("pkm-group", "PKM", el("div", {class: "facet-nested"}, pkmParts), picked));
+    }
+    box.replaceChildren(...parts);
   }
-  function selectionBox(r) {
-    const id = key(r);
-    const box = el("input", {type: "checkbox", "aria-label": tr("选择 ", "Select ") + r.provider_id + " / " + r.id, disabled: saving});
-    box.checked = selected.has(id);
+
+  // Groups: one per model across backends when merging, else one per backend model.
+  function buildGroups(filtered) {
+    const groups = new Map();
+    for (const r of filtered) {
+      const k = merge ? "m:" + (r.canonical || r.id) : "r:" + key(r);
+      let g = groups.get(k);
+      if (!g) groups.set(k, g = {key: k, rows: []});
+      g.rows.push(r);
+    }
+    const out = [...groups.values()].map((g) => {
+      const rs = g.rows;
+      const ids = unique(rs.map((r) => r.id)).sort((a, b) => a.length - b.length || a.localeCompare(b));
+      const priced = rs.filter((r) => r.price).sort((a, b) => a.price.input - b.price.input || a.price.output - b.price.output);
+      return Object.assign(g, {
+        name: ids[0],
+        ids,
+        kind: rs[0].kind,
+        context: Math.max(0, ...rs.map((r) => r.context || 0)),
+        price: priced.length ? priced[0].price : null,
+        features: unique(rs.flatMap((r) => r.features || [])),
+        inputs: unique(rs.flatMap((r) => r.input_modalities || [])),
+        aliases: unique(rs.flatMap((r) => r.aliases || [])).sort(),
+        tags: unique(rs.flatMap((r) => r.tags || [])).sort(),
+        statuses: unique(rs.map((r) => r.status))
+      });
+    });
+    if (sort.col) {
+      const by = {
+        name: (g) => g.name.toLowerCase(),
+        backends: (g) => g.rows.length,
+        context: (g) => g.context || -1,
+        price: (g) => g.price ? g.price.input + g.price.output : Infinity
+      }[sort.col];
+      out.sort((a, b) => {
+        const x = by(a), y = by(b);
+        return (x < y ? -1 : x > y ? 1 : 0) * sort.dir || a.name.localeCompare(b.name);
+      });
+    }
+    return out;
+  }
+
+  function fmtContext(n) {
+    if (!n) return "—";
+    if (n >= 1000000) return +(n / 1000000).toFixed(1) + "M";
+    return Math.round(n / 1000) + "k";
+  }
+
+  function fmtUSD(v) {
+    if (v === 0) return "0";
+    if (v < 0.01) return String(+v.toPrecision(2));
+    return v < 10 ? v.toFixed(2) : String(+v.toFixed(1));
+  }
+
+  function fmtPrice(p) {
+    if (!p) return "—";
+    if (p.input === 0 && p.output === 0) return tr("免费", "Free");
+    return fmtUSD(p.input) + " / " + fmtUSD(p.output);
+  }
+
+  const stateDot = {ready: "ok", cooldown: "warn", disabled: "err", unavailable: "err"};
+
+  function backendChip(r) {
+    return el("span", {class: "tag backend-chip", title: r.provider_id + " · " + name(r.backend_state) + (r.id !== r.canonical ? " · " + r.id : "")},
+      el("i", {class: "dot " + (stateDot[r.backend_state] || "")}), r.provider_id);
+  }
+
+  function capIcons(features, inputs, kind) {
+    const caps = [];
+    if (features.includes("tool-use")) caps.push(["🛠", tr("工具调用", "Tool use")]);
+    if (inputs.includes("image")) caps.push(["👁", tr("图像输入", "Image input")]);
+    if (features.includes("reasoning")) caps.push(["🧠", tr("推理", "Reasoning")]);
+    if (inputs.includes("audio")) caps.push(["🎧", tr("音频输入", "Audio input")]);
+    const out = caps.map(([icon, text]) => el("span", {class: "cap-icon", title: text, "aria-label": text, text: icon}));
+    if (kind && kind !== "chat") out.unshift(el("span", {class: "tag", text: kindLabel(kind)}));
+    return out;
+  }
+
+  function groupSelected(g) {
+    return g.rows.every((r) => selected.has(key(r)));
+  }
+
+  function selectionBox(g) {
+    const box = el("input", {type: "checkbox", "aria-label": tr("选择 ", "Select ") + g.name, disabled: saving});
+    box.checked = groupSelected(g);
+    box.indeterminate = !box.checked && g.rows.some((r) => selected.has(key(r)));
     box.addEventListener("change", () => {
-      if (box.checked) selected.add(id);
-      else selected.delete(id);
+      for (const r of g.rows) {
+        if (box.checked) selected.add(key(r));
+        else selected.delete(key(r));
+      }
       editor();
     });
     return box;
   }
+
+  function lifecycleTags(statuses) {
+    return statuses.filter((s) => s && s !== "active").map((s) =>
+      el("span", {class: "tag" + (s === "scheduled" || s === "retired" ? " warn" : ""), text: name(s)}));
+  }
+
   function detailLine(title, values) {
-    return values.length ? el("span", null, el("b", {text: title + "　"}), values.join(" · ")) : null;
+    return values.length ? el("div", {class: "catalog-detail-line"}, el("b", {text: title}), el("span", {text: values.join(" · ")})) : null;
   }
-  function rowView(r) {
-    const aliases = r.aliases || [], tags = r.tags || [], uses = r.uses || [];
-    const assignments = (r.pkm_assignments || []).map((a) =>
-      [a.alias, a.selection && name(a.selection), ...(a.tasks || []).map(name)].filter(Boolean).join(" · "));
-    const details = el("details", {"data-key": key(r)}, el("summary", {class: "mono", text: r.id}),
-      el("div", {class: "catalog-detail"},
-        detailLine(tr("公共别名", "Aliases"), aliases),
-        detailLine(tr("用途依据", "Basis for uses"), uses.map((u) => name(u.id) + " (" + name(u.basis) + ")")),
-        detailLine(tr("技术能力", "Capabilities"), vals(r, "feature").map(name)),
+
+  function routePicker(g) {
+    const usable = g.rows.filter((r) => r.backend_state !== "disabled");
+    if (!usable.length) return null;
+    const backendSel = el("select", {"aria-label": tr("后端", "Backend")},
+      usable.map((r) => el("option", {value: key(r), text: r.provider_id + (r.id !== g.name ? " · " + r.id : "")})));
+    const names = aliasNames();
+    const aliasSel = el("select", {"aria-label": tr("别名", "Alias")},
+      el("option", {value: "", text: tr("新建别名…", "New alias…")}),
+      names.map((a) => el("option", {value: a, text: a})));
+    return el("div", {class: "route-picker"},
+      el("span", {class: "sub", text: tr("加入路由", "Add to routing")}),
+      usable.length > 1 ? backendSel : null,
+      el("span", {class: "sub", text: "→"}),
+      aliasSel,
+      el("button", {
+        type: "button",
+        class: "btn sm primary",
+        text: tr("前往", "Go"),
+        onClick: () => {
+          const r = usable.find((x) => key(x) === backendSel.value) || usable[0];
+          addToRoute(aliasSel.value, r.provider_id, r.id);
+        }
+      }));
+  }
+
+  function detailView(g) {
+    const head = [tr("后端", "Backend"), tr("上游模型名", "Upstream model"), tr("状态", "State"), tr("上下文", "Context"),
+      tr("输入/输出 $/M", "In/out $/M"), tr("标签", "Tags"), ""];
+    const backends = el("table", {class: "catalog-backends"},
+      el("thead", null, el("tr", null, head.map((h, i) => el("th", {scope: "col", class: i === 3 || i === 4 ? "num" : null, text: h})))),
+      el("tbody", null, g.rows.map((r) => el("tr", null,
+        el("td", null, backendChip(r)),
+        el("td", {class: "mono", text: r.id}),
+        el("td", null, el("span", {text: name(r.backend_state)}), lifecycleTags([r.status])),
+        el("td", {class: "num", text: fmtContext(r.context)}),
+        el("td", {class: "num", text: fmtPrice(r.price)}),
+        el("td", null, el("div", {class: "catalog-chips"}, (r.tags || []).map((tag) => el("span", {class: "tag accent", text: tag})))),
+        el("td", null, (r.test_profiles || []).length && r.backend_state === "ready" && r.status !== "retired"
+          ? el("button", {type: "button", class: "btn sm", text: tr("测试", "Test"), onClick: () => openTester(r.id, r.provider_id)}) : null)))));
+    const first = g.rows[0];
+    const uses = unique(g.rows.flatMap((r) => (r.uses || []).map((u) => name(u.id) + " (" + name(u.basis) + ")")));
+    const assignments = unique(g.rows.flatMap((r) => (r.pkm_assignments || []).map((a) =>
+      [a.alias, a.selection && name(a.selection), ...(a.tasks || []).map(name)].filter(Boolean).join(" · "))));
+    const card = g.rows.find((r) => r.profile_url);
+    const dated = g.rows.find((r) => r.released_on || r.listed_on || r.retires_on) || first;
+    return el("div", {class: "catalog-detail"},
+      el("div", {class: "catalog-detail-actions"}, routePicker(g)),
+      el("div", {class: "catalog-scroll"}, backends),
+      el("div", {class: "catalog-detail-grid"},
+        detailLine(tr("使用它的别名", "Aliases using it"), g.aliases),
+        detailLine(tr("用途依据", "Basis for uses"), uses),
+        detailLine(tr("技术能力", "Capabilities"), g.features.map(name)),
+        detailLine(tr("输入", "Input"), g.inputs.map(name)),
+        detailLine(tr("输出", "Output"), unique(g.rows.flatMap((r) => r.output_modalities || [])).map(name)),
         ...assignments.map((a) => detailLine(tr("PKM 工作流", "PKM workflow"), [a])),
-        r.task ? detailLine(tr("平台原始任务", "Provider task"), [r.task]) : null,
-        r.profile_url ? el("a", {href: r.profile_url, target: "_blank", rel: "noopener noreferrer", text: tr("官方模型说明", "Official model card")}) : null,
-        detailLine(tr("输入", "Input"), (r.input_modalities || []).map(name)),
-        detailLine(tr("输出", "Output"), (r.output_modalities || []).map(name)),
-        detailLine(tr("目录来源", "Entry source"), [{catalog: tr("后端目录", "Provider catalog"),
-          config: tr("后端预置", "Provider configuration"), route: tr("仅路由声明", "Route binding only")}[r.origin]]),
-        r.meta_source ? detailLine(tr("补充元数据", "Metadata"), [r.meta_source]) : null,
-        modelDate("released_on", r.released_on), modelDate("listed_on", r.listed_on), modelDate("retires_on", r.retires_on),
-        (r.test_profiles || []).length && r.backend_state === "ready" && r.status !== "retired"
-          ? el("button", {type: "button", class: "btn sm", text: tr("打开测试台", "Open test bench"), onClick: () => openTester(r.id, r.provider_id)}) : null));
-    const providerLabel = r.provider_name || r.provider_id;
-    return el("tr", null, el("td", null, selectionBox(r)), el("td", null, details,
-      el("small", {class: "catalog-secondary", text: [kindLabel(r.kind), ...aliases.slice(0, 2)].join(" · ")})),
-      el("td", null, el("span", {text: providerLabel}),
-        el("small", {class: "catalog-secondary", text: name(r.backend_state)})),
-      el("td", null, el("div", {class: "catalog-chips"}, uses.length ? uses.map((u) =>
-        el("span", {class: "tag", title: name(u.basis), text: name(u.id)}))
-        : el("span", {class: "muted-count", text: tr("待分类", "Unclassified")}))),
-      el("td", null, el("div", {class: "catalog-chips"}, tags.map((tag) => el("button", {type: "button", class: "tag accent", text: tag,
-        onClick: () => addTagFilter(tagPrefix + tag)})), el("button", {type: "button", class: "btn sm subtle", text: tr("编辑", "Edit"), disabled: saving,
-        "aria-label": tr("编辑标签 ", "Edit tags for ") + r.id, onClick: () => {
-          resetSelection(); selected.add(key(r)); renderRows(); node("tag-input").focus();
-        }}))),
-      el("td", null, el("span", {class: "tag" + (r.status === "scheduled" ? " warn" : ""), text: name(r.status)})));
+        detailLine(tr("平台原始任务", "Provider task"), unique(g.rows.map((r) => r.task))),
+        detailLine(tr("最大输出", "Max output"), unique(g.rows.map((r) => r.max_output ? fmtContext(r.max_output) : ""))),
+        detailLine(tr("目录来源", "Entry source"), unique(g.rows.map((r) => ({catalog: tr("后端目录", "Provider catalog"),
+          config: tr("后端预置", "Provider configuration"), route: tr("仅路由声明", "Route binding only")})[r.origin]))),
+        detailLine(tr("补充元数据", "Metadata"), unique(g.rows.map((r) => r.meta_source))),
+        el("div", {class: "catalog-detail-line"}, modelDate("released_on", dated.released_on), modelDate("listed_on", dated.listed_on),
+          modelDate("retires_on", dated.retires_on)),
+        card ? el("a", {href: card.profile_url, target: "_blank", rel: "noopener noreferrer", text: tr("官方模型说明", "Official model card")}) : null));
   }
+
+  function rowView(g) {
+    const isOpen = opened.has(g.key);
+    const toggle = () => {
+      if (opened.has(g.key)) opened.delete(g.key);
+      else opened.add(g.key);
+      renderRows();
+    };
+    const sub = [...g.aliases.slice(0, 3), g.aliases.length > 3 ? "+" + (g.aliases.length - 3) : ""].filter(Boolean).join(" · ");
+    const main = el("tr", {class: "catalog-row" + (isOpen ? " open" : "")},
+      el("td", null, selectionBox(g)),
+      el("td", null,
+        el("button", {type: "button", class: "catalog-name mono", "aria-expanded": isOpen ? "true" : "false", onClick: toggle},
+          el("span", {class: "caret", text: isOpen ? "▾" : "▸"}), g.name),
+        sub ? el("small", {class: "catalog-secondary mono", text: sub}) : null,
+        g.tags.length ? el("div", {class: "catalog-chips"}, g.tags.map((tag) => el("button", {type: "button", class: "tag accent", text: tag,
+          title: tr("按此标签筛选", "Filter by this tag"), onClick: () => { (filters.tag || (filters.tag = new Set())).add(tag); filterChanged(); }}))) : null),
+      el("td", null, el("div", {class: "catalog-chips"}, g.rows.map(backendChip))),
+      el("td", {class: "num", text: fmtContext(g.context)}),
+      el("td", {class: "num", text: fmtPrice(g.price), title: g.rows.length > 1 && g.price ? tr("各后端中最低价", "Lowest among backends") : null}),
+      el("td", null, el("div", {class: "catalog-caps"}, capIcons(g.features, g.inputs, g.kind))),
+      el("td", null, lifecycleTags(g.statuses)));
+    if (!isOpen) return [main];
+    return [main, el("tr", {class: "catalog-detail-row"}, el("td", {colspan: "7"}, detailView(g)))];
+  }
+
+  function headCell(col, text, numeric) {
+    if (!col) return el("th", {scope: "col", text, class: numeric ? "num" : null});
+    const on = sort.col === col;
+    return el("th", {scope: "col", class: numeric ? "num" : null, "aria-sort": on ? (sort.dir > 0 ? "ascending" : "descending") : null},
+      el("button", {
+        type: "button",
+        class: "sort-btn" + (on ? " on" : ""),
+        onClick: () => {
+          if (sort.col !== col) sort = {col, dir: col === "context" ? -1 : 1};
+          else if (sort.dir === (col === "context" ? -1 : 1)) sort.dir = -sort.dir;
+          else sort = {col: "", dir: 1};
+          page = 0;
+          renderRows();
+        }
+      }, text, el("span", {class: "sort-mark", text: on ? (sort.dir > 0 ? " ↑" : " ↓") : ""})));
+  }
+
   function renderRows() {
-    const words = node("search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchWords();
     const filtered = rows.filter((r) => matches(r, words));
-    const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    const groups = buildGroups(filtered);
+    const pages = Math.max(1, Math.ceil(groups.length / pageSize));
     page = Math.min(page, pages - 1);
-    visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
-    node("count").textContent = loaded ? tr(filtered.length + " / " + rows.length + " 个后端模型", filtered.length + " / " + rows.length + " backend models") : "";
-    const opened = new Set([...node("rows").querySelectorAll("details[open]")].map((d) => d.dataset.key));
-    node("rows").replaceChildren(...visible.map(rowView));
-    node("rows").querySelectorAll("details").forEach((d) => { d.open = opened.has(d.dataset.key); });
+    visible = groups.slice(page * pageSize, (page + 1) * pageSize);
+    node("count").textContent = !loaded ? "" : merge
+      ? tr(groups.length + " 个模型 · " + filtered.length + " / " + rows.length + " 个后端模型", groups.length + " models · " + filtered.length + " / " + rows.length + " backend models")
+      : tr(filtered.length + " / " + rows.length + " 个后端模型", filtered.length + " / " + rows.length + " backend models");
+    node("rows").replaceChildren(...visible.flatMap(rowView));
+    const pageRows = visible.flatMap((g) => g.rows);
     const selectAll = el("input", {type: "checkbox", id: "catalog-select-page", disabled: saving || !visible.length,
       "aria-label": tr("选择本页模型", "Select this page"), onChange: (e) => {
-        for (const r of visible) { if (e.target.checked) selected.add(key(r)); else selected.delete(key(r)); }
+        for (const r of pageRows) { if (e.target.checked) selected.add(key(r)); else selected.delete(key(r)); }
         renderRows();
       }});
     node("head").replaceChildren(el("tr", null, el("th", {scope: "col"}, selectAll),
-      ...[tr("模型 / 别名", "Model / aliases"), tr("后端", "Provider"), tr("用途", "Uses"), tr("自定义标签", "Custom tags"),
-        tr("生命周期", "Lifecycle")].map((v) => el("th", {scope: "col", text: v}))));
+      headCell("name", tr("模型 / 别名", "Model / aliases")),
+      headCell("backends", tr("后端", "Backends")),
+      headCell("context", tr("上下文", "Context"), true),
+      headCell("price", tr("输入/输出 $/M", "In/out $/M"), true),
+      headCell("", tr("能力", "Capabilities")),
+      headCell("", tr("生命周期", "Lifecycle"))));
     const chips = [];
-    for (const [facet, values] of [["task", useFilters], ["tag", tagFilters]]) {
-      for (const value of values) {
-        const text = display(facet, value);
+    if (quick) {
+      const q = quickViews.find((v) => v[0] === quick);
+      chips.push(el("button", {type: "button", class: "btn sm", text: tr(q[1], q[2]) + " ×", onClick: () => { quick = ""; filterChanged(); }}));
+    }
+    for (const [facet, zh, en] of facets) {
+      for (const value of filters[facet] || []) {
+        const text = tr(zh, en) + colon() + display(facet, value);
         chips.push(el("button", {type: "button", class: "btn sm", text: text + " ×",
-          "aria-label": tr("取消筛选 ", "Remove filter ") + text, onClick: () => { values.delete(value); filterChanged(); }}));
+          "aria-label": tr("取消筛选 ", "Remove filter ") + text, onClick: () => toggleFilter(facet, value)}));
       }
     }
     node("tag-filters").replaceChildren(...chips);
@@ -223,13 +457,51 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     const notice = loadError || (stale.length ? tr("以下后端上次同步失败，显示最近目录或预置：", "Last sync failed; showing cached or configured entries for ") + stale.join(", ") : "");
     node("notice").textContent = notice;
     node("notice").hidden = !notice;
+    renderFacets(words);
     editor();
   }
+
+  const colon = () => chinese() ? "：" : ": ";
+
+  function resetSelection() {
+    selected.clear();
+    node("tag-input").value = "";
+    node("edit-status").hidden = true;
+  }
+
+  function filterChanged() {
+    page = 0;
+    resetSelection();
+    renderRows();
+  }
+
+  function resetFilters() {
+    filters = defaults();
+    quick = "";
+    node("search").value = "";
+    resetSelection();
+    page = 0;
+    renderRows();
+  }
+
+  function editor() {
+    node("editor").hidden = !selected.size;
+    node("selected").textContent = tr("已选 " + selected.size + " 个后端模型", selected.size + " backend models selected");
+    for (const id of ["add", "remove", "chat-hide", "chat-show", "cancel", "tag-input"]) node(id).disabled = saving;
+    const all = node("select-page");
+    if (all) {
+      const pageRows = visible.flatMap((g) => g.rows);
+      all.checked = pageRows.length > 0 && pageRows.every((r) => selected.has(key(r)));
+      all.indeterminate = pageRows.some((r) => selected.has(key(r))) && !all.checked;
+    }
+  }
+
   function render() {
-    node("title").textContent = tr("模型目录", "Model catalog");
-    node("search").placeholder = tr("搜索模型 ID、公共别名、用途或标签", "Search model ID, alias, use or tag");
+    node("title").textContent = tr("全部模型", "All models");
+    node("search").placeholder = tr("搜索模型、别名、用途或标签", "Search models, aliases, uses or tags");
     node("search").setAttribute("aria-label", node("search").placeholder);
-    node("reset").textContent = tr("重置筛选", "Reset filters");
+    node("merge-label").textContent = tr("按模型合并", "Merge by model");
+    node("reset").textContent = tr("重置", "Reset");
     node("tag-input").placeholder = tr("输入标签，多个用逗号分隔", "Enter tags separated by commas");
     node("tag-input").setAttribute("aria-label", tr("要更改的标签", "Tags to edit"));
     node("add").textContent = tr("添加标签", "Add tags");
@@ -240,9 +512,10 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     node("cancel").textContent = tr("取消选择", "Deselect");
     node("prev").textContent = tr("上一页", "Previous");
     node("next").textContent = tr("下一页", "Next");
-    options();
+    node("tag-options").replaceChildren(...unique(rows.flatMap((r) => r.tags || [])).sort().map((v) => el("option", {value: v})));
     renderRows();
   }
+
   async function load() {
     const seq = ++request;
     try {
@@ -260,6 +533,7 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     }
     render();
   }
+
   async function edit(mode, preset) {
     if (saving || !selected.size) return;
     const tags = preset || unique(node("tag-input").value.split(/[,，]/).map((v) => v.trim()));
@@ -277,28 +551,22 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
       resetSelection();
       await load();
       if (onTagsChanged) onTagsChanged();
-      status.textContent = tr("已保存 " + models.length + " 个模型的标签更改。", "Saved tags for " + models.length + " models.");
+      status.textContent = tr("已保存 " + models.length + " 个后端模型的标签更改。", "Saved tags for " + models.length + " backend models.");
     } catch (err) {
       status.textContent = tr("保存失败：", "Could not save: ") + err.message;
     } finally { saving = false; status.hidden = false; renderRows(); }
   }
-  for (const [facet] of facets) {
-    const id = "catalog-filter-" + facet;
-    const select = el("select", {id, onChange: (e) => {
-      if (facet === "tag") { addTagFilter(e.target.value); e.target.value = ""; }
-      else if (facet === "task") { if (e.target.value) useFilters.add(e.target.value); e.target.value = ""; filterChanged(); }
-      else { filters[facet] = e.target.value; filterChanged(); }
-    }});
-    node("filters").append(el("div", {class: "field"}, el("label", {for: id}), select));
-  }
+
+  node("merge").checked = merge;
+  node("merge").addEventListener("change", (e) => { merge = e.target.checked; opened.clear(); page = 0; renderRows(); });
   node("search").addEventListener("input", filterChanged);
-  node("reset").addEventListener("click", () => { Object.assign(filters, defaults); node("search").value = ""; tagFilters.clear(); useFilters.clear(); resetSelection(); page = 0; render(); });
+  node("reset").addEventListener("click", resetFilters);
   node("cancel").addEventListener("click", () => { resetSelection(); renderRows(); });
   node("add").addEventListener("click", () => edit("add"));
   node("remove").addEventListener("click", () => edit("remove"));
   node("chat-hide").addEventListener("click", () => edit("add", ["chat-hidden"]));
   node("chat-show").addEventListener("click", () => edit("remove", ["chat-hidden"]));
-  node("prev").addEventListener("click", () => { page--; resetSelection(); renderRows(); });
-  node("next").addEventListener("click", () => { page++; resetSelection(); renderRows(); });
+  node("prev").addEventListener("click", () => { page--; renderRows(); });
+  node("next").addEventListener("click", () => { page++; renderRows(); });
   return {load, render};
 };
