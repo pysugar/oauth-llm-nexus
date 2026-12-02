@@ -26,13 +26,14 @@
       usage_empty: "所选时间段内没有记录",
       usage_unpriced: "未定价",
       sync: "同步状态",
-      clear_all_cd: "清除全部冷却",
+      clear_all_cd: "恢复冷却中的后端（{n}）",
+      clear_cd_hint: "出错的后端和密钥会被暂时跳过（冷却）。点此让它们立即重新参与路由；密钥过期、余额不足等问题需先修复，否则下次调用会再次冷却。",
       providers_title: "可用后端",
       ready_count: "{n}/{total} 个后端可用",
       ready_stats: "{n}/{total} 可用 · {req} 次 · {tok} tok",
       free_only_hint: "OpenRouter 已默认开启仅免费模型过滤（free_only）。",
       refresh_models: "刷新模型",
-      clear_cd: "清除冷却",
+      clear_cd: "立即恢复",
       endpoints: "接入端点",
       protocols: "原生协议",
       keys: "凭据状态",
@@ -135,7 +136,7 @@
       added_route: "已添加备选路由：{model} → {provider}",
       removed_route: "已移除路由项",
       refreshed: "已刷新 {id} 模型目录（{n} 个）",
-      cleared_cd: "已清除冷却状态",
+      cleared_cd: "已恢复，冷却中的后端和密钥重新参与路由",
       keys_title: "客户端密钥",
       keys_sub: "为不同调用方（知识库应用、编码 Agent、局域网设备）签发独立密钥，可限定可用的后端与模型。未选择即不限制。",
       key_name: "名称",
@@ -191,13 +192,14 @@
       usage_empty: "No records in this range",
       usage_unpriced: "unpriced",
       sync: "Sync",
-      clear_all_cd: "Clear Cooldowns",
+      clear_all_cd: "End cooldowns ({n})",
+      clear_cd_hint: "Backends and keys that fail are skipped for a while (cooldown). This puts them back into routing now; fix expired keys or exhausted credit first, or the next call cools them down again.",
       providers_title: "Backends",
       ready_count: "{n}/{total} ready",
       ready_stats: "{n}/{total} ready · {req} req · {tok} tok",
       free_only_hint: "OpenRouter defaults to free models only (free_only).",
       refresh_models: "Refresh Models",
-      clear_cd: "Clear Cooldown",
+      clear_cd: "End cooldown",
       endpoints: "Endpoints",
       protocols: "Native Protocols",
       keys: "Credentials",
@@ -300,7 +302,7 @@
       added_route: "Added backup route: {model} → {provider}",
       removed_route: "Route deleted",
       refreshed: "Refreshed {id} catalog ({n} models)",
-      cleared_cd: "Cleared cooldowns",
+      cleared_cd: "Cooldowns ended; those backends and keys are back in routing",
       keys_title: "Client Keys",
       keys_sub: "Issue a separate key per caller (PKM app, coding agents, LAN devices) and optionally restrict which backends and models it may reach. Nothing selected = unrestricted.",
       key_name: "Name",
@@ -643,7 +645,6 @@
       btn.textContent = navMap[btn.dataset.view] || btn.dataset.view;
     });
     $("#syncBtnLabel").textContent = t("sync");
-    $("#clearAllCooldownsBtn").textContent = "🧹 " + t("clear_all_cd");
     $("#langToggleBtn").textContent = state.lang === "zh" ? "中 / EN" : "EN / 中";
 
     $("#providersRailTitle").textContent = t("providers_title");
@@ -850,7 +851,8 @@
   function renderGlobalStatus() {
     const total = state.providers.length;
     const ready = state.providers.filter((p) => p.available && !(p.cooldown && p.cooldown.cooling_down)).length;
-    const cooling = state.providers.some((p) => (p.cooldown && p.cooldown.cooling_down) || hasCoolingKey(p));
+    const coolingCount = state.providers.filter((p) => (p.cooldown && p.cooldown.cooling_down) || hasCoolingKey(p)).length;
+    const cooling = coolingCount > 0;
     const dot = $("#globalStatusPill .dot");
     if (dot) {
       dot.className = "dot " + (ready > 0 ? (cooling ? "warn" : "ok") : "err");
@@ -867,7 +869,10 @@
     } else {
       $("#globalStatusText").textContent = t("ready_count", { n: ready, total });
     }
-    $("#clearAllCooldownsBtn").hidden = !cooling;
+    const clearBtn = $("#clearAllCooldownsBtn");
+    clearBtn.hidden = !cooling;
+    clearBtn.textContent = t("clear_all_cd", { n: coolingCount });
+    clearBtn.title = t("clear_cd_hint");
   }
 
   function populateProviderSelects() {
@@ -1142,7 +1147,8 @@
       headerActions.push(el("button", {
         type: "button",
         class: "btn warn",
-        text: "🧹 " + t("clear_cd"),
+        text: t("clear_cd"),
+        title: t("clear_cd_hint"),
         onClick: () => clearCooldown(p.id)
       }));
     }
