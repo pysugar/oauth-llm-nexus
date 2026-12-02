@@ -253,6 +253,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Get("/gateway/keys", gatewayServer.HandleListClientKeys)
 		r.Post("/gateway/keys", gatewayServer.HandleCreateClientKey)
 		r.Patch("/gateway/keys/{id}", gatewayServer.HandleUpdateClientKey)
+		r.Post("/gateway/keys/{id}/rotate", gatewayServer.HandleRotateClientKey)
 		r.Delete("/gateway/keys/{id}", gatewayServer.HandleDeleteClientKey)
 
 		// Request Monitor

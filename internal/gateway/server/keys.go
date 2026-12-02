@@ -27,6 +27,79 @@ type adminClientKeyDTO struct {
 	CreatedAt        string             `json:"created_at,omitempty"`
 	LastUsedAt       string             `json:"last_used_at,omitempty"`
 	Stats            *KeyMetricSnapshot `json:"stats,omitempty"`
+	Usage            *keyUsage          `json:"usage,omitempty"`
+}
+
+// keyUsage is a client key's traffic over the last seven days, read from the usage ledger so it
+// survives restarts (Stats are in-memory counters since the process started).
+type keyUsage struct {
+	Calls  int64 `json:"calls_7d"`
+	Errors int64 `json:"errors_7d"`
+	Tokens int64 `json:"tokens_7d"`
+	lastTS int64
+}
+
+const keyUsageWindow = 7 * 24 * time.Hour
+
+// recentKeyUsage groups the last seven days of ledger rows by caller name.
+func (s *Server) recentKeyUsage(now time.Time) map[string]*keyUsage {
+	out := map[string]*keyUsage{}
+	if s.DB == nil || !s.DB.Migrator().HasTable(&models.UsageRecord{}) {
+		return out
+	}
+	if s.Ledger != nil {
+		s.Ledger.Flush()
+	}
+	var rows []struct {
+		CallerName string
+		Calls      int64
+		Errors     int64
+		Tokens     int64
+		LastTS     int64
+	}
+	s.DB.Model(&models.UsageRecord{}).
+		Select(`caller_name, COUNT(*) AS calls, SUM(CASE WHEN status >= 400 OR error != '' THEN 1 ELSE 0 END) AS errors,
+			SUM(input_tokens + output_tokens) AS tokens, MAX(ts) AS last_ts`).
+		Where("ts >= ? AND caller_name != ''", now.Add(-keyUsageWindow).UnixMilli()).
+		Group("caller_name").Scan(&rows)
+	for _, r := range rows {
+		out[r.CallerName] = &keyUsage{Calls: r.Calls, Errors: r.Errors, Tokens: r.Tokens, lastTS: r.LastTS}
+	}
+	return out
+}
+
+// lastLedgerCall returns when caller last appears anywhere in the ledger (zero if never).
+func (s *Server) lastLedgerCall(caller string) time.Time {
+	if s.DB == nil || !s.DB.Migrator().HasTable(&models.UsageRecord{}) {
+		return time.Time{}
+	}
+	var rec models.UsageRecord
+	if err := s.DB.Select("ts").Where("caller_name = ?", caller).Order("ts DESC").Limit(1).Find(&rec).Error; err != nil || rec.TS == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(rec.TS)
+}
+
+// withUsage attaches seven-day ledger usage to dto and fills last_used_at from the ledger when
+// the key row has none (the legacy key has no row; last_used_at writes are also throttled).
+func (s *Server) withUsage(dto adminClientKeyDTO, all map[string]*keyUsage) adminClientKeyDTO {
+	u := all[dto.Name]
+	if u == nil {
+		u = &keyUsage{}
+	}
+	dto.Usage = u
+	var last time.Time
+	if u.lastTS > 0 {
+		last = time.UnixMilli(u.lastTS)
+	} else if dto.LastUsedAt == "" {
+		last = s.lastLedgerCall(dto.Name)
+	}
+	if !last.IsZero() {
+		if prev, err := time.Parse(time.RFC3339, dto.LastUsedAt); err != nil || last.After(prev) {
+			dto.LastUsedAt = last.UTC().Format(time.RFC3339)
+		}
+	}
+	return dto
 }
 
 // clientKeyRequest is the body of POST and PATCH /api/gateway/keys. On PATCH, omitted (or null)
@@ -82,18 +155,19 @@ func isLegacyKeyRef(ref string) bool {
 }
 
 // HandleListClientKeys serves GET /api/gateway/keys: every client key (masked, never the secret)
-// plus the read-only legacy key, each with in-memory request/token counters.
+// plus the read-only legacy key, each with in-memory counters and seven days of ledger usage.
 func (s *Server) HandleListClientKeys(w http.ResponseWriter, _ *http.Request) {
 	out := make([]adminClientKeyDTO, 0)
+	usageByCaller := s.recentKeyUsage(time.Now())
 	if legacy := db.GetAPIKey(s.DB); legacy != "" {
-		out = append(out, adminClientKeyDTO{
+		out = append(out, s.withUsage(adminClientKeyDTO{
 			Name:             clientkey.LegacyName,
 			MaskedKey:        clientkey.Mask(legacy),
 			Legacy:           true,
 			AllowedProviders: []string{},
 			AllowedModels:    []string{},
 			Stats:            s.Metrics.KeySnapshot(clientkey.LegacyName),
-		})
+		}, usageByCaller))
 	}
 	rows, err := clientkey.List(s.DB)
 	if err != nil {
@@ -101,7 +175,7 @@ func (s *Server) HandleListClientKeys(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	for _, row := range rows {
-		out = append(out, s.clientKeyDTO(row))
+		out = append(out, s.withUsage(s.clientKeyDTO(row), usageByCaller))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"keys": out})
 }
@@ -191,6 +265,32 @@ func (s *Server) HandleUpdateClientKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.clientKeyDTO(*updated))
 }
 
+// HandleRotateClientKey serves POST /api/gateway/keys/{id}/rotate: issue a new secret for the key
+// while keeping its name, permissions and history. The old secret stops working at once and the
+// new one is returned only in this response.
+func (s *Server) HandleRotateClientKey(w http.ResponseWriter, r *http.Request) {
+	ref := chi.URLParam(r, "id")
+	if isLegacyKeyRef(ref) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rotate the legacy key via /api/config/apikey/regenerate"})
+		return
+	}
+	row, err := clientkey.Get(s.DB, ref)
+	if err != nil {
+		writeClientKeyLookupError(w, err)
+		return
+	}
+	updated, plaintext, err := clientkey.Rotate(s.DB, row.ID)
+	if err != nil {
+		writeClientKeyLookupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key":     s.clientKeyDTO(*updated),
+		"api_key": plaintext,
+		"note":    "the previous key no longer works; store this one now, it cannot be shown again",
+	})
+}
+
 // HandleDeleteClientKey serves DELETE /api/gateway/keys/{id}; the key stops working immediately.
 func (s *Server) HandleDeleteClientKey(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "id")
@@ -206,6 +306,10 @@ func (s *Server) HandleDeleteClientKey(w http.ResponseWriter, r *http.Request) {
 	if err := clientkey.Delete(s.DB, row.ID); err != nil {
 		writeClientKeyLookupError(w, err)
 		return
+	}
+	// A later key that reuses the name must not inherit this key's spend caps.
+	if res := s.DB.Where("subject = ?", "caller:"+row.Name).Delete(&models.SpendCap{}); res.Error == nil && res.RowsAffected > 0 {
+		s.loadCaps()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": row.Name, "id": row.ID})
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
@@ -326,5 +327,106 @@ func TestClientKeysAdminAPIEndToEnd(t *testing.T) {
 	rec = do(http.MethodGet, "/api/gateway/keys", "", nil)
 	if strings.Contains(rec.Body.String(), "pkm-app") {
 		t.Fatalf("deleted key still listed: %s", rec.Body.String())
+	}
+}
+
+func TestRotateClientKeyAndLedgerUsage(t *testing.T) {
+	beh := &mockUpstreamBehavior{}
+	srv, gdb := setupTestServer(t, beh)
+	if err := gdb.AutoMigrate(&models.ClientKey{}, &models.UsageRecord{}, &models.SpendCap{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 0, IsActive: true,
+	})
+	rtr := chi.NewRouter()
+	rtr.Get("/api/gateway/keys", srv.HandleListClientKeys)
+	rtr.Post("/api/gateway/keys", srv.HandleCreateClientKey)
+	rtr.Post("/api/gateway/keys/{id}/rotate", srv.HandleRotateClientKey)
+	rtr.Delete("/api/gateway/keys/{id}", srv.HandleDeleteClientKey)
+	rtr.With(middleware.APIKeyAuth(gdb)).Post("/v1/chat/completions", srv.HandleOpenAIChat)
+	do := func(method, path, body, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		rtr.ServeHTTP(rec, req)
+		return rec
+	}
+	type issued struct {
+		Key    adminClientKeyDTO `json:"key"`
+		APIKey string            `json:"api_key"`
+	}
+
+	rec := do(http.MethodPost, "/api/gateway/keys", `{"name":"pkm-app","allowed_models":["r1"]}`, "")
+	var created issued
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &created) != nil {
+		t.Fatalf("create failed %d: %s", rec.Code, rec.Body.String())
+	}
+	_ = do(http.MethodPost, "/api/gateway/keys", `{"name":"idle"}`, "")
+
+	// Ledger rows: two calls by pkm-app inside the window (one failed), one older than seven days.
+	now := time.Now()
+	gdb.Create(&[]models.UsageRecord{
+		{TS: now.Add(-time.Hour).UnixMilli(), CallerName: "pkm-app", Status: 200, InputTokens: 10, OutputTokens: 5},
+		{TS: now.Add(-2 * time.Hour).UnixMilli(), CallerName: "pkm-app", Status: 502, Error: "upstream"},
+		{TS: now.Add(-8 * 24 * time.Hour).UnixMilli(), CallerName: "pkm-app", Status: 200},
+	})
+	rec = do(http.MethodGet, "/api/gateway/keys", "", "")
+	var listed struct {
+		Keys []adminClientKeyDTO `json:"keys"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listed)
+	byName := map[string]adminClientKeyDTO{}
+	for _, k := range listed.Keys {
+		byName[k.Name] = k
+	}
+	pkm, idle := byName["pkm-app"], byName["idle"]
+	if pkm.Usage == nil || pkm.Usage.Calls != 2 || pkm.Usage.Errors != 1 || pkm.Usage.Tokens != 15 || pkm.LastUsedAt == "" {
+		t.Fatalf("expected seven-day ledger usage for pkm-app, got %s", rec.Body.String())
+	}
+	if idle.Usage == nil || idle.Usage.Calls != 0 || idle.LastUsedAt != "" {
+		t.Fatalf("expected an unused key to report no calls and no last use, got %+v", idle)
+	}
+
+	// Rotate: same id, name and allowlist; the old secret stops working, the new one works.
+	rec = do(http.MethodPost, "/api/gateway/keys/pkm-app/rotate", "", "")
+	var rotated issued
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rotated) != nil {
+		t.Fatalf("rotate failed %d: %s", rec.Code, rec.Body.String())
+	}
+	if rotated.APIKey == created.APIKey || !strings.HasPrefix(rotated.APIKey, clientkey.KeyPrefix) ||
+		rotated.Key.ID != created.Key.ID || strings.Join(rotated.Key.AllowedModels, ",") != "r1" ||
+		rotated.Key.MaskedKey == created.Key.MaskedKey {
+		t.Fatalf("unexpected rotate response %s", rec.Body.String())
+	}
+	chat := `{"model":"r1","messages":[{"role":"user","content":"hi"}]}`
+	if rec := do(http.MethodPost, "/v1/chat/completions", chat, created.APIKey); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("old secret must stop working after rotate, got %d", rec.Code)
+	}
+	if rec := do(http.MethodPost, "/v1/chat/completions", chat, rotated.APIKey); rec.Code != http.StatusOK {
+		t.Fatalf("new secret must work, got %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, ref := range []string{"legacy", "0", "missing"} {
+		want := http.StatusBadRequest
+		if ref == "missing" {
+			want = http.StatusNotFound
+		}
+		if rec := do(http.MethodPost, "/api/gateway/keys/"+ref+"/rotate", "", ""); rec.Code != want {
+			t.Fatalf("rotate %s: expected %d, got %d", ref, want, rec.Code)
+		}
+	}
+
+	// Deleting a key drops its spend caps so a later key with the same name starts uncapped.
+	gdb.Create(&models.SpendCap{Subject: "caller:pkm-app", Period: "day", USD: 1})
+	gdb.Create(&models.SpendCap{Subject: "caller:idle", Period: "day", USD: 1})
+	if rec := do(http.MethodDelete, "/api/gateway/keys/pkm-app", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("delete failed %d: %s", rec.Code, rec.Body.String())
+	}
+	var caps []models.SpendCap
+	gdb.Order("subject").Find(&caps)
+	if len(caps) != 1 || caps[0].Subject != "caller:idle" {
+		t.Fatalf("expected only the idle key's cap to remain, got %+v", caps)
 	}
 }

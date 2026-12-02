@@ -222,6 +222,26 @@ func Update(gdb *gorm.DB, id uint, p Patch) (*models.ClientKey, error) {
 	return Get(gdb, strconv.FormatUint(uint64(id), 10))
 }
 
+// Rotate replaces the secret of key id while keeping its name, permissions and usage history,
+// and returns the new plaintext. The previous secret stops working immediately.
+func Rotate(gdb *gorm.DB, id uint) (*models.ClientKey, string, error) {
+	ref := strconv.FormatUint(uint64(id), 10)
+	if _, err := Get(gdb, ref); err != nil {
+		return nil, "", err
+	}
+	plaintext := Generate()
+	if err := gdb.Model(&models.ClientKey{}).Where("id = ?", id).
+		Updates(map[string]any{"key_hash": Hash(plaintext), "key_hint": Mask(plaintext)}).Error; err != nil {
+		return nil, "", err
+	}
+	Invalidate(gdb)
+	row, err := Get(gdb, ref)
+	if err != nil {
+		return nil, "", err
+	}
+	return row, plaintext, nil
+}
+
 // Delete removes the key with id; requests presenting it are rejected immediately.
 func Delete(gdb *gorm.DB, id uint) error {
 	res := gdb.Delete(&models.ClientKey{}, id)
