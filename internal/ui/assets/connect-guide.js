@@ -250,35 +250,44 @@
     return text.split("`").map((part, i) => (i % 2 ? el("code", { text: part }) : document.createTextNode(part)));
   }
 
+  // ctx.key goes into copied snippets; ctx.displayKey (a masked form, default ctx.key) is what the
+  // page shows. ctx.selected / ctx.onSelect let the caller own which harness is open.
   function render(ctx) {
     const sop = document.getElementById("guideSop");
     const list = document.getElementById("guideHarnessList");
     const detail = document.getElementById("guideHarnessDetail");
-    if (!sop || !list || !detail) return;
+    if (!list || !detail) return;
     const el = ctx.el, lang = ctx.lang === "en" ? "en" : "zh";
-    const o = ctx.origin, k = ctx.key, m = ctx.model;
+    const o = ctx.origin, k = ctx.key, dk = ctx.displayKey || ctx.key, m = ctx.model;
+    if (ctx.selected && HARNESSES.some((x) => x.id === ctx.selected)) selected = ctx.selected;
 
-    sop.replaceChildren(el("ol", { class: "guide-sop" },
-      ...SOP.map((step) => el("li", null, ...rich(el, fill(step[lang], o))))));
+    if (sop) {
+      sop.replaceChildren(el("ol", { class: "guide-sop" },
+        ...SOP.map((step) => el("li", null, ...rich(el, fill(step[lang], o))))));
+    }
 
     list.replaceChildren(...HARNESSES.map((h) => el("button", {
       type: "button", role: "tab", class: "guide-item" + (h.id === selected ? " on" : ""),
       "aria-selected": String(h.id === selected),
-      onClick: () => { selected = h.id; render(ctx); }
+      onClick: () => {
+        selected = h.id;
+        if (ctx.onSelect) ctx.onSelect(h.id);
+        else render(ctx);
+      }
     }, el("span", { class: "guide-name", text: h.name }), el("span", { class: "guide-proto", text: h.protocol }))));
 
     const h = HARNESSES.find((x) => x.id === selected) || HARNESSES[0];
-    const block = (label, code) => el("div", { class: "guide-snippet" },
+    const block = (label, make) => el("div", { class: "guide-snippet" },
       el("div", { class: "guide-snippet-head" },
         el("span", { class: "mono", text: label }),
-        el("button", { type: "button", class: "btn sm", text: lang === "en" ? "Copy" : "复制", onClick: () => ctx.copy(code) })),
-      el("pre", { class: "code-block", text: code }));
+        el("button", { type: "button", class: "btn sm", text: lang === "en" ? "Copy" : "复制", onClick: () => ctx.copy(make(o, k, m)) })),
+      el("pre", { class: "code-block", text: make(o, dk, m) }));
     detail.replaceChildren(
       el("h3", { text: h.name }),
       el("p", { class: "sub", text: (lang === "en" ? "Config: " : "配置位置：") + h.where[lang] }),
       el("ol", { class: "guide-steps-list" }, ...h.steps.map((s) => el("li", { text: s[lang] }))),
-      ...h.snippets.map((s) => block(s.label, s.code(o, k, m))),
-      block(lang === "en" ? "Check" : "验证", h.verify(o, k, m)),
+      ...h.snippets.map((s) => block(s.label, s.code)),
+      block(lang === "en" ? "Check" : "验证", h.verify),
       h.notes.length ? el("ul", { class: "guide-notes" }, ...h.notes.map((n) => el("li", { text: n[lang] }))) : null
     );
   }

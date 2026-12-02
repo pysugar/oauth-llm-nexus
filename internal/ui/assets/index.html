@@ -219,87 +219,18 @@
     </section>
 
     <section class="view" id="view-connect" data-view-panel="connect" hidden>
-      <div class="card panel">
-        <div class="panel-head">
-          <div>
-            <h2 id="connectTitle"></h2>
-            <p class="sub" id="connectSub"></p>
+      <div class="split-layout">
+        <aside class="rail card key-rail">
+          <div class="rail-head">
+            <h2><span id="keysRailTitle"></span> <span class="muted-count" id="keysRailCount">0</span></h2>
+            <button type="button" class="btn sm" id="newKeyBtn"></button>
           </div>
-          <div class="seg" id="connectFlavorSeg">
-            <button type="button" class="seg-btn on" data-flavor="openai-chat">OpenAI Chat</button>
-            <button type="button" class="seg-btn" data-flavor="openai-responses">Responses</button>
-            <button type="button" class="seg-btn" data-flavor="anthropic">Anthropic</button>
-            <button type="button" class="seg-btn" data-flavor="gemini">Gemini</button>
-          </div>
-        </div>
+          <div class="rail-list" id="keysRailList"></div>
+          <div class="rail-foot" id="keysRailFoot" hidden></div>
+        </aside>
 
-        <div class="connect-meta" id="connectMeta"></div>
-
-        <div class="snip-tabs-row">
-          <div class="seg" id="connectLangSeg">
-            <button type="button" class="seg-btn on" data-clang="shell">Shell env</button>
-            <button type="button" class="seg-btn" data-clang="curl">curl</button>
-            <button type="button" class="seg-btn" data-clang="python">Python SDK</button>
-          </div>
-          <button type="button" class="btn" id="copySnippetBtn"></button>
-        </div>
-        <pre class="code-block" id="connectSnippetPre"><code id="connectSnippetCode"></code></pre>
+        <div class="detail-pane" id="keyDetailPane"></div>
       </div>
-
-      <div class="card panel" id="harnessGuidePanel">
-        <div class="panel-head">
-          <div>
-            <h2 id="guideTitle"></h2>
-            <p class="sub" id="guideSub"></p>
-          </div>
-          <div class="field guide-model-field">
-            <label for="guideModelInput" id="lblGuideModel"></label>
-            <input type="text" id="guideModelInput" list="allModelOptions" autocomplete="off" spellcheck="false">
-          </div>
-        </div>
-        <div class="guide-steps" id="guideSop"></div>
-        <div class="guide-layout">
-          <div class="guide-list" id="guideHarnessList" role="tablist"></div>
-          <div class="guide-detail" id="guideHarnessDetail"></div>
-        </div>
-      </div>
-
-      <div class="card panel" id="clientKeysPanel">
-        <div class="panel-head">
-          <div>
-            <h2 id="keysTitle"></h2>
-            <p class="sub" id="keysSub"></p>
-          </div>
-          <div class="top-actions">
-            <button type="button" class="btn subtle" id="refreshKeysBtn">↻</button>
-          </div>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="keyNameInput" id="lblKeyName"></label>
-            <input type="text" id="keyNameInput" placeholder="pkm-app" maxlength="64" autocomplete="off">
-          </div>
-          <div class="field grow">
-            <label for="keyModelsInput" id="lblKeyModels"></label>
-            <input type="text" id="keyModelsInput" placeholder="notes-*, kb-embed" autocomplete="off">
-          </div>
-          <div class="field form-actions">
-            <button type="button" class="btn primary" id="createKeyBtn"></button>
-          </div>
-        </div>
-        <div class="field key-providers-field">
-          <label id="lblKeyProviders"></label>
-          <div class="pill-row" id="keyCreateProviders"></div>
-        </div>
-        <div class="key-chat-catalog">
-          <label><input type="checkbox" id="keyFullChatCatalog" aria-describedby="keyFullChatCatalogHint">
-            <span id="lblKeyFullChatCatalog"></span></label>
-          <p class="sub" id="keyFullChatCatalogHint"></p>
-        </div>
-        <div id="keyIssuedBox" hidden></div>
-        <div class="keys-list" id="clientKeysList"></div>
-      </div>
-
     </section>
 
     <section class="view" id="view-logs" data-view-panel="logs" hidden>

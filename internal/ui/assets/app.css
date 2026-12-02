@@ -1216,14 +1216,7 @@ input:focus, select:focus {
   word-break: break-word;
 }
 
-/* Connect & Recent Calls */
-.connect-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
+/* Snippet tabs & Recent Calls */
 .snip-tabs-row {
   display: flex;
   flex-wrap: wrap;
@@ -1303,18 +1296,102 @@ input:focus, select:focus {
   }
 }
 
-/* Client keys */
-#clientKeysPanel .panel-head {
-  flex-wrap: nowrap;
-  align-items: flex-start;
+/* Client keys: key rail + detail */
+.key-rail .rail-list {
+  max-height: calc(100vh - 230px);
+  overflow-y: auto;
 }
 
-.key-providers-field {
-  margin-top: 10px;
+.rail-item-sub.warn,
+.warn-text {
+  color: var(--amber);
 }
 
-.key-chat-catalog {
-  margin-block: 8px;
+#keyDetailPane h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#keyDetailPane h2.key-title {
+  font-size: 16px;
+}
+
+#keyDetailPane .detail-card > .sub {
+  margin-bottom: 12px;
+}
+
+.key-usage-grid {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+#keyDetailPane .kv-grid + .form-actions {
+  margin-top: 12px;
+}
+
+.key-perm,
+.new-access {
+  display: grid;
+  gap: 12px;
+}
+
+.new-access > .sub {
+  margin: -8px 0 0;
+}
+
+.perm-title {
+  margin: 6px 0 -4px;
+  font-size: 13px;
+}
+
+#keyDetailPane .field .sub {
+  margin: 0;
+}
+
+.chip-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 3px 6px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.chip-input:focus-within {
+  border-color: var(--accent);
+}
+
+.chip-input input[type="text"] {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chip-x {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .7;
+}
+
+.chip-x:hover {
+  opacity: 1;
 }
 
 .key-chat-catalog label {
@@ -1333,43 +1410,8 @@ input:focus, select:focus {
   gap: 6px;
 }
 
-.keys-list {
-  margin-top: 12px;
-}
-
-.key-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line-2);
-}
-
-.key-row:last-child {
-  border-bottom: 0;
-}
-
-.key-head, .key-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.key-head {
-  justify-content: space-between;
-}
-
-.key-edit {
-  display: grid;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 10px;
-}
-
 .key-issued {
-  margin-top: 10px;
+  margin: 0 0 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1378,6 +1420,84 @@ input:focus, select:focus {
 .key-issued code {
   word-break: break-all;
   font-size: 12px;
+}
+
+.cap-rows {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cap-row {
+  display: grid;
+  grid-template-columns: 64px 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.cap-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.cap-input input {
+  width: 120px;
+  height: 32px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--fg);
+  outline: none;
+}
+
+.cap-input input:focus {
+  border-color: var(--accent);
+}
+
+.access-key-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.access-more {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-2);
+}
+
+.access-more summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+.access-more .guide-sop {
+  margin: 10px 0 0;
+}
+
+.generic-snippets {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (max-width: 860px) {
+  .key-rail .rail-list {
+    max-height: none;
+  }
+  .cap-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Usage & Cost view */

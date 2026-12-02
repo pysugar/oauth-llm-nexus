@@ -10,8 +10,6 @@
       nav_tester: "模型测试台",
       nav_connect: "客户端接入",
       nav_logs: "调用日志",
-      guide_title: "常见 Harness 接入 SOP",
-      guide_sub: "每个客户端一把命名密钥、一个 Nexus 提供方；配置片段已填入本实例地址与当前密钥。",
       guide_model: "示例模型",
       nav_usage: "用量与成本",
       usage_title: "用量与成本",
@@ -102,9 +100,6 @@
       mode_tools: "工具调用",
       idle_proto_hint: "等待运行测试。",
       wire_inspect: "查看报文详情（Request / Response）",
-      connect_title: "客户端接入指南",
-      connect_sub: "将任意 SDK、Claude Code 或 Codex 的 Base URL 指向当前 Nexus 实例即可透明切换后端。",
-      copy_snippet: "复制代码片段",
       activity_title: "网关调用日志",
       activity_sub: "记录每次调用的路由、状态与请求报文，重启后保留。关闭后不再写入新记录，已有记录不受影响。",
       enable_logging: "开启请求记录",
@@ -207,36 +202,89 @@
       refreshed: "已刷新 {id} 模型目录（{n} 个）",
       cleared_cd: "已恢复，冷却中的后端和密钥重新参与路由",
       keys_title: "客户端密钥",
-      keys_sub: "为不同调用方（知识库应用、编码 Agent、局域网设备）签发独立密钥，可限定可用的后端与模型。未选择即不限制。",
+      btn_new_access: "+ 新建接入",
+      new_access_rail: "新建接入…",
+      new_access_title: "新建客户端接入",
+      new_access_sub: "每个客户端一把命名密钥：用量和日志按名称统计，停用时只吊销这一把。签发后明文只显示一次，下方给出已填入密钥的配置。",
+      new_access_tool: "客户端工具（可选，用于命名和给出对应配置）",
       key_name: "名称",
+      key_name_hint: "字母、数字、. _ -，最多 64 个字符；建议用客户端名，如 claude-code、pkm-app。",
+      key_perm_title: "权限",
+      key_perm_sub: "限定这把密钥能调用的模型和后端；都不选即不限制。",
+      key_models_label: "允许的模型",
+      key_models_placeholder: "不限；输入模型名或 前缀*，回车添加",
+      key_models_add_more: "继续添加，回车确认",
+      key_models_all: "不限，可调用全部 {total} 个模型",
+      key_models_match: "当前匹配 {n} / {total} 个模型",
+      key_models_none: "当前没有匹配的模型，这把密钥的请求都会被拒绝。",
       key_providers: "允许的后端（不选 = 全部）",
-      key_models: "允许的模型别名（逗号分隔，支持 前缀*；留空 = 全部）",
       key_full_chat_catalog: "允许完整聊天目录",
       key_full_chat_hint: "文本对话接口可使用全部已发布的聊天路由。其他接口继续按原有白名单授权。",
-      btn_create_key: "+ 签发密钥",
-      key_issued: "密钥「{name}」已签发。明文仅显示这一次，请立即保存：",
-      btn_use_in_snippets: "用于上方代码片段",
+      btn_create_key: "签发密钥",
+      key_issued: "密钥「{name}」的明文只显示这一次，请立即保存。下方接入配置已填入该密钥，刷新页面后改为占位符。",
       btn_dismiss: "我已保存",
-      key_legacy: "默认密钥 · 不受限",
+      btn_copy: "复制",
+      btn_remove: "移除",
+      btn_reset: "撤销修改",
+      key_legacy: "管理密钥 · 不受限",
+      key_legacy_rail: "不要发给客户端",
+      key_admin_group: "管理密钥",
+      key_admin_tag: "管理",
+      key_admin_title: "管理密钥",
+      key_admin_warn: "这把密钥不受任何限制，也不能设置权限，只用于管理和本机调试。不要把它配置到客户端里，为每个客户端签发一把命名密钥。",
+      key_admin_in_use: "过去 7 天仍有 {n} 次调用使用管理密钥。到「用量」按调用方查看来源，再换成命名密钥。",
       key_disabled: "已停用",
       key_active: "启用中",
-      all_providers: "全部后端",
-      all_models: "全部模型",
-      btn_edit: "编辑",
+      key_disabled_banner: "已停用：使用这把密钥的请求会被拒绝，启用后恢复。",
+      key_used_ago: "{ago}使用",
+      ago_now: "刚刚",
+      ago_min: "{n} 分钟前",
+      ago_hour: "{n} 小时前",
+      ago_day: "{n} 天前",
+      key_never_used: "从未使用",
+      key_last_used: "最近使用",
+      key_calls_7d: "7 天调用",
+      key_calls_7d_short: "7天 {n} 次",
+      key_calls_err: "{n}（{e} 次出错）",
+      key_tokens_7d: "7 天 tokens",
+      key_created: "创建于",
+      btn_rotate_key: "轮换密钥",
       btn_save: "保存",
       btn_cancel: "取消",
       btn_disable: "停用",
       btn_enable: "启用",
       btn_delete: "删除",
-      btn_reset_key: "恢复默认密钥",
-      confirm_delete_key: "确定删除密钥「{name}」？使用它的客户端将立即失效。",
+      confirm_rotate_key: "轮换「{name}」？旧密钥立即失效，使用它的客户端要换成新密钥。名称、权限和用量记录保持不变。",
+      confirm_delete_key: "确定删除密钥「{name}」？使用它的客户端将立即失效，且无法恢复。",
+      confirm_cleanup_keys: "删除这 {n} 把超过 {days} 天未用的密钥？\n{names}\n使用它们的客户端将立即失效，且无法恢复。",
+      keys_stale_banner: "{n} 把密钥超过 {days} 天未用",
+      keys_stale_cleanup: "清理…",
+      keys_cleaned_toast: "已删除 {n} 把密钥",
       key_created_toast: "已签发密钥 {name}",
       key_updated_toast: "已更新密钥 {name}",
       key_deleted_toast: "已删除密钥 {name}",
+      key_rotated_toast: "已轮换密钥 {name}",
       no_client_keys: "尚未签发客户端密钥。",
-      key_last_used: "最近使用",
-      key_never_used: "未使用",
-      key_name_required: "请填写密钥名称"
+      key_name_required: "请填写密钥名称",
+      key_limits_title: "花费上限",
+      key_limits_sub: "按模型单价估算（没有单价的模型不计入），按 UTC 自然日 / 月统计。超出后这把密钥的请求返回 429，到期自动恢复。",
+      cap_day: "每日",
+      cap_month: "每月",
+      cap_none: "不限",
+      cap_spent: "本期已用 {spent}，{reset} 重置",
+      btn_save_limits: "保存上限",
+      cap_invalid: "上限必须是不小于 0 的数字",
+      cap_unchanged: "上限没有变化",
+      cap_saved: "已更新 {name} 的花费上限",
+      access_title: "接入配置",
+      access_sub: "选择客户端工具，配置里已填入本实例地址、这把密钥和示例模型。",
+      access_key_filled: "配置已填入刚签发的密钥：页面上打码显示，复制得到完整值。",
+      access_key_placeholder: "密钥只保存哈希，配置里用 <{name} 的密钥> 占位，请换成保存的明文；丢失了可以轮换。",
+      btn_show_key: "显示密钥",
+      btn_hide_key: "隐藏密钥",
+      access_generic: "按协议的通用片段（环境变量 / curl / Python）",
+      access_sop: "接入说明",
+      key_placeholder: "<{name} 的密钥>"
     },
     en: {
       nav_providers: "Providers",
@@ -245,8 +293,6 @@
       nav_tester: "Model Test Bench",
       nav_connect: "Connect",
       nav_logs: "Logs",
-      guide_title: "Harness setup SOP",
-      guide_sub: "One named key and one Nexus provider per client; snippets carry this instance's URL and the current key.",
       guide_model: "Example model",
       nav_usage: "Usage & Cost",
       usage_title: "Usage & Cost",
@@ -337,9 +383,6 @@
       mode_tools: "Tool Call",
       idle_proto_hint: "Ready to test.",
       wire_inspect: "Inspect Wire (Request / Response)",
-      connect_title: "Connect Client SDKs & Agents",
-      connect_sub: "Point any OpenAI, Responses, Anthropic, or Gemini client at Nexus without code changes.",
-      copy_snippet: "Copy Snippet",
       activity_title: "Gateway Call Log",
       activity_sub: "Each call with its route, status and payloads, kept across restarts. Turning logging off stops new records; existing ones stay.",
       enable_logging: "Enable Logging",
@@ -441,37 +484,90 @@
       policy_failed: "Changing the strategy failed",
       refreshed: "Refreshed {id} catalog ({n} models)",
       cleared_cd: "Cooldowns ended; those backends and keys are back in routing",
-      keys_title: "Client Keys",
-      keys_sub: "Issue a separate key per caller (PKM app, coding agents, LAN devices) and optionally restrict which backends and models it may reach. Nothing selected = unrestricted.",
+      keys_title: "Client keys",
+      btn_new_access: "+ New client",
+      new_access_rail: "New client…",
+      new_access_title: "Connect a new client",
+      new_access_sub: "One named key per client: usage and logs are counted by name, and retiring a client revokes only its key. The plaintext is shown once after issuing, with setup filled in below.",
+      new_access_tool: "Client tool (optional; names the key and picks its setup)",
       key_name: "Name",
+      key_name_hint: "Letters, digits, . _ -, up to 64 characters; name it after the client, such as claude-code or pkm-app.",
+      key_perm_title: "Permissions",
+      key_perm_sub: "Limit the models and backends this key may call; leave both empty for no limit.",
+      key_models_label: "Allowed models",
+      key_models_placeholder: "Any; type a model or prefix*, Enter to add",
+      key_models_add_more: "Add more, Enter to confirm",
+      key_models_all: "Any of all {total} models",
+      key_models_match: "Matches {n} of {total} models",
+      key_models_none: "Nothing matches right now, so every request with this key is refused.",
       key_providers: "Allowed backends (none = all)",
-      key_models: "Allowed model aliases (comma-separated, prefix* supported; empty = all)",
       key_full_chat_catalog: "Allow full chat catalog",
       key_full_chat_hint: "The text-chat API can use all published chat routes. Other APIs continue to use the key's allowlists.",
-      btn_create_key: "+ Issue Key",
-      key_issued: "Key \"{name}\" issued. The plaintext is shown only once — store it now:",
-      btn_use_in_snippets: "Use in snippets above",
+      btn_create_key: "Issue key",
+      key_issued: "The plaintext of key \"{name}\" is shown only once; store it now. The setup below has it filled in until the page reloads.",
       btn_dismiss: "I've saved it",
-      key_legacy: "Default key · unrestricted",
+      btn_copy: "Copy",
+      btn_remove: "Remove",
+      btn_reset: "Discard changes",
+      key_legacy: "Admin key · unrestricted",
+      key_legacy_rail: "Do not give to clients",
+      key_admin_group: "Admin key",
+      key_admin_tag: "admin",
+      key_admin_title: "Admin key",
+      key_admin_warn: "This key has no limits and takes no permissions; it is for administration and local debugging only. Don't configure it in clients; issue each client its own named key.",
+      key_admin_in_use: "{n} calls in the last 7 days still used the admin key. Group Usage by caller to find them, then move them to named keys.",
       key_disabled: "Disabled",
       key_active: "Active",
-      all_providers: "All backends",
-      all_models: "All models",
-      btn_edit: "Edit",
+      key_disabled_banner: "Disabled: requests with this key are refused until it is enabled again.",
+      key_used_ago: "used {ago}",
+      ago_now: "just now",
+      ago_min: "{n} min ago",
+      ago_hour: "{n} h ago",
+      ago_day: "{n} d ago",
+      key_never_used: "never used",
+      key_last_used: "Last used",
+      key_calls_7d: "Calls, 7 days",
+      key_calls_7d_short: "{n} in 7d",
+      key_calls_err: "{n} ({e} failed)",
+      key_tokens_7d: "Tokens, 7 days",
+      key_created: "Created",
+      btn_rotate_key: "Rotate key",
       btn_save: "Save",
       btn_cancel: "Cancel",
       btn_disable: "Disable",
       btn_enable: "Enable",
       btn_delete: "Delete",
-      btn_reset_key: "Use default key",
-      confirm_delete_key: "Delete key \"{name}\"? Clients using it stop working immediately.",
+      confirm_rotate_key: "Rotate \"{name}\"? The old key stops working at once and clients using it need the new one. Name, permissions and usage history stay.",
+      confirm_delete_key: "Delete key \"{name}\"? Clients using it stop working immediately; this cannot be undone.",
+      confirm_cleanup_keys: "Delete these {n} keys unused for over {days} days?\n{names}\nClients using them stop working immediately; this cannot be undone.",
+      keys_stale_banner: "{n} keys unused for over {days} days",
+      keys_stale_cleanup: "Clean up…",
+      keys_cleaned_toast: "Deleted {n} keys",
       key_created_toast: "Issued key {name}",
       key_updated_toast: "Updated key {name}",
       key_deleted_toast: "Deleted key {name}",
+      key_rotated_toast: "Rotated key {name}",
       no_client_keys: "No client keys issued yet.",
-      key_last_used: "Last used",
-      key_never_used: "never",
-      key_name_required: "Key name is required"
+      key_name_required: "Key name is required",
+      key_limits_title: "Spend limits",
+      key_limits_sub: "Estimated from model prices (models without a price are not counted), per UTC day / month. Over the limit, this key's requests get 429 until the period resets.",
+      cap_day: "Daily",
+      cap_month: "Monthly",
+      cap_none: "No limit",
+      cap_spent: "{spent} spent, resets {reset}",
+      btn_save_limits: "Save limits",
+      cap_invalid: "A limit must be a number of 0 or more",
+      cap_unchanged: "Limits unchanged",
+      cap_saved: "Updated spend limits of {name}",
+      access_title: "Setup",
+      access_sub: "Pick the client tool; its config has this instance's address, this key and an example model filled in.",
+      access_key_filled: "Filled in with the key just issued: masked on screen, copied in full.",
+      access_key_placeholder: "Only a hash of the key is kept, so the config shows <{name} key>; replace it with the plaintext you stored, or rotate the key if it is lost.",
+      btn_show_key: "Show key",
+      btn_hide_key: "Hide key",
+      access_generic: "Generic snippets by protocol (env / curl / Python)",
+      access_sop: "Setup notes",
+      key_placeholder: "<{name} key>"
     }
   };
 
@@ -521,10 +617,8 @@
     connect: {
       flavor: "openai-chat",
       lang: "shell",
-      apiKey: "",
-      keySource: "legacy", // "legacy" or the client key name shown in snippets
+      apiKey: "", // the legacy admin key, used by the tester's curl
       masked: false,
-      revealKey: false,
       loggingEnabled: false,
       logs: [],
       logsPage: 0,
@@ -534,9 +628,19 @@
     },
     keys: {
       list: [],
-      draftProviders: [],
-      editing: {},
-      issued: null
+      loaded: false,
+      caps: [],
+      selected: "",
+      creating: false,
+      create: null, // new-access form values
+      draft: null, // permission edits of the selected key
+      secrets: {}, // key name -> plaintext issued by this page; kept in memory only
+      issued: "", // key name whose one-time plaintext banner is showing
+      harness: {}, // key name -> harness shown in its setup section
+      guideModel: "",
+      reveal: false,
+      open: {},
+      busy: false
     }
   };
 
@@ -806,26 +910,16 @@
 
     $("#usageTitle").textContent = t("usage_title");
     $("#usageSub").textContent = t("usage_sub");
-    $("#connectTitle").textContent = t("connect_title");
-    $("#connectSub").textContent = t("connect_sub");
-    $("#copySnippetBtn").textContent = "📋 " + t("copy_snippet");
     $("#activityTitle").textContent = t("activity_title");
-    $("#guideTitle").textContent = t("guide_title");
-    $("#guideSub").textContent = t("guide_sub");
-    $("#lblGuideModel").textContent = t("guide_model");
     $("#activitySub").textContent = activitySubText();
-    $("#keysTitle").textContent = t("keys_title");
-    $("#keysSub").textContent = t("keys_sub");
-    $("#lblKeyName").textContent = t("key_name");
-    $("#lblKeyModels").textContent = t("key_models");
-    $("#lblKeyProviders").textContent = t("key_providers");
-    $("#lblKeyFullChatCatalog").textContent = t("key_full_chat_catalog");
-    $("#keyFullChatCatalogHint").textContent = t("key_full_chat_hint");
-    $("#createKeyBtn").textContent = t("btn_create_key");
+    $("#keysRailTitle").textContent = t("keys_title");
+    $("#newKeyBtn").textContent = t("btn_new_access");
   }
 
   function viewHash() {
-    const sel = state.view === "routing" && !state.routing.creating ? state.routing.selected : "";
+    let sel = "";
+    if (state.view === "routing" && !state.routing.creating) sel = state.routing.selected;
+    if (state.view === "connect" && !state.keys.creating) sel = state.keys.selected;
     return "#" + state.view + (sel ? "/" + encodeURIComponent(sel) : "");
   }
 
@@ -838,6 +932,12 @@
       if (viewName === "routing" && arg) {
         state.routing.selected = arg;
         state.routing.creating = false;
+      }
+      if (viewName === "connect" && arg && arg !== state.keys.selected) {
+        state.keys.selected = arg;
+        state.keys.creating = false;
+        state.keys.draft = null;
+        state.keys.guideModel = "";
       }
     }
     const allowed = ["providers", "routing", "tester", "usage", "connect", "logs", "catalog"];
@@ -1037,9 +1137,8 @@
     }
   }
 
-  function populateModelDatalist() {
-    const dl = $("#allModelOptions");
-    if (!dl) return;
+  // Model names a client can request right now: routed aliases and served catalog models.
+  function routableModelIds() {
     const ids = new Set();
     state.models.forEach((model) => {
       if (model.active_provider) ids.add(model.client_model);
@@ -1047,7 +1146,15 @@
     state.matrix.forEach((model) => {
       if (model.active_provider) ids.add(model.primary_model || model.canonical_id);
     });
-    dl.replaceChildren(...Array.from(ids, (id) => el("option", { value: id })));
+    ids.delete(undefined);
+    ids.delete("");
+    return Array.from(ids);
+  }
+
+  function populateModelDatalist() {
+    const dl = $("#allModelOptions");
+    if (!dl) return;
+    dl.replaceChildren(...routableModelIds().map((id) => el("option", { value: id })));
   }
 
   function renderAll() {
@@ -1056,8 +1163,7 @@
     renderProviderDetail();
     renderRoutingView();
     renderTesterResults();
-    renderConnectMetaAndSnippet();
-    renderClientKeys();
+    if (state.view === "connect") renderConnectView();
   }
 
   // View 1: Providers & Model Catalog
@@ -2565,17 +2671,6 @@
     await Promise.all(ids.map(runProtocolProbe));
   }
 
-  // View 4: Connect Snippets & Recent Activity
-  async function loadConnectData() {
-    loadClientKeys();
-    const keyRes = await apiJSON("/api/config/apikey");
-    if (keyRes.ok && state.connect.keySource === "legacy") {
-      state.connect.apiKey = keyRes.data.api_key || "";
-      state.connect.masked = !!keyRes.data.masked;
-    }
-    renderConnectMetaAndSnippet();
-  }
-
   // The Logs view: request log switch and the saved gateway calls, newest first, a page at a time.
   const LOGS_PAGE_SIZE = 50;
   async function loadLogsData(more) {
@@ -2595,111 +2690,6 @@
       state.connect.logsTotal = Number(logsRes.data.total || 0);
     }
     renderActivityLogs();
-  }
-
-  function connectFlavorSpec() {
-    const origin = window.location.origin;
-    const key = state.connect.apiKey || "YOUR_NEXUS_API_KEY";
-    const model = state.tester.model || "gpt-4o-mini";
-
-    switch (state.connect.flavor) {
-      case "openai-responses":
-        return {
-          baseUrl: origin + "/v1",
-          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1/responses" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","input":"Say OK."}\'',
-          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.responses.create(model="' + model + '", input="Say OK.")\nprint(resp.output_text)'
-        };
-      case "anthropic":
-        return {
-          baseUrl: origin + "/anthropic",
-          envVars: 'export ANTHROPIC_BASE_URL="' + origin + '/anthropic"\nexport ANTHROPIC_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/anthropic/v1/messages" \\\n  -H "x-api-key: ' + key + '" \\\n  -H "anthropic-version: 2023-06-01" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","max_tokens":128,"messages":[{"role":"user","content":"Say OK."}]}\'',
-          python: 'import anthropic\n\nclient = anthropic.Anthropic(base_url="' + origin + '/anthropic", api_key="' + key + '")\nmsg = client.messages.create(\n    model="' + model + '",\n    max_tokens=128,\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(msg.content[0].text)'
-        };
-      case "gemini":
-        return {
-          baseUrl: origin + "/v1beta",
-          envVars: 'export GOOGLE_GEMINI_BASE_URL="' + origin + '"\nexport GEMINI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1beta/models/' + model + ':generateContent" \\\n  -H "x-goog-api-key: ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"contents":[{"role":"user","parts":[{"text":"Say OK."}]}]}\'',
-          python: 'from google import genai\nfrom google.genai import types\n\nclient = genai.Client(\n    api_key="' + key + '",\n    http_options=types.HttpOptions(base_url="' + origin + '"),\n)\nresp = client.models.generate_content(model="' + model + '", contents="Say OK.")\nprint(resp.text)'
-        };
-      default:
-        return {
-          baseUrl: origin + "/v1",
-          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1/chat/completions" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","messages":[{"role":"user","content":"Say OK."}]}\'',
-          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.chat.completions.create(\n    model="' + model + '",\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(resp.choices[0].message.content)'
-        };
-    }
-  }
-
-  function renderConnectMetaAndSnippet() {
-    const meta = $("#connectMeta");
-    const codeEl = $("#connectSnippetCode");
-    if (!meta || !codeEl) return;
-
-    const spec = connectFlavorSpec();
-    const rawKey = state.connect.apiKey || "-";
-    const displayKey = (!state.connect.revealKey && rawKey.length > 12)
-      ? rawKey.slice(0, 6) + "••••••" + rawKey.slice(-4)
-      : rawKey;
-
-    meta.replaceChildren(
-      el("div", { class: "kv-box" },
-        el("div", { class: "kv-label", text: "Base URL" }),
-        el("div", { class: "kv-val", style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
-          el("span", { text: spec.baseUrl }),
-          el("button", { type: "button", class: "btn sm", text: "Copy", onClick: () => copyText(spec.baseUrl) })
-        )
-      ),
-      el("div", { class: "kv-box" },
-        el("div", { class: "kv-label", text: "Gateway API Key" + (state.connect.keySource !== "legacy" ? " · " + state.connect.keySource : "") }),
-        el("div", { class: "kv-val", style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
-          el("span", { text: displayKey }),
-          el("span", { style: "display:flex;gap:4px" },
-            el("button", {
-              type: "button",
-              class: "btn sm subtle",
-              text: state.connect.revealKey ? "Hide" : "Show",
-              onClick: () => {
-                state.connect.revealKey = !state.connect.revealKey;
-                renderConnectMetaAndSnippet();
-              }
-            }),
-            rawKey !== "-" ? el("button", { type: "button", class: "btn sm", text: "Copy", onClick: () => copyText(rawKey) }) : null,
-            state.connect.keySource !== "legacy"
-              ? el("button", { type: "button", class: "btn sm subtle", text: t("btn_reset_key"), onClick: resetSnippetKey })
-              : null
-          )
-        )
-      )
-    );
-
-    const langKey = state.connect.lang === "shell" ? "envVars" : state.connect.lang;
-    codeEl.textContent = spec[langKey] || spec.envVars;
-    renderHarnessGuide();
-  }
-
-  function guideModel() {
-    const input = $("#guideModelInput");
-    const typed = input ? input.value.trim() : "";
-    if (typed) return typed;
-    // Routed client model names (the same list the model inputs suggest), preferring the everyday alias.
-    const ids = (state.models || []).filter((m) => m.active_provider).map((m) => m.client_model).filter(Boolean);
-    return ["pkm-chat"].find((id) => ids.includes(id)) || ids[0] || "pkm-chat";
-  }
-
-  function renderHarnessGuide() {
-    if (!window.NexusConnectGuide) return;
-    window.NexusConnectGuide.render({
-      origin: window.location.origin,
-      key: state.connect.apiKey || "YOUR_NEXUS_API_KEY",
-      model: guideModel(),
-      lang: state.lang,
-      el,
-      copy: copyText
-    });
   }
 
   function activitySubText() {
@@ -2777,7 +2767,69 @@
     box.replaceChildren(...children);
   }
 
-  // Client keys: named per-caller gateway keys with provider/model allowlists
+  // View 4: client keys and connect. The rail lists keys; the pane shows the selected key's usage,
+  // permissions, spend limits and setup snippets filled in with that key.
+  const KEY_STALE_DAYS = 30;
+
+  async function loadConnectData() {
+    await Promise.all([loadClientKeys(), loadKeyCaps()]);
+  }
+
+  async function loadClientKeys() {
+    const r = await apiJSON("/api/gateway/keys");
+    if (r.ok) {
+      state.keys.list = r.data.keys || [];
+      state.keys.loaded = true;
+    }
+    renderConnectView();
+  }
+
+  async function loadKeyCaps() {
+    const r = await apiJSON("/api/gateway/caps");
+    if (r.ok) state.keys.caps = r.data.caps || [];
+    if (state.keys.loaded) renderConnectView();
+  }
+
+  function relTime(iso) {
+    const ms = iso ? Date.parse(iso) : NaN;
+    if (!Number.isFinite(ms)) return "";
+    const sec = Math.max(0, (Date.now() - ms) / 1000);
+    if (sec < 60) return t("ago_now");
+    if (sec < 3600) return t("ago_min", { n: Math.floor(sec / 60) });
+    if (sec < 86400) return t("ago_hour", { n: Math.floor(sec / 3600) });
+    return t("ago_day", { n: Math.floor(sec / 86400) });
+  }
+
+  function keyLastUsed(row) {
+    const a = row.last_used_at ? Date.parse(row.last_used_at) : 0;
+    const b = row.stats && row.stats.last_used_at ? Date.parse(row.stats.last_used_at) : 0;
+    const ms = Math.max(a || 0, b || 0);
+    return ms > 0 ? new Date(ms).toISOString() : "";
+  }
+
+  // Days since the key was last used, or since it was created when it never was.
+  function keyIdleDays(row) {
+    const ref = keyLastUsed(row) || row.created_at;
+    const ms = ref ? Date.parse(ref) : NaN;
+    return Number.isFinite(ms) ? (Date.now() - ms) / 86400000 : 0;
+  }
+
+  function keyIsStale(row) {
+    return !row.legacy && keyIdleDays(row) >= KEY_STALE_DAYS;
+  }
+
+  function keyUsage(row) {
+    return row.usage || { calls_7d: 0, errors_7d: 0, tokens_7d: 0 };
+  }
+
+  function patternMatches(pat, model) {
+    return pat.endsWith("*") ? model.startsWith(pat.slice(0, -1)) : pat === model;
+  }
+
+  function modelsMatching(patterns) {
+    const ids = routableModelIds();
+    return patterns.length ? ids.filter((id) => patterns.some((p) => patternMatches(p, id))) : ids;
+  }
 
   function keyProviderChoices(selected) {
     const ids = state.providers.map((p) => p.id);
@@ -2797,73 +2849,195 @@
     else list.push(id);
   }
 
-  function resetSnippetKey() {
-    state.connect.keySource = "legacy";
-    state.connect.apiKey = "";
-    loadConnectData();
+  function sameSet(a, b) {
+    if (a.length !== b.length) return false;
+    const sb = new Set(b);
+    return a.every((x) => sb.has(x));
   }
 
-  async function loadClientKeys() {
-    const r = await apiJSON("/api/gateway/keys");
-    if (r.ok) state.keys.list = r.data.keys || [];
-    renderClientKeys();
+  function maskSecret(secret) {
+    return secret.length > 12 ? secret.slice(0, 8) + "…" + secret.slice(-4) : secret;
+  }
+
+  function harnessList() {
+    return (window.NexusConnectGuide && window.NexusConnectGuide.HARNESSES) || [];
+  }
+
+  function selectedKey() {
+    if (state.keys.creating) return null;
+    return state.keys.list.find((k) => k.name === state.keys.selected) || null;
+  }
+
+  function syncConnectHash() {
+    if (state.view === "connect" && window.location.hash !== viewHash()) history.replaceState(null, "", viewHash());
+  }
+
+  function selectKey(name) {
+    state.keys.selected = name;
+    state.keys.creating = false;
+    state.keys.draft = null;
+    state.keys.guideModel = "";
+    state.keys.reveal = false;
+    syncConnectHash();
+    renderConnectView();
+  }
+
+  function startNewKey() {
+    state.keys.creating = true;
+    state.keys.create = null;
+    syncConnectHash();
+    renderConnectView();
   }
 
   async function clientKeyCall(method, path, body) {
     const r = await apiJSON(path, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined
     });
     if (!r.ok) showToast((r.data && r.data.error) || ("HTTP " + r.status));
     return r;
   }
 
+  function withPendingModels(d) {
+    return d.models.concat(parseModelList(d.modelInput).filter((m) => !d.models.includes(m)));
+  }
+
   async function createClientKey() {
-    const name = $("#keyNameInput").value.trim();
+    const c = state.keys.create;
+    const name = c ? c.name.trim() : "";
     if (!name) {
       showToast(t("key_name_required"));
       return;
     }
-    const btn = $("#createKeyBtn");
-    btn.disabled = true;
+    if (state.keys.busy) return;
+    state.keys.busy = true;
     try {
       const r = await clientKeyCall("POST", "/api/gateway/keys", {
         name,
-        allowed_providers: state.keys.draftProviders,
-        allowed_models: parseModelList($("#keyModelsInput").value),
-        full_chat_catalog: $("#keyFullChatCatalog").checked
+        allowed_providers: c.providers,
+        allowed_models: withPendingModels(c),
+        full_chat_catalog: c.fullChatCatalog
       });
       if (!r.ok) return;
-      state.keys.issued = { name: r.data.key.name, apiKey: r.data.api_key };
-      state.keys.draftProviders = [];
-      $("#keyNameInput").value = "";
-      $("#keyModelsInput").value = "";
-      $("#keyFullChatCatalog").checked = false;
+      state.keys.secrets[name] = r.data.api_key;
+      state.keys.issued = name;
+      if (c.tool) state.keys.harness[name] = c.tool;
+      state.keys.create = null;
       showToast(t("key_created_toast", { name }));
+      state.keys.selected = name;
+      state.keys.creating = false;
+      state.keys.draft = null;
+      state.keys.guideModel = "";
+      state.keys.reveal = false;
+      syncConnectHash();
       await loadClientKeys();
     } finally {
-      btn.disabled = false;
+      state.keys.busy = false;
     }
   }
 
   async function patchClientKey(row, patch) {
     const r = await clientKeyCall("PATCH", "/api/gateway/keys/" + row.id, patch);
-    if (!r.ok) return;
-    delete state.keys.editing[row.id];
+    if (!r.ok) return false;
     showToast(t("key_updated_toast", { name: row.name }));
     await loadClientKeys();
+    return true;
+  }
+
+  async function saveKeyPermissions(row, d) {
+    const ok = await patchClientKey(row, {
+      allowed_providers: d.providers,
+      allowed_models: withPendingModels(d),
+      full_chat_catalog: d.fullChatCatalog
+    });
+    if (ok) {
+      state.keys.draft = null;
+      renderConnectView();
+    }
+  }
+
+  async function rotateClientKey(row) {
+    if (!window.confirm(t("confirm_rotate_key", { name: row.name }))) return;
+    const r = await clientKeyCall("POST", "/api/gateway/keys/" + row.id + "/rotate");
+    if (!r.ok) return;
+    state.keys.secrets[row.name] = r.data.api_key;
+    state.keys.issued = row.name;
+    state.keys.reveal = false;
+    showToast(t("key_rotated_toast", { name: row.name }));
+    await loadClientKeys();
+  }
+
+  function forgetKey(name) {
+    delete state.keys.secrets[name];
+    delete state.keys.harness[name];
+    if (state.keys.issued === name) state.keys.issued = "";
+    if (state.keys.selected === name) {
+      state.keys.selected = "";
+      state.keys.draft = null;
+    }
   }
 
   async function deleteClientKey(row) {
     if (!window.confirm(t("confirm_delete_key", { name: row.name }))) return;
     const r = await clientKeyCall("DELETE", "/api/gateway/keys/" + row.id);
     if (!r.ok) return;
-    delete state.keys.editing[row.id];
-    if (state.keys.issued && state.keys.issued.name === row.name) state.keys.issued = null;
-    if (state.connect.keySource === row.name) resetSnippetKey();
+    forgetKey(row.name);
     showToast(t("key_deleted_toast", { name: row.name }));
-    await loadClientKeys();
+    syncConnectHash();
+    await loadConnectData();
+  }
+
+  async function cleanupStaleKeys(rows) {
+    if (!window.confirm(t("confirm_cleanup_keys", { n: rows.length, days: KEY_STALE_DAYS, names: rows.map((r) => r.name).join(", ") }))) return;
+    let deleted = 0;
+    for (const row of rows) {
+      const r = await clientKeyCall("DELETE", "/api/gateway/keys/" + row.id);
+      if (r.ok) {
+        forgetKey(row.name);
+        deleted++;
+      }
+    }
+    showToast(t("keys_cleaned_toast", { n: deleted }));
+    syncConnectHash();
+    await loadConnectData();
+  }
+
+  function keyCap(name, period) {
+    return state.keys.caps.find((c) => c.subject === "caller:" + name && c.period === period) || null;
+  }
+
+  async function saveKeyCaps(row) {
+    const subject = "caller:" + row.name;
+    const changes = [];
+    for (const period of ["day", "month"]) {
+      const input = $("#keyCap-" + period);
+      const raw = input ? input.value.trim() : "";
+      const usd = raw === "" ? 0 : Number(raw);
+      if (!Number.isFinite(usd) || usd < 0) {
+        showToast(t("cap_invalid"));
+        return;
+      }
+      const cap = keyCap(row.name, period);
+      const tokens = cap ? Number(cap.tokens || 0) : 0;
+      if (usd > 0 || tokens > 0) {
+        if (!cap || Number(cap.usd || 0) !== usd) {
+          changes.push(() => clientKeyCall("PUT", "/api/gateway/caps", { subject, period, usd, tokens }));
+        }
+      } else if (cap) {
+        changes.push(() => clientKeyCall("DELETE", "/api/gateway/caps?subject=" + encodeURIComponent(subject) + "&period=" + period));
+      }
+    }
+    if (!changes.length) {
+      showToast(t("cap_unchanged"));
+      return;
+    }
+    for (const run of changes) {
+      const r = await run();
+      if (!r.ok) return;
+    }
+    showToast(t("cap_saved", { name: row.name }));
+    await loadKeyCaps();
   }
 
   function renderProviderPills(selected, onToggle) {
@@ -2871,133 +3045,515 @@
       renderTogglePill(id, selected.includes(id), () => onToggle(id)));
   }
 
-  function renderIssuedKey() {
-    const box = $("#keyIssuedBox");
-    if (!box) return;
-    const issued = state.keys.issued;
-    box.hidden = !issued;
-    if (!issued) {
-      box.replaceChildren();
-      return;
+  function kvBox(label, value, title) {
+    return el("div", { class: "kv-box", title: title || null },
+      el("div", { class: "kv-label", text: label }),
+      el("div", { class: "kv-val", text: value }));
+  }
+
+  function keyRailItem(row) {
+    const on = !state.keys.creating && row.name === state.keys.selected;
+    const last = keyLastUsed(row);
+    const stale = keyIsStale(row);
+    let sub;
+    if (row.legacy) sub = t("key_legacy_rail");
+    else if (row.disabled) sub = t("key_disabled");
+    else if (!last) sub = t("key_never_used");
+    else sub = t("key_used_ago", { ago: relTime(last) });
+    const dot = row.legacy ? "warn" : row.disabled ? "err" : (stale || !last) ? "warn" : "ok";
+    return el("button", {
+      type: "button",
+      class: "rail-item" + (on ? " on" : ""),
+      title: row.name,
+      onClick: () => selectKey(row.name)
+    },
+      el("div", { class: "rail-item-main" },
+        el("div", { class: "rail-item-title" },
+          el("i", { class: "dot " + dot }),
+          el("span", { class: "rail-item-name mono", text: row.name })
+        ),
+        el("div", { class: "rail-item-sub" + (stale && !row.disabled ? " warn" : ""), text: sub })
+      ),
+      el("div", { class: "rail-item-right" },
+        el("span", { class: "muted-count", text: t("key_calls_7d_short", { n: formatCompactNum(keyUsage(row).calls_7d) }) }),
+        row.legacy ? el("span", { class: "tag purple", text: t("key_admin_tag") }) : null
+      )
+    );
+  }
+
+  function sortedNamedKeys() {
+    const lastMs = (row) => {
+      const iso = keyLastUsed(row);
+      return iso ? Date.parse(iso) : 0;
+    };
+    return state.keys.list.filter((k) => !k.legacy).sort((a, b) =>
+      (a.disabled - b.disabled) || (lastMs(b) - lastMs(a)) || a.name.localeCompare(b.name));
+  }
+
+  function renderKeysRail() {
+    const list = $("#keysRailList");
+    const foot = $("#keysRailFoot");
+    if (!list) return;
+    const named = sortedNamedKeys();
+    const legacy = state.keys.list.find((k) => k.legacy);
+    $("#keysRailCount").textContent = String(named.length);
+    const nodes = [];
+    if (state.keys.creating) {
+      nodes.push(el("button", { type: "button", class: "rail-item on" },
+        el("div", { class: "rail-item-main" },
+          el("div", { class: "rail-item-title" }, el("span", { class: "rail-item-name", text: t("new_access_rail") })))));
     }
-    box.replaceChildren(el("div", { class: "notice-banner warn key-issued" },
-      el("div", { text: t("key_issued", { name: issued.name }) }),
-      el("code", { class: "mono", text: issued.apiKey }),
-      el("div", { class: "form-actions" },
-        el("button", { type: "button", class: "btn sm primary", text: "Copy", onClick: () => copyText(issued.apiKey) }),
-        el("button", {
-          type: "button",
-          class: "btn sm",
-          text: t("btn_use_in_snippets"),
-          onClick: () => {
-            state.connect.apiKey = issued.apiKey;
-            state.connect.keySource = issued.name;
-            state.connect.revealKey = false;
-            renderConnectMetaAndSnippet();
+    if (named.length) nodes.push(...named.map(keyRailItem));
+    else if (state.keys.loaded) nodes.push(el("div", { class: "rail-note", text: t("no_client_keys") }));
+    if (legacy) {
+      nodes.push(el("div", { class: "rail-group", text: t("key_admin_group") }), keyRailItem(legacy));
+    }
+    list.replaceChildren(...nodes);
+
+    const stale = named.filter(keyIsStale);
+    foot.hidden = stale.length === 0;
+    if (stale.length) {
+      foot.replaceChildren(el("div", { class: "rail-stale" },
+        el("span", { text: "⚠ " + t("keys_stale_banner", { n: stale.length, days: KEY_STALE_DAYS }) }),
+        el("button", { type: "button", class: "btn sm", text: t("keys_stale_cleanup"), onClick: () => cleanupStaleKeys(stale) })
+      ));
+    }
+  }
+
+  // Shared by the new-access form and a key's permission card; d holds the edited values.
+  function renderPermissionFields(d, rerender, onDirty) {
+    const ids = routableModelIds();
+    const matched = modelsMatching(d.models);
+    const addTyped = () => {
+      parseModelList(d.modelInput).forEach((m) => {
+        if (!d.models.includes(m)) d.models.push(m);
+      });
+      d.modelInput = "";
+      rerender();
+      const input = $("#keyModelAdd");
+      if (input) input.focus();
+    };
+    let matchLine;
+    if (!d.models.length) matchLine = el("p", { class: "sub", text: t("key_models_all", { total: ids.length }) });
+    else if (!matched.length) matchLine = el("p", { class: "sub warn-text", text: t("key_models_none") });
+    else {
+      const preview = matched.slice(0, 8).join(", ") + (matched.length > 8 ? " …" : "");
+      matchLine = el("p", { class: "sub", title: matched.join("\n") },
+        t("key_models_match", { n: matched.length, total: ids.length }) + colon(), el("span", { class: "mono", text: preview }));
+    }
+    return [
+      el("div", { class: "field" },
+        el("label", { for: "keyModelAdd", text: t("key_models_label") }),
+        el("div", { class: "chip-input" },
+          d.models.map((m) => el("span", { class: "tag mono chip" },
+            el("span", { text: m }),
+            el("button", {
+              type: "button",
+              class: "chip-x",
+              "aria-label": t("btn_remove") + " " + m,
+              text: "×",
+              onClick: () => {
+                d.models = d.models.filter((x) => x !== m);
+                rerender();
+              }
+            }))),
+          el("input", {
+            type: "text",
+            id: "keyModelAdd",
+            list: "allModelOptions",
+            value: d.modelInput,
+            placeholder: t(d.models.length ? "key_models_add_more" : "key_models_placeholder"),
+            autocomplete: "off",
+            spellcheck: "false",
+            onInput: (ev) => {
+              d.modelInput = ev.target.value;
+              if (onDirty) onDirty();
+            },
+            onKeydown: (ev) => {
+              if ((ev.key === "Enter" || ev.key === ",") && ev.target.value.trim()) {
+                ev.preventDefault();
+                addTyped();
+              } else if (ev.key === "Backspace" && !ev.target.value && d.models.length) {
+                d.models.pop();
+                rerender();
+                const input = $("#keyModelAdd");
+                if (input) input.focus();
+              }
+            }
+          })
+        ),
+        matchLine
+      ),
+      el("div", { class: "field" },
+        el("label", { text: t("key_providers") }),
+        el("div", { class: "pill-row" }, renderProviderPills(d.providers, (id) => {
+          toggleInList(d.providers, id);
+          rerender();
+        }))
+      ),
+      el("div", { class: "key-chat-catalog" },
+        el("label", {}, el("input", {
+          type: "checkbox",
+          checked: d.fullChatCatalog,
+          onChange: (ev) => {
+            d.fullChatCatalog = ev.target.checked;
+            rerender();
+          }
+        }), " " + t("key_full_chat_catalog")),
+        el("p", { class: "sub", text: t("key_full_chat_hint") })
+      )
+    ];
+  }
+
+  function suggestKeyName(toolId) {
+    const base = { "chat-apps": "chat-app", sdk: "my-app" }[toolId] || toolId || "";
+    if (!base) return "";
+    let name = base;
+    for (let i = 2; state.keys.list.some((k) => k.name === name); i++) name = base + "-" + i;
+    return name;
+  }
+
+  function renderNewKeyCard() {
+    if (!state.keys.create) {
+      state.keys.create = { tool: "", name: "", nameTouched: false, providers: [], models: [], modelInput: "", fullChatCatalog: false };
+    }
+    const c = state.keys.create;
+    const pickTool = (id) => {
+      c.tool = c.tool === id ? "" : id;
+      if (!c.nameTouched) c.name = suggestKeyName(c.tool);
+      if (c.tool === "pkm-app" && !c.models.length) c.models = ["pkm-*"];
+      renderConnectView();
+    };
+    const hasNamed = state.keys.list.some((k) => !k.legacy);
+    return el("div", { class: "card detail-card new-access" },
+      el("h2", { text: t("new_access_title") }),
+      el("p", { class: "sub", text: t("new_access_sub") }),
+      el("div", { class: "field" },
+        el("label", { text: t("new_access_tool") }),
+        el("div", { class: "pill-row" }, harnessList().map((h) => renderTogglePill(h.name, c.tool === h.id, () => pickTool(h.id))))
+      ),
+      el("div", { class: "field" },
+        el("label", { for: "newKeyName", text: t("key_name") }),
+        el("input", {
+          type: "text",
+          id: "newKeyName",
+          value: c.name,
+          maxlength: "64",
+          placeholder: "pkm-app",
+          autocomplete: "off",
+          spellcheck: "false",
+          onInput: (ev) => {
+            c.name = ev.target.value;
+            c.nameTouched = true;
+          },
+          onKeydown: (ev) => {
+            if (ev.key === "Enter") createClientKey();
           }
         }),
+        el("p", { class: "sub", text: t("key_name_hint") })
+      ),
+      el("h3", { class: "perm-title", text: t("key_perm_title") }),
+      renderPermissionFields(c, renderConnectView),
+      el("div", { class: "form-actions" },
+        el("button", { type: "button", class: "btn primary", text: t("btn_create_key"), onClick: createClientKey }),
+        hasNamed ? el("button", {
+          type: "button",
+          class: "btn subtle",
+          text: t("btn_cancel"),
+          onClick: () => {
+            state.keys.creating = false;
+            state.keys.create = null;
+            syncConnectHash();
+            renderConnectView();
+          }
+        }) : null
+      )
+    );
+  }
+
+  function renderIssuedBanner(name, secret) {
+    return el("div", { class: "notice-banner warn key-issued" },
+      el("div", { text: t("key_issued", { name }) }),
+      el("code", { class: "mono", text: secret }),
+      el("div", { class: "form-actions" },
+        el("button", { type: "button", class: "btn sm primary", text: t("btn_copy"), onClick: () => copyText(secret) }),
         el("button", {
           type: "button",
           class: "btn sm subtle",
           text: t("btn_dismiss"),
           onClick: () => {
-            state.keys.issued = null;
-            renderIssuedKey();
+            state.keys.issued = "";
+            renderConnectView();
           }
         })
-      )
-    ));
+      ));
   }
 
-  function renderKeyEditor(row, edit) {
-    return el("div", { class: "key-edit" },
-      el("div", { class: "field" },
-        el("label", { text: t("key_providers") }),
-        el("div", { class: "pill-row" }, renderProviderPills(edit.providers, (id) => {
-          toggleInList(edit.providers, id);
-          renderClientKeys();
-        }))
-      ),
-      el("div", { class: "field" },
-        el("label", { text: t("key_models") }),
-        el("input", {
-          type: "text",
-          value: edit.models,
-          placeholder: "notes-*, kb-embed",
-          onInput: (ev) => { edit.models = ev.target.value; }
-        })
-      ),
-      el("div", { class: "key-chat-catalog" },
-        el("label", {}, el("input", {
-          type: "checkbox",
-          checked: edit.fullChatCatalog,
-          "aria-describedby": "key-chat-hint-" + row.id,
-          onChange: (ev) => { edit.fullChatCatalog = ev.target.checked; }
-        }), " " + t("key_full_chat_catalog")),
-        el("p", { class: "sub", id: "key-chat-hint-" + row.id, text: t("key_full_chat_hint") })
-      ),
+  function renderKeyUsageGrid(row) {
+    const last = keyLastUsed(row);
+    const u = keyUsage(row);
+    const calls = u.errors_7d
+      ? t("key_calls_err", { n: formatCompactNum(u.calls_7d), e: formatCompactNum(u.errors_7d) })
+      : formatCompactNum(u.calls_7d);
+    return el("div", { class: "kv-grid key-usage-grid" },
+      kvBox(t("key_last_used"), last ? relTime(last) : t("key_never_used"), last ? new Date(last).toLocaleString() : ""),
+      kvBox(t("key_calls_7d"), calls),
+      kvBox(t("key_tokens_7d"), formatCompactNum(u.tokens_7d)),
+      row.created_at ? kvBox(t("key_created"), new Date(row.created_at).toLocaleDateString()) : null
+    );
+  }
+
+  function keyDraft(row) {
+    if (!state.keys.draft || state.keys.draft.name !== row.name) {
+      state.keys.draft = {
+        name: row.name,
+        providers: (row.allowed_providers || []).slice(),
+        models: (row.allowed_models || []).slice(),
+        fullChatCatalog: !!row.full_chat_catalog,
+        modelInput: ""
+      };
+    }
+    return state.keys.draft;
+  }
+
+  function draftDirty(row, d) {
+    return !sameSet(d.providers, row.allowed_providers || []) || !sameSet(withPendingModels(d), row.allowed_models || []) ||
+      d.fullChatCatalog !== !!row.full_chat_catalog;
+  }
+
+  function renderKeyPermissions(row) {
+    const d = keyDraft(row);
+    const dirty = draftDirty(row, d);
+    const onDirty = () => {
+      const save = $("#keyPermSave");
+      if (save) save.disabled = !draftDirty(row, d);
+    };
+    return el("div", { class: "card detail-card" },
+      el("h2", { text: t("key_perm_title") }),
+      el("p", { class: "sub", text: t("key_perm_sub") }),
+      el("div", { class: "key-perm" }, renderPermissionFields(d, renderConnectView, onDirty)),
       el("div", { class: "form-actions" },
-        el("button", {
-          type: "button",
-          class: "btn sm primary",
-          text: t("btn_save"),
-          onClick: () => patchClientKey(row, {
-            allowed_providers: edit.providers,
-            allowed_models: parseModelList(edit.models),
-            full_chat_catalog: edit.fullChatCatalog
-          })
-        }),
-        el("button", {
+        el("button", { type: "button", id: "keyPermSave", class: "btn sm primary", disabled: !dirty, text: t("btn_save"), onClick: () => saveKeyPermissions(row, d) }),
+        dirty ? el("button", {
           type: "button",
           class: "btn sm subtle",
-          text: t("btn_cancel"),
+          text: t("btn_reset"),
           onClick: () => {
-            delete state.keys.editing[row.id];
-            renderClientKeys();
+            state.keys.draft = null;
+            renderConnectView();
           }
-        })
+        }) : null
       )
     );
   }
 
-  function renderClientKeyRow(row) {
-    const stats = row.stats || null;
-    const lastUsed = (stats && stats.last_used_at) || row.last_used_at;
-    const providers = row.allowed_providers || [];
-    const modelsList = row.allowed_models || [];
-    const statusTag = row.legacy
-      ? el("span", { class: "tag purple", text: t("key_legacy") })
-      : el("span", { class: "tag " + (row.disabled ? "err" : "ok"), text: row.disabled ? t("key_disabled") : t("key_active") });
-    const statsText = stats
-      ? formatCompactNum(stats.requests) + " req · " + formatCompactNum(stats.errors) + " err · " +
-        formatCompactNum(stats.input_tokens) + " / " + formatCompactNum(stats.output_tokens) + " tok"
-      : "0 req";
-    const edit = state.keys.editing[row.id];
-
-    return el("div", { class: "key-row" },
-      el("div", { class: "key-head" },
-        el("div", { class: "key-meta" },
-          el("strong", { text: row.name }),
-          el("span", { class: "mono muted-count", text: row.masked_key }),
-          statusTag
-        ),
-        el("div", { class: "key-meta" },
-          el("span", { class: "muted-count", text: statsText }),
-          el("span", {
+  function renderKeyLimits(row) {
+    return el("div", { class: "card detail-card" },
+      el("h2", { text: t("key_limits_title") }),
+      el("p", { class: "sub", text: t("key_limits_sub") }),
+      el("div", { class: "cap-rows" }, ["day", "month"].map((period) => {
+        const cap = keyCap(row.name, period);
+        return el("div", { class: "cap-row" },
+          el("label", { for: "keyCap-" + period, text: t("cap_" + period) }),
+          el("span", { class: "cap-input" }, "$", el("input", {
+            type: "number",
+            id: "keyCap-" + period,
+            min: "0",
+            step: "0.5",
+            value: cap && cap.usd ? String(cap.usd) : "",
+            placeholder: t("cap_none")
+          })),
+          cap ? el("span", {
             class: "muted-count",
-            text: t("key_last_used") + ": " + (lastUsed ? new Date(lastUsed).toLocaleString() : t("key_never_used"))
-          }),
-          row.legacy ? null : [
-            el("button", {
-              type: "button",
-              class: "btn sm subtle",
-              text: t("btn_edit"),
-              onClick: () => {
-                state.keys.editing[row.id] = { providers: providers.slice(), models: modelsList.join(", "),
-                  fullChatCatalog: Boolean(row.full_chat_catalog) };
-                renderClientKeys();
-              }
-            }),
+            text: t("cap_spent", { spent: formatUSD(cap.spent_usd), reset: new Date(cap.resets_at).toLocaleString() })
+          }) : null
+        );
+      })),
+      el("div", { class: "form-actions" },
+        el("button", { type: "button", class: "btn sm", text: t("btn_save_limits"), onClick: () => saveKeyCaps(row) }))
+    );
+  }
+
+  function connectFlavorSpec(key, model) {
+    const origin = window.location.origin;
+    switch (state.connect.flavor) {
+      case "openai-responses":
+        return {
+          baseUrl: origin + "/v1",
+          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
+          curl: 'curl -s "' + origin + '/v1/responses" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","input":"Say OK."}\'',
+          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.responses.create(model="' + model + '", input="Say OK.")\nprint(resp.output_text)'
+        };
+      case "anthropic":
+        return {
+          baseUrl: origin + "/anthropic",
+          envVars: 'export ANTHROPIC_BASE_URL="' + origin + '/anthropic"\nexport ANTHROPIC_API_KEY="' + key + '"',
+          curl: 'curl -s "' + origin + '/anthropic/v1/messages" \\\n  -H "x-api-key: ' + key + '" \\\n  -H "anthropic-version: 2023-06-01" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","max_tokens":128,"messages":[{"role":"user","content":"Say OK."}]}\'',
+          python: 'import anthropic\n\nclient = anthropic.Anthropic(base_url="' + origin + '/anthropic", api_key="' + key + '")\nmsg = client.messages.create(\n    model="' + model + '",\n    max_tokens=128,\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(msg.content[0].text)'
+        };
+      case "gemini":
+        return {
+          baseUrl: origin + "/v1beta",
+          envVars: 'export GOOGLE_GEMINI_BASE_URL="' + origin + '"\nexport GEMINI_API_KEY="' + key + '"',
+          curl: 'curl -s "' + origin + '/v1beta/models/' + model + ':generateContent" \\\n  -H "x-goog-api-key: ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"contents":[{"role":"user","parts":[{"text":"Say OK."}]}]}\'',
+          python: 'from google import genai\nfrom google.genai import types\n\nclient = genai.Client(\n    api_key="' + key + '",\n    http_options=types.HttpOptions(base_url="' + origin + '"),\n)\nresp = client.models.generate_content(model="' + model + '", contents="Say OK.")\nprint(resp.text)'
+        };
+      default:
+        return {
+          baseUrl: origin + "/v1",
+          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
+          curl: 'curl -s "' + origin + '/v1/chat/completions" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","messages":[{"role":"user","content":"Say OK."}]}\'',
+          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.chat.completions.create(\n    model="' + model + '",\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(resp.choices[0].message.content)'
+        };
+    }
+  }
+
+  // The key that goes into copied snippets (the plaintext when this page issued it, else a
+  // placeholder) and the form shown on screen (masked unless revealed).
+  function snippetKeys(row) {
+    const secret = state.keys.secrets[row.name] || "";
+    const key = secret || t("key_placeholder", { name: row.name });
+    return { secret, key, shown: secret && !state.keys.reveal ? maskSecret(secret) : key };
+  }
+
+  // The example model: what was typed, else the first routed alias this key may call.
+  function guideModel(row) {
+    return state.keys.guideModel || defaultGuideModel(row);
+  }
+
+  function defaultGuideModel(row) {
+    const routed = (state.models || []).filter((m) => m.active_provider && m.client_model);
+    const ordered = routed.filter((m) => m.explicit).concat(routed.filter((m) => !m.explicit)).map((m) => m.client_model);
+    const pats = (row && row.allowed_models) || [];
+    const allowed = pats.length ? ordered.filter((id) => pats.some((p) => patternMatches(p, id))) : ordered;
+    return ["pkm-chat"].find((id) => allowed.includes(id)) || allowed[0] ||
+      pats.find((p) => !p.endsWith("*")) || "pkm-chat";
+  }
+
+  function keyHarness(row) {
+    const list = harnessList();
+    const saved = state.keys.harness[row.name];
+    if (saved) return saved;
+    const byName = list.find((h) => row.name === h.id || row.name.startsWith(h.id + "-"));
+    return byName ? byName.id : (list[0] ? list[0].id : "");
+  }
+
+  const SNIPPET_LANGS = [["shell", "Shell env"], ["curl", "curl"], ["python", "Python SDK"]];
+  const SNIPPET_FLAVORS = [["openai-chat", "OpenAI Chat"], ["openai-responses", "Responses"], ["anthropic", "Anthropic"], ["gemini", "Gemini"]];
+
+  function genericSnippet(row, key) {
+    const spec = connectFlavorSpec(key, guideModel(row));
+    return spec[state.connect.lang === "shell" ? "envVars" : state.connect.lang] || spec.envVars;
+  }
+
+  function renderGenericSnippets(row) {
+    const seg = (items, current, onPick) => el("div", { class: "seg" }, items.map(([id, label]) => el("button", {
+      type: "button",
+      class: "seg-btn" + (id === current ? " on" : ""),
+      text: label,
+      onClick: () => onPick(id)
+    })));
+    return el("div", { class: "generic-snippets" },
+      el("div", { class: "snip-tabs-row" },
+        seg(SNIPPET_FLAVORS, state.connect.flavor, (id) => {
+          state.connect.flavor = id;
+          renderConnectView();
+        }),
+        seg(SNIPPET_LANGS, state.connect.lang, (id) => {
+          state.connect.lang = id;
+          renderConnectView();
+        }),
+        el("button", { type: "button", class: "btn sm", text: t("btn_copy"), onClick: () => copyText(genericSnippet(row, snippetKeys(row).key)) })
+      ),
+      el("pre", { class: "code-block", id: "genericSnippetCode", text: genericSnippet(row, snippetKeys(row).shown) })
+    );
+  }
+
+  function renderHarnessGuide(row) {
+    if (!window.NexusConnectGuide || !row) return;
+    const k = snippetKeys(row);
+    window.NexusConnectGuide.render({
+      origin: window.location.origin,
+      key: k.key,
+      displayKey: k.shown,
+      model: guideModel(row),
+      lang: state.lang,
+      el,
+      copy: copyText,
+      selected: keyHarness(row),
+      onSelect: (id) => {
+        state.keys.harness[row.name] = id;
+        renderHarnessGuide(row);
+      }
+    });
+    const code = $("#genericSnippetCode");
+    if (code) code.textContent = genericSnippet(row, k.shown);
+  }
+
+  function renderKeyAccess(row) {
+    const k = snippetKeys(row);
+    const detailsOpen = (id) => !!state.keys.open[id];
+    const details = (id, summary, body) => el("details", {
+      class: "access-more",
+      open: detailsOpen(id) ? "" : null,
+      onToggle: (ev) => { state.keys.open[id] = ev.target.open; }
+    }, el("summary", { text: summary }), body);
+    return el("div", { class: "card detail-card" },
+      el("div", { class: "panel-head" },
+        el("div", {},
+          el("h2", { text: t("access_title") }),
+          el("p", { class: "sub", text: t("access_sub") })),
+        el("div", { class: "field guide-model-field" },
+          el("label", { for: "guideModelInput", text: t("guide_model") }),
+          el("input", {
+            type: "text",
+            id: "guideModelInput",
+            list: "allModelOptions",
+            autocomplete: "off",
+            spellcheck: "false",
+            value: state.keys.guideModel,
+            placeholder: defaultGuideModel(row),
+            onInput: (ev) => {
+              state.keys.guideModel = ev.target.value.trim();
+              renderHarnessGuide(row);
+            }
+          }))
+      ),
+      el("div", { class: "notice-banner access-key-note" + (k.secret ? "" : " warn") },
+        el("span", { text: k.secret ? t("access_key_filled") : t("access_key_placeholder", { name: row.name }) }),
+        k.secret
+          ? el("button", {
+            type: "button",
+            class: "btn sm subtle",
+            text: state.keys.reveal ? t("btn_hide_key") : t("btn_show_key"),
+            onClick: () => {
+              state.keys.reveal = !state.keys.reveal;
+              renderConnectView();
+            }
+          })
+          : el("button", { type: "button", class: "btn sm subtle", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) })
+      ),
+      el("div", { class: "guide-layout" },
+        el("div", { class: "guide-list", id: "guideHarnessList", role: "tablist" }),
+        el("div", { class: "guide-detail", id: "guideHarnessDetail" })
+      ),
+      details("generic", t("access_generic"), renderGenericSnippets(row)),
+      details("sop", t("access_sop"), el("div", { id: "guideSop" }))
+    );
+  }
+
+  function renderKeyDetail(row) {
+    const secret = state.keys.issued === row.name ? state.keys.secrets[row.name] : "";
+    return [
+      el("div", { class: "card detail-card" },
+        el("div", { class: "panel-head" },
+          el("div", { class: "route-head-row" },
+            el("h2", { class: "mono key-title", text: row.name }),
+            el("span", { class: "tag " + (row.disabled ? "err" : "ok"), text: row.disabled ? t("key_disabled") : t("key_active") }),
+            el("span", { class: "mono muted-count", text: row.masked_key })
+          ),
+          el("div", { class: "top-actions" },
+            el("button", { type: "button", class: "btn sm", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) }),
             el("button", {
               type: "button",
               class: "btn sm",
@@ -3005,39 +3561,60 @@
               onClick: () => patchClientKey(row, { disabled: !row.disabled })
             }),
             el("button", { type: "button", class: "btn sm danger", text: t("btn_delete"), onClick: () => deleteClientKey(row) })
-          ]
-        )
+          )
+        ),
+        secret ? renderIssuedBanner(row.name, secret) : null,
+        row.disabled ? el("div", { class: "notice-banner err", text: t("key_disabled_banner") }) : null,
+        renderKeyUsageGrid(row)
       ),
-      row.legacy ? null : el("div", { class: "key-meta" },
-        row.full_chat_catalog ? el("span", { class: "tag accent", text: t("key_full_chat_catalog") }) : null,
-        providers.length
-          ? providers.map((p) => el("span", { class: "tag accent", text: p }))
-          : el("span", { class: "tag", text: t("all_providers") }),
-        modelsList.length
-          ? modelsList.map((m) => el("span", { class: "tag mono", text: m }))
-          : el("span", { class: "tag", text: t("all_models") })
-      ),
-      edit ? renderKeyEditor(row, edit) : null
-    );
+      renderKeyPermissions(row),
+      renderKeyLimits(row),
+      renderKeyAccess(row)
+    ];
   }
 
-  function renderClientKeys() {
-    const pills = $("#keyCreateProviders");
-    if (pills) {
-      pills.replaceChildren(...renderProviderPills(state.keys.draftProviders, (id) => {
-        toggleInList(state.keys.draftProviders, id);
-        renderClientKeys();
-      }));
+  function renderLegacyKeyDetail(row) {
+    const calls = keyUsage(row).calls_7d;
+    return [el("div", { class: "card detail-card" },
+      el("div", { class: "route-head-row" },
+        el("h2", { class: "key-title", text: t("key_admin_title") }),
+        el("span", { class: "tag purple", text: t("key_legacy") }),
+        el("span", { class: "mono muted-count", text: row.masked_key })
+      ),
+      el("div", { class: "notice-banner warn", text: t("key_admin_warn") }),
+      calls > 0 ? el("div", { class: "notice-banner warn", text: t("key_admin_in_use", { n: formatCompactNum(calls) }) }) : null,
+      renderKeyUsageGrid(row),
+      el("div", { class: "form-actions" },
+        el("button", { type: "button", class: "btn sm primary", text: t("btn_new_access"), onClick: startNewKey }))
+    )];
+  }
+
+  function renderConnectView() {
+    const pane = $("#keyDetailPane");
+    if (!pane) return;
+    if (state.keys.loaded && !state.keys.creating && !selectedKey()) {
+      // Open the most recently used key, or the new-access form when there is none yet.
+      const first = sortedNamedKeys()[0];
+      if (first) state.keys.selected = first.name;
+      else state.keys.creating = true;
+      syncConnectHash();
     }
-    renderIssuedKey();
-    const box = $("#clientKeysList");
-    if (!box) return;
-    const rows = state.keys.list || [];
-    const children = rows.map(renderClientKeyRow);
-    if (!rows.some((r) => !r.legacy)) {
-      children.push(el("div", { class: "empty-state", text: t("no_client_keys") }));
+    renderKeysRail();
+    if (!state.keys.loaded) {
+      pane.replaceChildren();
+      return;
     }
-    box.replaceChildren(...children);
+    const row = selectedKey();
+    if (!row) {
+      pane.replaceChildren(renderNewKeyCard());
+      return;
+    }
+    if (row.legacy) {
+      pane.replaceChildren(...renderLegacyKeyDetail(row));
+      return;
+    }
+    pane.replaceChildren(...renderKeyDetail(row));
+    renderHarnessGuide(row);
   }
 
   function wireStaticEvents() {
@@ -3123,27 +3700,7 @@
     });
 
     // Connect bindings
-    $("#connectFlavorSeg").addEventListener("click", (ev) => {
-      const btn = ev.target.closest("[data-flavor]");
-      if (!btn) return;
-      state.connect.flavor = btn.dataset.flavor;
-      document.querySelectorAll("#connectFlavorSeg [data-flavor]").forEach((b) => {
-        b.classList.toggle("on", b.dataset.flavor === state.connect.flavor);
-      });
-      renderConnectMetaAndSnippet();
-    });
-    $("#connectLangSeg").addEventListener("click", (ev) => {
-      const btn = ev.target.closest("[data-clang]");
-      if (!btn) return;
-      state.connect.lang = btn.dataset.clang;
-      document.querySelectorAll("#connectLangSeg [data-clang]").forEach((b) => {
-        b.classList.toggle("on", b.dataset.clang === state.connect.lang);
-      });
-      renderConnectMetaAndSnippet();
-    });
-    $("#copySnippetBtn").addEventListener("click", () => {
-      copyText($("#connectSnippetCode").textContent || "");
-    });
+    $("#newKeyBtn").addEventListener("click", startNewKey);
     $("#toggleLoggingBtn").addEventListener("click", async () => {
       const next = !state.connect.loggingEnabled;
       const r = await apiJSON("/api/request-logs/toggle", {
@@ -3157,12 +3714,6 @@
       }
     });
     $("#refreshLogsBtn").addEventListener("click", () => loadLogsData());
-    $("#refreshKeysBtn").addEventListener("click", loadClientKeys);
-    $("#guideModelInput").addEventListener("input", renderHarnessGuide);
-    $("#createKeyBtn").addEventListener("click", createClientKey);
-    $("#keyNameInput").addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") createClientKey();
-    });
   }
 
   async function init() {

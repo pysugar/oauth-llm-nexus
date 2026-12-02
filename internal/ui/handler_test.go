@@ -21,7 +21,7 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 			t.Fatalf("GET %s expected text/html content type, got %q", path, rec.Header().Get("Content-Type"))
 		}
 		if !strings.Contains(rec.Body.String(), "/ui/app.js") || !strings.Contains(rec.Body.String(), "/ui/app.css") ||
-			!strings.Contains(rec.Body.String(), `id="clientKeysList"`) {
+			!strings.Contains(rec.Body.String(), `id="keysRailList"`) {
 			t.Fatalf("GET %s missing asset references", path)
 		}
 	}
@@ -40,7 +40,8 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		{path: "/ui/model-catalog.js", want: "/api/gateway/model-catalog/tags"},
 		{path: "/ui/app.js", want: `"PATCH"`},
 		{path: "/ui/app.js", want: "/api/gateway/keys"},
-		{path: "/ui/app.css", want: ".key-row"},
+		{path: "/ui/app.js", want: "/rotate"},
+		{path: "/ui/app.css", want: ".chip-input"},
 		{path: "/ui/favicon.svg", want: "<svg"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, asset.path, nil)
@@ -55,7 +56,8 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 	}
 }
 
-// The console's tabs end with Logs and then the model catalog, and the connect guide ships with it.
+// The console's tabs end with Logs and then the model catalog, and the connect view (key rail,
+// detail pane, harness guide) ships with it.
 func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 	h := Handler()
 	rec := httptest.NewRecorder()
@@ -72,9 +74,9 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 			t.Fatalf("tab %q comes before %q", view, order[len(order)-2])
 		}
 	}
-	if !strings.Contains(body, `data-view-panel="logs"`) || !strings.Contains(body, `id="harnessGuidePanel"`) ||
+	if !strings.Contains(body, `data-view-panel="logs"`) || !strings.Contains(body, `id="keyDetailPane"`) ||
 		!strings.Contains(body, "/ui/connect-guide.js") {
-		t.Fatal("index is missing the logs view or the harness guide")
+		t.Fatal("index is missing the logs view or the connect view")
 	}
 	if strings.Index(body, `id="activityTitle"`) < strings.Index(body, `data-view-panel="logs"`) {
 		t.Fatal("the activity log should live in the logs view, not the connect view")
