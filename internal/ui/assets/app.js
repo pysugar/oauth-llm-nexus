@@ -123,12 +123,13 @@
       connect_title: "客户端接入指南",
       connect_sub: "将任意 SDK、Claude Code 或 Codex 的 Base URL 指向当前 Nexus 实例即可透明切换后端。",
       copy_snippet: "复制代码片段",
-      activity_title: "近期网关调用流水",
-      activity_sub: "默认关闭请求落盘以保护性能；开启后可在此展开查看完整路由与请求报文。",
+      activity_title: "网关调用日志",
+      activity_sub: "记录每次调用的路由、状态与请求报文，重启后保留。关闭后不再写入新记录，已有记录不受影响。",
       enable_logging: "开启请求记录",
       disable_logging: "关闭请求记录",
-      logging_off_hint: "请求日志记录当前处于关闭状态，仅记录你开启之后的真实接口调用。",
+      logging_off_hint: "请求记录已关闭：新的调用不会写入，下面是关闭前的记录。",
       no_logs: "暂无调用记录。",
+      logs_more: "加载更多（已显示 {n} / {total}）",
       copied: "已复制到剪贴板",
       switched: "已切换主后端：{model} → {provider}",
       added_route: "已添加备选路由：{model} → {provider}",
@@ -287,12 +288,13 @@
       connect_title: "Connect Client SDKs & Agents",
       connect_sub: "Point any OpenAI, Responses, Anthropic, or Gemini client at Nexus without code changes.",
       copy_snippet: "Copy Snippet",
-      activity_title: "Recent Gateway Activity",
-      activity_sub: "Request logging is off by default; enable it to inspect payloads and provenance headers.",
+      activity_title: "Gateway Call Log",
+      activity_sub: "Each call with its route, status and payloads, kept across restarts. Turning logging off stops new records; existing ones stay.",
       enable_logging: "Enable Logging",
       disable_logging: "Disable Logging",
-      logging_off_hint: "Request logging is currently disabled.",
-      no_logs: "No recent requests logged.",
+      logging_off_hint: "Request logging is off: new calls are not recorded. The records below are from before.",
+      no_logs: "No requests logged yet.",
+      logs_more: "Load more ({n} of {total} shown)",
       copied: "Copied to clipboard",
       switched: "Primary switched: {model} → {provider}",
       added_route: "Added backup route: {model} → {provider}",
@@ -387,6 +389,8 @@
       revealKey: false,
       loggingEnabled: false,
       logs: [],
+      logsPage: 0,
+      logsTotal: 0,
       expandedLogs: {}
     },
     keys: {
@@ -2210,17 +2214,22 @@
     renderConnectMetaAndSnippet();
   }
 
-  // The Logs view: request log switch and the latest gateway calls.
-  async function loadLogsData() {
+  // The Logs view: request log switch and the saved gateway calls, newest first, a page at a time.
+  const LOGS_PAGE_SIZE = 50;
+  async function loadLogsData(more) {
+    const page = more ? state.connect.logsPage + 1 : 1;
     const [statusRes, logsRes] = await Promise.all([
       apiJSON("/api/request-logs/status"),
-      apiJSON("/api/request-logs?limit=40&since=120")
+      apiJSON("/api/request-logs/history?page=" + page + "&size=" + LOGS_PAGE_SIZE)
     ]);
     if (statusRes.ok) {
       state.connect.loggingEnabled = !!statusRes.data.enabled;
     }
     if (logsRes.ok) {
-      state.connect.logs = logsRes.data.logs || [];
+      const rows = logsRes.data.logs || [];
+      state.connect.logs = more ? state.connect.logs.concat(rows) : rows;
+      state.connect.logsPage = page;
+      state.connect.logsTotal = Number(logsRes.data.total || 0);
     }
     renderActivityLogs();
   }
@@ -2354,7 +2363,8 @@
     logs.forEach((row) => {
       const ok = row.status >= 200 && row.status < 300;
       const expanded = !!state.connect.expandedLogs[row.id];
-      const ts = row.timestamp ? new Date(row.timestamp).toLocaleTimeString() : "-";
+      const when = row.timestamp ? new Date(row.timestamp) : null;
+      const ts = !when ? "-" : (when.toDateString() === new Date().toDateString() ? when.toLocaleTimeString() : when.toLocaleString());
       const modelTxt = row.mapped_model && row.mapped_model !== row.model
         ? row.model + " → " + row.mapped_model
         : (row.model || "-");
@@ -2385,6 +2395,16 @@
         ) : null
       ));
     });
+    if (logs.length < state.connect.logsTotal) {
+      children.push(el("div", { style: "display:flex;justify-content:center;margin-top:10px" },
+        el("button", {
+          type: "button",
+          class: "btn subtle",
+          text: t("logs_more", { n: logs.length, total: state.connect.logsTotal }),
+          onClick: () => loadLogsData(true)
+        })
+      ));
+    }
     box.replaceChildren(...children);
   }
 
@@ -2793,7 +2813,7 @@
         loadLogsData();
       }
     });
-    $("#refreshLogsBtn").addEventListener("click", loadLogsData);
+    $("#refreshLogsBtn").addEventListener("click", () => loadLogsData());
     $("#refreshKeysBtn").addEventListener("click", loadClientKeys);
     $("#guideModelInput").addEventListener("input", renderHarnessGuide);
     $("#createKeyBtn").addEventListener("click", createClientKey);
