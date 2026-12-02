@@ -122,77 +122,22 @@
       </div>
     </section>
 
-    <!-- View 2: Routing & Model Switching -->
+    <!-- View 2: Routing: where each public model name goes, and why -->
     <section class="view" id="view-routing" data-view-panel="routing" hidden>
-      <div class="card panel">
-        <div class="panel-head">
-          <div>
-            <h2 id="routeEditorTitle"></h2>
-            <p class="sub" id="routeEditorSub"></p>
+      <div class="split-layout">
+        <aside class="rail card route-rail">
+          <div class="rail-head">
+            <h2><span id="routesRailTitle"></span> <span class="muted-count" id="routesRailCount">0</span></h2>
+            <button type="button" class="btn sm" id="newAliasBtn"></button>
           </div>
-        </div>
-        <div class="form-grid" id="routeBindForm">
-          <div class="field">
-            <label for="bindClientModel" id="lblClientModel"></label>
-            <input type="text" id="bindClientModel" list="allModelOptions" placeholder="gpt-4o-mini / claude-sonnet-4-5">
+          <div class="rail-search">
+            <input type="search" id="routingSearchInput" autocomplete="off" spellcheck="false">
           </div>
-          <div class="field">
-            <label for="bindProvider" id="lblBackendProvider"></label>
-            <select id="bindProvider"></select>
-          </div>
-          <div class="field">
-            <label for="bindTargetModel" id="lblTargetModel"></label>
-            <input type="text" id="bindTargetModel" list="bindProviderModels" placeholder="Defaults to client model">
-            <datalist id="bindProviderModels"></datalist>
-          </div>
-          <div class="field">
-            <label for="bindStrategy" id="lblStrategy"></label>
-            <select id="bindStrategy">
-              <option value="failover">Failover</option>
-              <option value="pinned">Pinned</option>
-              <option value="rotate">Rotate</option>
-              <option value="usage">Least used</option>
-              <option value="fastest">Fastest</option>
-            </select>
-          </div>
-          <div class="field form-actions">
-            <button type="button" class="btn primary" id="bindSelectBtn"></button>
-            <button type="button" class="btn" id="bindAddBackupBtn"></button>
-          </div>
-        </div>
-      </div>
+          <div class="rail-list" id="routesRailList"></div>
+          <div class="rail-foot" id="routesRailFoot" hidden></div>
+        </aside>
 
-      <div class="card panel" aria-labelledby="familyEffortTitle">
-        <div class="panel-head">
-          <div>
-            <h2 id="familyEffortTitle"></h2>
-            <p class="sub" id="familyEffortHelp"></p>
-          </div>
-        </div>
-        <div class="form-grid" id="familyEffortFields"></div>
-        <div class="sub" role="status" id="familyEffortStatus"></div>
-      </div>
-
-      <div class="card panel">
-        <div class="toolbar">
-          <div class="seg" id="routingFilterTabs">
-            <button type="button" class="seg-btn on" data-rtab="routes"></button>
-            <button type="button" class="seg-btn" data-rtab="matrix"></button>
-            <button type="button" class="seg-btn" data-rtab="catalog"></button>
-            <button type="button" class="seg-btn" data-rtab="unregistered"></button>
-            <button type="button" class="seg-btn" data-rtab="all"></button>
-          </div>
-          <div class="toolbar-right">
-            <button type="button" class="toggle-pill" id="matrixMultiOnlyBtn" hidden>
-              <i class="toggle-dot"></i>
-              <span id="matrixMultiOnlyLabel"></span>
-            </button>
-            <div class="search-box">
-              <input type="search" id="routingSearchInput" placeholder="Filter model, provider, or target…">
-            </div>
-          </div>
-        </div>
-        <div class="routes-list" id="routingModelsList"></div>
+        <div class="detail-pane" id="routeDetailPane"></div>
       </div>
     </section>
 

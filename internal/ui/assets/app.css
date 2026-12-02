@@ -1408,3 +1408,115 @@ input:focus, select:focus {
 .guide-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
 .guide-notes { margin: 6px 0 0; padding: 10px 12px 10px 28px; border-radius: 8px; background: var(--amber-soft); color: var(--fg-2); line-height: 1.6; }
 @media (max-width: 860px) { .guide-layout { grid-template-columns: 1fr; } }
+
+/* Routing: name rail + detail */
+.route-rail .rail-list {
+  max-height: calc(100vh - 230px);
+  overflow-y: auto;
+}
+
+.rail-search {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.rail-search input {
+  width: 100%;
+}
+
+.rail-group {
+  padding: 8px 14px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--card-2);
+  border-bottom: 1px solid var(--line-2);
+}
+
+.rail-note {
+  padding: 8px 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rail-item-main {
+  min-width: 0;
+}
+
+.rail-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--amber);
+}
+
+.route-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.strategy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.strategy-row select {
+  width: auto;
+}
+
+.route-health ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.cand-move {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.cand-move .btn {
+  padding: 0 7px;
+}
+
+.cand-others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.add-cand-title {
+  margin: 16px 0 6px;
+  font-size: 13px;
+}
+
+.add-cand {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+@media (max-width: 860px) {
+  .route-rail .rail-list {
+    max-height: none;
+  }
+  .add-cand {
+    grid-template-columns: 1fr;
+  }
+}
