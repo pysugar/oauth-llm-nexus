@@ -594,6 +594,117 @@ func DeleteModelRoute(db *gorm.DB, id uint) error {
 	return nil
 }
 
+// ErrRouteOrderMismatch means a reorder did not name exactly the model's active routes, which
+// happens when the page that sent it is out of date.
+var ErrRouteOrderMismatch = errors.New("route order does not match the model's current routes")
+
+// ReorderModelRoutes gives clientModel's active routes priorities 0..n-1 in the order of ids.
+// ids must name every active route exactly once; inactive routes keep their place after them.
+func ReorderModelRoutes(db *gorm.DB, clientModel string, ids []uint) error {
+	clientModel = strings.TrimSpace(clientModel)
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var rows []models.ModelRoute
+		if err := tx.Where("client_model = ?", clientModel).Order("priority asc, id asc").Find(&rows).Error; err != nil {
+			return err
+		}
+		pos := make(map[uint]int, len(ids))
+		for i, id := range ids {
+			if _, dup := pos[id]; dup {
+				return ErrRouteOrderMismatch
+			}
+			pos[id] = i
+		}
+		active := 0
+		for _, row := range rows {
+			if !row.IsActive {
+				continue
+			}
+			active++
+			if _, ok := pos[row.ID]; !ok {
+				return ErrRouteOrderMismatch
+			}
+		}
+		if active != len(ids) {
+			return ErrRouteOrderMismatch
+		}
+		next := len(ids)
+		for _, row := range rows {
+			priority, ok := pos[row.ID]
+			if !row.IsActive {
+				priority, ok = next, true
+				next++
+			}
+			if ok && priority != row.Priority {
+				if err := tx.Model(&models.ModelRoute{}).Where("id = ?", row.ID).Update("priority", priority).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	loadModelRouteCache(db)
+	return nil
+}
+
+// DeleteModelAlias removes every route of clientModel and its routing policy, so the name falls
+// back to catalog discovery. It returns how many routes were removed.
+func DeleteModelAlias(db *gorm.DB, clientModel string) (int64, error) {
+	clientModel = strings.TrimSpace(clientModel)
+	if clientModel == "" {
+		return 0, fmt.Errorf("client model is required")
+	}
+	var removed int64
+	err := db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("client_model = ?", clientModel).Delete(&models.ModelRoute{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removed = res.RowsAffected
+		if tx.Migrator().HasTable(&models.ModelPolicy{}) {
+			return tx.Where("client_model = ?", clientModel).Delete(&models.ModelPolicy{}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	loadModelRouteCache(db)
+	return removed, nil
+}
+
+// DeleteRoutesWithoutProvider removes routes whose target provider fails registered and returns
+// them, so a removed backend leaves no dead bindings behind.
+func DeleteRoutesWithoutProvider(db *gorm.DB, registered func(providerID string) bool) ([]models.ModelRoute, error) {
+	var stale []models.ModelRoute
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var rows []models.ModelRoute
+		if err := tx.Find(&rows).Error; err != nil {
+			return err
+		}
+		ids := make([]uint, 0)
+		for _, row := range rows {
+			if !registered(NormalizeProvider(row.TargetProvider)) {
+				stale = append(stale, row)
+				ids = append(ids, row.ID)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		return tx.Delete(&models.ModelRoute{}, ids).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(stale) > 0 {
+		loadModelRouteCache(db)
+	}
+	return stale, nil
+}
+
 // ResetModelRoutes clears all routes and re-seeds from YAML
 func ResetModelRoutes(db *gorm.DB) error {
 	if err := db.Where("1 = 1").Delete(&models.ModelRoute{}).Error; err != nil {

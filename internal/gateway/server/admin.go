@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -64,7 +65,28 @@ type adminCandidateDTO struct {
 	Native                 []string                `json:"native,omitempty"`
 	LatencyMS              int64                   `json:"latency_ms,omitempty"`
 	Cooldown               *router.CooldownInfo    `json:"cooldown,omitempty"`
+	// State is what a request would find: ok, keys_cooling, cooling, disabled or unregistered.
+	State        string `json:"state"`
+	StateDetail  string `json:"state_detail,omitempty"`
+	StateSeconds int    `json:"state_seconds,omitempty"`
 }
+
+// Candidate states, worst last.
+const (
+	stateOK           = "ok"
+	stateKeysCooling  = "keys_cooling"
+	stateCooling      = "cooling"
+	stateDisabled     = "disabled"
+	stateUnregistered = "unregistered"
+)
+
+// Model health: ok (the first choice serves), degraded (a fallback serves, or some backends are
+// unhealthy) or down (no healthy backend).
+const (
+	healthOK       = "ok"
+	healthDegraded = "degraded"
+	healthDown     = "down"
+)
 
 type adminModelViewDTO struct {
 	ClientModel    string              `json:"client_model"`
@@ -74,6 +96,11 @@ type adminModelViewDTO struct {
 	ActiveModel    string              `json:"active_model,omitempty"`
 	MultiBackend   bool                `json:"multi_backend,omitempty"`
 	Candidates     []adminCandidateDTO `json:"candidates"`
+	// Explicit is true when the model has saved routes rather than only catalog matches.
+	Explicit bool `json:"explicit,omitempty"`
+	// ServingIndex points into Candidates at the backend a request goes to first, or -1.
+	ServingIndex int    `json:"serving_index"`
+	Health       string `json:"health"`
 }
 
 type adminMatrixEntryDTO struct {
@@ -453,6 +480,66 @@ func (s *Server) HandleSetModelPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
 }
 
+// HandleReorderCandidates serves PUT /api/gateway/candidates/order with {client_model, ids}:
+// the model's saved routes in the order requests should try them.
+func (s *Server) HandleReorderCandidates(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ClientModel string `json:"client_model"`
+		IDs         []uint `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON: " + err.Error()})
+		return
+	}
+	client := resolveClientModelParam(r, body.ClientModel)
+	if client == "" || len(body.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model and ids are required"})
+		return
+	}
+	if err := db.ReorderModelRoutes(s.DB, client, body.IDs); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, db.ErrRouteOrderMismatch) {
+			status = http.StatusConflict
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
+}
+
+// HandleDeleteAlias serves DELETE /api/gateway/alias?model=: removes the model's saved routes and
+// policy, leaving the name to catalog discovery.
+func (s *Server) HandleDeleteAlias(w http.ResponseWriter, r *http.Request) {
+	client := resolveClientModelParam(r, "")
+	if client == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model is required"})
+		return
+	}
+	removed, err := db.DeleteModelAlias(s.DB, client)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"client_model": client, "deleted": removed})
+}
+
+// HandleCleanupRoutes serves POST /api/gateway/routes/cleanup: deletes saved routes that point at
+// providers no longer registered.
+func (s *Server) HandleCleanupRoutes(w http.ResponseWriter, _ *http.Request) {
+	stale, err := db.DeleteRoutesWithoutProvider(s.DB, s.Registry.Has)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	removed := make([]map[string]string, 0, len(stale))
+	for _, rt := range stale {
+		removed = append(removed, map[string]string{
+			"client_model": rt.ClientModel, "provider": rt.TargetProvider, "target_model": rt.TargetModel,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(stale), "routes": removed})
+}
+
 // HandleClearCooldown serves POST /api/gateway/cooldown/clear.
 func (s *Server) HandleClearCooldown(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -753,7 +840,37 @@ func (s *Server) makeCandidateDTO(id uint, provID, targetModel string, priority 
 		cdCopy := cd
 		dto.Cooldown = &cdCopy
 	}
+	p, _ := s.Registry.Get(provID)
+	dto.State, dto.StateDetail, dto.StateSeconds = candidateState(p, dto.Cooldown)
 	return dto
+}
+
+// candidateState says what a request sent to p would find right now, in the router's terms.
+func candidateState(p *provider.Provider, cd *router.CooldownInfo) (state, detail string, seconds int) {
+	switch {
+	case p == nil:
+		return stateUnregistered, "", 0
+	case !p.IsEnabled():
+		return stateDisabled, "off", 0
+	case !p.Available():
+		return stateDisabled, "no_credentials", 0
+	case cd != nil:
+		return stateCooling, cd.Reason, cd.RemainingS
+	case router.KeysCooling(p):
+		for _, k := range p.Keys.StatusSnapshot() {
+			if seconds == 0 || (k.CooldownSeconds > 0 && k.CooldownSeconds < seconds) {
+				seconds = k.CooldownSeconds
+			}
+			if detail == "" && k.LastStatus != 0 {
+				detail = fmt.Sprintf("HTTP %d", k.LastStatus)
+				if k.LastError != "" {
+					detail += ": " + k.LastError
+				}
+			}
+		}
+		return stateKeysCooling, detail, seconds
+	}
+	return stateOK, "", 0
 }
 
 func (s *Server) makeRouteCandidateDTO(rt models.ModelRoute, cooldowns map[string]router.CooldownInfo) adminCandidateDTO {
@@ -810,8 +927,81 @@ func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, 
 	}
 
 	view.MultiBackend = len(availableProviders) >= 2
-	view.ActiveProvider, view.ActiveModel = s.activeBackend(routing.Candidates, strategy, view.Candidates, cooldowns)
+	view.Explicit = len(routing.Candidates) > 0
+	view.ServingIndex, view.Health = s.servingHealth(routing.Candidates, strategy, view.Candidates)
+	if view.ServingIndex >= 0 {
+		view.ActiveProvider = view.Candidates[view.ServingIndex].Provider
+		view.ActiveModel = view.Candidates[view.ServingIndex].TargetModel
+	}
 	return view
+}
+
+// servingHealth mirrors Router.resolve over a model view's candidates (saved routes first, in
+// order, then catalog matches) and returns where a request goes first and the model's health.
+func (s *Server) servingHealth(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO) (int, string) {
+	eligible, useCatalog := s.Router.ConfiguredRoutes(routes, strategy)
+	var set []int
+	if !useCatalog {
+		for i := range eligible {
+			set = append(set, i)
+		}
+	} else {
+		var exact, canonical []int
+		for i := len(routes); i < len(candidates); i++ {
+			if candidates[i].MatchKind == "exact" {
+				exact = append(exact, i)
+			} else {
+				canonical = append(canonical, i)
+			}
+		}
+		set = canonical
+		if len(exact) > 0 {
+			set = exact // the router never falls through from exact matches to canonical ones
+		}
+	}
+	if len(set) == 0 {
+		return -1, healthDown
+	}
+
+	if strategy == models.StrategyPinned {
+		first := candidates[set[0]]
+		switch first.State {
+		case stateOK:
+			return set[0], healthOK
+		case stateKeysCooling, stateCooling:
+			return set[0], healthDown // pinned still sends requests there, and they will fail
+		}
+		return -1, healthDown
+	}
+
+	serving, healthy := -1, 0
+	for _, i := range set {
+		if candidates[i].State == stateOK {
+			if serving < 0 {
+				serving = i
+			}
+			healthy++
+		}
+	}
+	if serving < 0 {
+		for _, i := range set {
+			if candidates[i].State == stateKeysCooling {
+				return i, healthDown // tried as a last resort; expect the same failure
+			}
+		}
+		return -1, healthDown
+	}
+	switch strategy {
+	case models.StrategyRotate, models.StrategyUsage, models.StrategyFastest:
+		if healthy < len(set) {
+			return serving, healthDegraded
+		}
+		return serving, healthOK
+	}
+	if serving != set[0] {
+		return serving, healthDegraded
+	}
+	return serving, healthOK
 }
 
 // activeBackend follows configured priority and pinned semantics using cached catalog candidates.
@@ -822,13 +1012,13 @@ func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, cand
 		if !ok || !p.Available() {
 			continue
 		}
-		if _, cooling := cooldowns[p.ID]; !cooling || strategy == models.StrategyPinned {
+		if _, cooling := cooldowns[p.ID]; (!cooling && !router.KeysCooling(p)) || strategy == models.StrategyPinned {
 			return p.ID, rt.TargetModel
 		}
 	}
 	if useCatalog {
 		for _, c := range candidates {
-			if c.Available && c.Cooldown == nil {
+			if c.State == stateOK {
 				return c.Provider, c.TargetModel
 			}
 		}
