@@ -331,3 +331,63 @@ func TestPinnedUnavailablePrimary(t *testing.T) {
 		t.Fatalf("failover: %+v %v", plan, ge)
 	}
 }
+
+func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
+	gdb := newRouterTestDB(t)
+	reg := newMockRegistry(t)
+	cd := NewCooldown()
+	r := New(reg, cd)
+
+	for i, prov := range []string{"deepseek", "amd", "openrouter"} {
+		_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+			ClientModel: "keys-alpha", TargetProvider: prov, TargetModel: prov + "-m", Priority: i, IsActive: true,
+		})
+	}
+	ds, _ := reg.Get("deepseek")
+	ds.Keys.MarkFailure("ds-key", 401) // an expired key: the provider itself is not cooling
+	cd.MarkFailure("amd", 500, "boom")
+
+	plan, ge := r.Resolve(context.Background(), "keys-alpha", "")
+	if ge != nil {
+		t.Fatalf("resolve: %v", ge)
+	}
+	got := []string{}
+	for _, c := range plan.Candidates {
+		got = append(got, c.Provider.ID)
+	}
+	if len(got) != 3 || got[0] != "openrouter" || got[1] != "deepseek" || got[2] != "amd" {
+		t.Fatalf("want healthy openrouter, then deepseek (keys cooling), then cooling amd; got %v", got)
+	}
+	if !plan.Candidates[1].Cooling || !plan.Candidates[1].KeysCooling || plan.Candidates[2].KeysCooling {
+		t.Fatalf("unexpected cooling marks: %+v", plan.Candidates)
+	}
+
+	// With nothing healthy left, the backend whose keys cool is still tried rather than refused.
+	or, _ := reg.Get("openrouter")
+	or.Keys.MarkFailure("or-key", 401)
+	cd.MarkFailure("amd", 500, "boom")
+	plan, ge = r.Resolve(context.Background(), "keys-alpha", "")
+	if ge != nil {
+		t.Fatalf("keys cooling everywhere should still resolve: %v", ge)
+	}
+	if plan.Candidates[0].Provider.ID != "deepseek" || plan.Candidates[len(plan.Candidates)-1].Provider.ID != "amd" {
+		t.Fatalf("unexpected order: %+v", plan.Candidates)
+	}
+
+	// Catalog discovery applies the same order.
+	// A successful catalog fetch proves the key works and clears its cooldown, so load catalogs first.
+	if _, ge := r.Resolve(context.Background(), "shared-model", ""); ge != nil {
+		t.Fatalf("warm catalogs: %v", ge)
+	}
+	ds.Keys.ClearCooldowns()
+	or.Keys.ClearCooldowns()
+	cd.Clear("amd")
+	or.Keys.MarkFailure("or-key", 429)
+	plan, ge = r.Resolve(context.Background(), "shared-model", "")
+	if ge != nil {
+		t.Fatalf("catalog resolve: %v", ge)
+	}
+	if plan.Candidates[0].Provider.ID != "amd" || plan.Candidates[1].Provider.ID != "openrouter" {
+		t.Fatalf("want amd before openrouter whose key cools; got %+v", plan.Candidates)
+	}
+}

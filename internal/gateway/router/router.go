@@ -18,7 +18,8 @@ type Candidate struct {
 	ReasoningEffort string
 	Source          string // "header", "prefix", "db", "catalog"
 	Priority        int
-	Cooling         bool // provider is in cooldown: tried only after every healthy candidate
+	Cooling         bool // provider or all of its keys cooling: tried only after every healthy candidate
+	KeysCooling     bool // every configured key is cooling; still worth a try before a cooling provider
 }
 
 // Plan holds ordered gateway candidates for a model.
@@ -42,6 +43,30 @@ func New(reg *provider.Registry, cd *Cooldown) *Router {
 		cd = NewCooldown()
 	}
 	return &Router{Registry: reg, Cooldown: cd}
+}
+
+// KeysCooling reports whether every configured key of p is cooling down. Such a backend would
+// only replay the failure that cooled its keys, so it goes behind every healthy candidate.
+func KeysCooling(p *provider.Provider) bool {
+	return p.Keys != nil && !p.Keys.IsNoKey() && p.Keys.Count() > 0 && p.Keys.HealthyCount() == 0
+}
+
+// bucket appends cand to the list matching its health: healthy, keys cooling, or provider cooling.
+func (r *Router) bucket(plan *Plan, cand Candidate, avail, keysCool, cool []Candidate) ([]Candidate, []Candidate, []Candidate) {
+	p := cand.Provider
+	if cooling, rem, reason := r.Cooldown.IsCoolingDown(p.ID); cooling {
+		plan.SkippedReasons = append(plan.SkippedReasons,
+			fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
+		cand.Cooling = true
+		return avail, keysCool, append(cool, cand)
+	}
+	if KeysCooling(p) {
+		plan.SkippedReasons = append(plan.SkippedReasons, p.ID+": all keys cooling down")
+		cand.Cooling = true
+		cand.KeysCooling = true
+		return avail, append(keysCool, cand), cool
+	}
+	return append(avail, cand), keysCool, cool
 }
 
 // ConfiguredRoutes returns the bindings eligible under the strategy and whether discovery
@@ -115,8 +140,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 
 	routes, useCatalog := r.ConfiguredRoutes(routing.Candidates, strategy)
 	if len(routes) > 0 {
-		var availableCandidates []Candidate
-		var coolingCandidates []Candidate
+		var availableCandidates, keysCoolingCandidates, coolingCandidates []Candidate
 
 		for _, route := range routes {
 			provID := db.NormalizeProvider(route.TargetProvider)
@@ -149,19 +173,12 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 				return plan, nil
 			}
 
-			if cooling, rem, reason := r.Cooldown.IsCoolingDown(p.ID); cooling {
-				plan.SkippedReasons = append(plan.SkippedReasons,
-					fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
-				cand.Cooling = true
-				coolingCandidates = append(coolingCandidates, cand)
-				continue
-			}
-			availableCandidates = append(availableCandidates, cand)
+			availableCandidates, keysCoolingCandidates, coolingCandidates = r.bucket(plan, cand, availableCandidates, keysCoolingCandidates, coolingCandidates)
 		}
 
-		if len(availableCandidates) > 0 {
+		if len(availableCandidates)+len(keysCoolingCandidates) > 0 {
 			// Cooling backends stay as a last resort behind every healthy one.
-			plan.Candidates = append(availableCandidates, coolingCandidates...)
+			plan.Candidates = append(append(availableCandidates, keysCoolingCandidates...), coolingCandidates...)
 			return plan, nil
 		}
 		if len(coolingCandidates) > 0 {
@@ -200,7 +217,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan, cat modelLookup, publishedOnly bool) (*Plan, *ir.GatewayError) {
 	providers := r.Registry.Available()
 
-	var exactAvail, exactCool []Candidate
+	var exactAvail, exactKeysCool, exactCool []Candidate
 	for _, p := range providers {
 		if !cat.HasExactModel(ctx, p, rawModel) {
 			continue
@@ -210,17 +227,10 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 			UpstreamModel: p.MapModel(rawModel),
 			Source:        "catalog",
 		}
-		if coolingFlag, rem, reason := r.Cooldown.IsCoolingDown(p.ID); coolingFlag {
-			plan.SkippedReasons = append(plan.SkippedReasons,
-				fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
-			cand.Cooling = true
-			exactCool = append(exactCool, cand)
-			continue
-		}
-		exactAvail = append(exactAvail, cand)
+		exactAvail, exactKeysCool, exactCool = r.bucket(plan, cand, exactAvail, exactKeysCool, exactCool)
 	}
-	if len(exactAvail) > 0 {
-		plan.Candidates = append(exactAvail, exactCool...)
+	if len(exactAvail)+len(exactKeysCool) > 0 {
+		plan.Candidates = append(append(exactAvail, exactKeysCool...), exactCool...)
 		return plan, nil
 	}
 	if len(exactCool) > 0 {
@@ -231,7 +241,7 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 		return nil, nil
 	}
 
-	var canonAvail, canonCool []Candidate
+	var canonAvail, canonKeysCool, canonCool []Candidate
 	for _, p := range providers {
 		upstreamID, ok := cat.MatchCanonicalModel(ctx, p, rawModel)
 		if !ok {
@@ -242,17 +252,10 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 			UpstreamModel: p.MapModel(upstreamID),
 			Source:        "catalog",
 		}
-		if coolingFlag, rem, reason := r.Cooldown.IsCoolingDown(p.ID); coolingFlag {
-			plan.SkippedReasons = append(plan.SkippedReasons,
-				fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
-			cand.Cooling = true
-			canonCool = append(canonCool, cand)
-			continue
-		}
-		canonAvail = append(canonAvail, cand)
+		canonAvail, canonKeysCool, canonCool = r.bucket(plan, cand, canonAvail, canonKeysCool, canonCool)
 	}
-	if len(canonAvail) > 0 {
-		plan.Candidates = append(canonAvail, canonCool...)
+	if len(canonAvail)+len(canonKeysCool) > 0 {
+		plan.Candidates = append(append(canonAvail, canonKeysCool...), canonCool...)
 		return plan, nil
 	}
 	if len(canonCool) > 0 {

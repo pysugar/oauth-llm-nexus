@@ -423,6 +423,9 @@ func (s *Server) HandleSelectModelBackend(w http.ResponseWriter, r *http.Request
 	}
 	if body.ClearCooldown == nil || *body.ClearCooldown {
 		s.Cooldown.Clear(provID)
+		if p.Keys != nil {
+			p.Keys.ClearCooldowns()
+		}
 	}
 
 	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
