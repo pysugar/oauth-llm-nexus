@@ -37,6 +37,17 @@ type catalogModel struct {
 	Features       []string               `json:"features,omitempty"`
 	MetaSource     string                 `json:"meta_source,omitempty"`
 	Tags           []string               `json:"tags,omitempty"`
+	// Canonical groups the same model served by several backends; the console merges rows by it.
+	Canonical string        `json:"canonical"`
+	Context   int           `json:"context,omitempty"`
+	MaxOutput int           `json:"max_output,omitempty"`
+	Price     *catalogPrice `json:"price,omitempty"`
+}
+
+// catalogPrice is USD per million tokens, from the same metadata that prices usage.
+type catalogPrice struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
 }
 
 var pkmAssignments = config.LoadPKMAssignments()
@@ -124,6 +135,13 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 			}
 		}
 		row.classifyUses(p)
+		row.Canonical = provider.CanonicalModelID(row.ID)
+		if meta, ok := s.lookupMeta(row.ProviderID, row.ID); ok {
+			row.Context, row.MaxOutput = meta.Context, meta.MaxOutput
+			if meta.HasPrice {
+				row.Price = &catalogPrice{Input: meta.Input, Output: meta.Output}
+			}
+		}
 	}
 	slices.Sort(stale)
 	return rows, stale

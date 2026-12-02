@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
@@ -118,6 +119,12 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 		}
 	}
 	srv := New(reg, database, nil)
+	srv.Meta = modelmeta.New(modelmeta.Options{Disabled: true, Overrides: func(pid, m string) (modelmeta.Meta, bool) {
+		if pid == "first" && m == "vision-model" {
+			return modelmeta.Meta{HasPrice: true, Input: 1.25, Output: 10, Context: 400000, MaxOutput: 128000, Source: "override"}, true
+		}
+		return modelmeta.Meta{}, false
+	}})
 	read := func() map[catalogKey]catalogModel {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -140,6 +147,13 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 		!slices.Contains(vision.Uses, catalogUse{"complex_analysis", "reasoning-capability"}) ||
 		!slices.Equal(vision.Features, []string{"reasoning", "tool-use"}) {
 		t.Fatalf("wrong workflow or uses for a reasoning vision model: %+v", vision)
+	}
+	// Context and price come from the same metadata that prices usage; rows without it carry none.
+	if vision.Context != 400000 || vision.MaxOutput != 128000 || vision.Price == nil || *vision.Price != (catalogPrice{1.25, 10}) {
+		t.Fatalf("missing context or price metadata: %+v", vision)
+	}
+	if rows[a].Price != nil || rows[a].Canonical == "" || rows[a].Canonical != rows[b].Canonical {
+		t.Fatalf("the same model on two backends must share a canonical id and carry no invented price: %+v / %+v", rows[a], rows[b])
 	}
 	if rows[a].Kind != provider.Rerank || rows[b].Kind != provider.Embedding || rows[b].Task != "" ||
 		!slices.Contains(rows[a].PKMTasks, "rerank_cloud_passages") || len(rows[b].Aliases) != 0 ||
