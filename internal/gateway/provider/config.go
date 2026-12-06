@@ -68,6 +68,7 @@ type QuirksYAML struct {
 	StreamFirst           *bool   `yaml:"stream_first,omitempty"`
 	EmbeddingInputType    *bool   `yaml:"embedding_input_type,omitempty"`
 	CacheTTL              *string `yaml:"cache_ttl,omitempty"`
+	WebSearchMode         *string `yaml:"web_search_mode,omitempty"`
 }
 
 // Registry holds all loaded gateway providers in priority order plus the shared model catalog.
@@ -472,6 +473,10 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 		case ir.ProtoOpenAIResp:
 			p.Endpoints.OpenAIResponses = ensureV1Suffix(v)
 		default:
+			if id == "perplexity" || p.Preset == "perplexity" {
+				p.Endpoints.OpenAIChat = v
+				break
+			}
 			v1URL := ensureV1Suffix(v)
 			rootURL := strings.TrimSuffix(v1URL, "/v1")
 			p.Endpoints.OpenAIChat = v1URL
@@ -627,5 +632,8 @@ func applyQuirksYAML(dst *codec.Quirks, src *QuirksYAML) {
 	}
 	if src.CacheTTL != nil {
 		dst.CacheTTL = strings.TrimSpace(*src.CacheTTL)
+	}
+	if src.WebSearchMode != nil {
+		dst.WebSearchMode = strings.ToLower(strings.TrimSpace(*src.WebSearchMode))
 	}
 }

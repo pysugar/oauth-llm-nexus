@@ -89,6 +89,34 @@ providers:
     native: [gemini]
     prefer: gemini
 
+  - id: anthropic
+    preset: anthropic
+    display_name: Anthropic Claude
+    enabled: true
+    endpoints:
+      anthropic: https://api.anthropic.com
+    native: [anthropic]
+    prefer: anthropic
+
+  - id: xai
+    preset: xai
+    display_name: xAI Grok
+    enabled: true
+    endpoints:
+      openai_chat: https://api.x.ai/v1
+      openai_responses: https://api.x.ai/v1
+    native: [openai-chat, openai-responses]
+    prefer: openai-chat
+
+  - id: perplexity
+    preset: perplexity
+    display_name: Perplexity Sonar
+    enabled: true
+    endpoints:
+      openai_chat: https://api.perplexity.ai
+    native: [openai-chat]
+    prefer: openai-chat
+
   # Embeddings + rerank only (no chat). Key: VOYAGE_API_KEY / NEXUS_VOYAGE_API_KEY.
   # Atlas model API keys use NEXUS_VOYAGE_BASE_URL=https://ai.mongodb.com/v1
   # or the Atlas geography endpoint that matches the key.

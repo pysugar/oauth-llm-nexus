@@ -449,3 +449,43 @@ func TestExplicitProviderFileControlsMembership(t *testing.T) {
 		t.Fatal("missing explicit configuration enabled default providers")
 	}
 }
+
+func TestAnthropicXAIPerplexityPresetsAndURLs(t *testing.T) {
+	t.Setenv("NEXUS_ANTHROPIC_API_KEY", "sk-ant-test")
+	t.Setenv("NEXUS_XAI_API_KEY", "xai-test")
+	t.Setenv("NEXUS_PERPLEXITY_API_KEY", "pplx-test")
+	t.Setenv("NEXUS_PERPLEXITY_BASE_URL", "https://pplx.custom.example")
+
+	reg, err := NewRegistry()
+	if err != nil {
+		t.Fatalf("NewRegistry error: %v", err)
+	}
+
+	anth, ok := reg.Get("anthropic")
+	if !ok || anth.Quirks.WebSearchMode != "anthropic" {
+		t.Fatalf("expected anthropic preset, got %+v", anth)
+	}
+	u, err := anth.EndpointURL(ir.ProtoAnthropic, "claude-sonnet-4-5", true)
+	if err != nil || u != "https://api.anthropic.com/v1/messages" {
+		t.Fatalf("unexpected anthropic EndpointURL: %q err=%v", u, err)
+	}
+	reqAnth, _ := http.NewRequest("POST", u, nil)
+	anth.ApplyHeaders(reqAnth, ir.ProtoAnthropic, "sk-ant-test")
+	if reqAnth.Header.Get("x-api-key") != "sk-ant-test" {
+		t.Fatalf("expected x-api-key header on anthropic request")
+	}
+
+	xai, ok := reg.Get("xai")
+	if !ok || xai.Quirks.WebSearchMode != "xai" || !xai.IsNative(ir.ProtoOpenAIResp) {
+		t.Fatalf("expected xai preset with responses native support, got %+v", xai)
+	}
+
+	pplx, ok := reg.Get("perplexity")
+	if !ok || pplx.Quirks.WebSearchMode != "perplexity" {
+		t.Fatalf("expected perplexity preset, got %+v", pplx)
+	}
+	pu, err := pplx.EndpointURL(ir.ProtoOpenAIChat, "sonar-pro", false)
+	if err != nil || pu != "https://pplx.custom.example/chat/completions" {
+		t.Fatalf("perplexity base override must not append /v1, got %q err=%v", pu, err)
+	}
+}

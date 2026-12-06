@@ -40,6 +40,9 @@ var DefaultPresetOrder = []string{
 	"ollama",
 	"deepseek",
 	"gemini",
+	"anthropic",
+	"xai",
+	"perplexity",
 	"voyage",
 	"cloudflare",
 }
@@ -70,6 +73,7 @@ var builtInPresets = map[string]Preset{
 		Quirks: codec.Quirks{
 			MaxCompletionTokens:  true,
 			IncludeUsageInStream: true,
+			WebSearchMode:        "openai",
 		},
 	},
 	"openrouter": {
@@ -92,6 +96,7 @@ var builtInPresets = map[string]Preset{
 		Quirks: codec.Quirks{
 			IncludeUsageInStream: true,
 			ThoughtTagParsing:    true,
+			WebSearchMode:        "openrouter",
 		},
 	},
 	"nvidia": {
@@ -179,7 +184,53 @@ var builtInPresets = map[string]Preset{
 		AuthMode:    "x-goog-api-key",
 		KeyStrategy: KeyStrategyRoundRobin,
 		Timeout:     180 * time.Second,
-		Quirks:      codec.Quirks{},
+		Quirks:      codec.Quirks{WebSearchMode: "gemini"},
+	},
+	"anthropic": {
+		ID:          "anthropic",
+		DisplayName: "Anthropic Claude",
+		Endpoints: Endpoints{
+			Anthropic: "https://api.anthropic.com",
+		},
+		Native:   []ir.Protocol{ir.ProtoAnthropic},
+		Prefer:   ir.ProtoAnthropic,
+		AuthMode: "x-api-key",
+		Timeout:  180 * time.Second,
+		Quirks: codec.Quirks{
+			WebSearchMode: "anthropic",
+		},
+	},
+	"xai": {
+		ID:          "xai",
+		DisplayName: "xAI Grok",
+		Endpoints: Endpoints{
+			OpenAIChat:      "https://api.x.ai/v1",
+			OpenAIResponses: "https://api.x.ai/v1",
+		},
+		Native:   []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp},
+		Prefer:   ir.ProtoOpenAIChat,
+		AuthMode: "bearer",
+		Timeout:  180 * time.Second,
+		Quirks: codec.Quirks{
+			IncludeUsageInStream: true,
+			WebSearchMode:        "xai",
+		},
+	},
+	"perplexity": {
+		ID:          "perplexity",
+		DisplayName: "Perplexity Sonar",
+		Endpoints: Endpoints{
+			OpenAIChat: "https://api.perplexity.ai",
+		},
+		Native:   []ir.Protocol{ir.ProtoOpenAIChat},
+		Prefer:   ir.ProtoOpenAIChat,
+		AuthMode: "bearer",
+		Timeout:  180 * time.Second,
+		Quirks: codec.Quirks{
+			IncludeUsageInStream: true,
+			WebSearchMode:        "perplexity",
+		},
+		StaticModels: []string{"sonar", "sonar-pro", "sonar-reasoning", "sonar-reasoning-pro", "sonar-deep-research"},
 	},
 	"voyage": {
 		ID:          "voyage",
