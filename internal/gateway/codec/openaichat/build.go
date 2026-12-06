@@ -6,12 +6,13 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 type outChatRequest struct {
 	Model               string             `json:"model"`
 	Messages            []outChatMessage   `json:"messages"`
-	Tools               []outChatTool      `json:"tools,omitempty"`
+	Tools               []any              `json:"tools,omitempty"`
 	ToolChoice          any                `json:"tool_choice,omitempty"`
 	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
 	Stream              bool               `json:"stream"`
@@ -146,6 +147,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		out.ResponseFormat = rf
 	}
 
+	hasFunctionTools := false
 	for _, t := range req.Tools {
 		params := t.Schema
 		if len(params) == 0 {
@@ -156,6 +158,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 			v := true
 			strictPtr = &v
 		}
+		hasFunctionTools = true
 		out.Tools = append(out.Tools, outChatTool{
 			Type: "function",
 			Function: outChatFuncDef{
@@ -167,7 +170,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		})
 	}
 
-	if len(out.Tools) > 0 {
+	if hasFunctionTools {
 		switch req.ToolChoice.Mode {
 		case "auto", "none", "required":
 			out.ToolChoice = req.ToolChoice.Mode
@@ -271,6 +274,9 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, ir.NewError(500, "marshal_error", err.Error())
+	}
+	if req.WebSearch != nil && q.WebSearchMode != "" {
+		return websearch.Apply(q.WebSearchMode, c.Protocol(), model, raw, req.WebSearch)
 	}
 	return raw, nil
 }

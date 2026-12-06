@@ -7,6 +7,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 type anthOutRequest struct {
@@ -20,7 +21,7 @@ type anthOutRequest struct {
 	TopP          *float64         `json:"top_p,omitempty"`
 	TopK          *int             `json:"top_k,omitempty"`
 	StopSequences []string         `json:"stop_sequences,omitempty"`
-	Tools         []anthOutTool    `json:"tools,omitempty"`
+	Tools         []any            `json:"tools,omitempty"`
 	ToolChoice    map[string]any   `json:"tool_choice,omitempty"`
 	Thinking      map[string]any   `json:"thinking,omitempty"`
 	Metadata      map[string]any   `json:"metadata,omitempty"`
@@ -114,19 +115,21 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		out.TopK = req.TopK
 	}
 
+	hasFunctionTools := false
 	for _, t := range req.Tools {
 		schema := t.Schema
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		out.Tools = append(out.Tools, anthOutTool{
+		hasFunctionTools = true
+		out.Tools = append(out.Tools, &anthOutTool{
 			Name:        t.Name,
 			Description: t.Description,
 			InputSchema: schema,
 		})
 	}
 
-	if len(out.Tools) > 0 {
+	if hasFunctionTools {
 		disableParallel := req.ParallelToolCalls != nil && !*req.ParallelToolCalls
 		switch req.ToolChoice.Mode {
 		case "auto", "":
@@ -179,6 +182,9 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 	data, err := json.Marshal(out)
 	if err != nil {
 		return nil, ir.NewError(500, "marshal_error", err.Error())
+	}
+	if req.WebSearch != nil && q.WebSearchMode != "" {
+		return websearch.Apply(q.WebSearchMode, c.Protocol(), model, data, req.WebSearch)
 	}
 	return data, nil
 }
@@ -521,7 +527,10 @@ func applyCacheMarks(out *anthOutRequest, ttl string) {
 		mark["ttl"] = "1h"
 	}
 	if n := len(out.Tools); n > 0 {
-		out.Tools[n-1].CacheControl = mark
+		switch t := out.Tools[n-1].(type) {
+		case *anthOutTool:
+			t.CacheControl = mark
+		}
 	}
 	if sys, ok := out.System.(string); ok && sys != "" {
 		out.System = []any{map[string]any{"type": "text", "text": sys, "cache_control": mark}}

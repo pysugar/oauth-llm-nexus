@@ -6,6 +6,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 type chatRequest struct {
@@ -29,7 +30,19 @@ type chatRequest struct {
 	Reasoning           *chatReasoningObj `json:"reasoning,omitempty"`
 	Thinking            *chatThinkingObj  `json:"thinking,omitempty"`
 	ResponseFormat      *chatRespFormat   `json:"response_format,omitempty"`
+	Plugins             []chatInPlugin    `json:"plugins,omitempty"`
+	WebSearchOptions    json.RawMessage   `json:"web_search_options,omitempty"`
+	SearchDomainFilter  []string          `json:"search_domain_filter,omitempty"`
+	SearchRecencyFilter string            `json:"search_recency_filter,omitempty"`
+	EnableSearch        *bool             `json:"enable_search,omitempty"`
+	SearchParameters    json.RawMessage   `json:"search_parameters,omitempty"`
 	User                string            `json:"user,omitempty"`
+}
+
+type chatInPlugin struct {
+	ID         string `json:"id"`
+	Engine     string `json:"engine,omitempty"`
+	MaxResults int    `json:"max_results,omitempty"`
 }
 
 type chatStreamOpts struct {
@@ -59,8 +72,16 @@ type chatJSONSchema struct {
 }
 
 type chatInTool struct {
-	Type     string         `json:"type"`
-	Function *chatInFuncDef `json:"function,omitempty"`
+	Type              string          `json:"type"`
+	Function          *chatInFuncDef  `json:"function,omitempty"`
+	Parameters        json.RawMessage `json:"parameters,omitempty"`
+	Engine            string          `json:"engine,omitempty"`
+	MaxResults        int             `json:"max_results,omitempty"`
+	MaxTotalResults   int             `json:"max_total_results,omitempty"`
+	AllowedDomains    []string        `json:"allowed_domains,omitempty"`
+	ExcludedDomains   []string        `json:"excluded_domains,omitempty"`
+	SearchContextSize string          `json:"search_context_size,omitempty"`
+	UserLocation      json.RawMessage `json:"user_location,omitempty"`
 }
 
 type chatInFuncDef struct {
@@ -175,6 +196,29 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	}
 
 	for _, t := range in.Tools {
+		switch t.Type {
+		case "openrouter:web_search":
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				t.AllowedDomains, t.ExcludedDomains, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			req.WebSearch = ws
+			continue
+		case "web_search", "web_search_preview", "web_search_preview_2025_03_11":
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				t.AllowedDomains, t.ExcludedDomains, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			ws.SourceDialect = "openai"
+			req.WebSearch = ws
+			continue
+		}
 		if t.Function == nil || t.Function.Name == "" {
 			continue
 		}
@@ -185,6 +229,91 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 			Schema:      t.Function.Parameters,
 			Strict:      strict,
 		})
+	}
+	if req.WebSearch == nil {
+		for _, pl := range in.Plugins {
+			if strings.EqualFold(strings.TrimSpace(pl.ID), "web") {
+				eng, ge := ir.ParseWebSearchEngine(pl.Engine)
+				if ge != nil {
+					return nil, ge
+				}
+				req.WebSearch = &ir.WebSearchConfig{
+					Engine:        eng,
+					MaxResults:    pl.MaxResults,
+					SourceDialect: "openrouter",
+				}
+				break
+			}
+		}
+	}
+	if wsOpts, ge := websearch.ParseWebSearchOptions(in.WebSearchOptions); ge != nil {
+		return nil, ge
+	} else if wsOpts != nil {
+		if req.WebSearch == nil {
+			req.WebSearch = wsOpts
+		} else {
+			if req.WebSearch.SearchContextSize == "" {
+				req.WebSearch.SearchContextSize = wsOpts.SearchContextSize
+			}
+			if req.WebSearch.UserLocation == nil {
+				req.WebSearch.UserLocation = wsOpts.UserLocation
+			}
+		}
+	}
+	if len(in.SearchDomainFilter) > 0 || strings.TrimSpace(in.SearchRecencyFilter) != "" {
+		if req.WebSearch == nil {
+			req.WebSearch = &ir.WebSearchConfig{Engine: "auto", SourceDialect: "perplexity"}
+		} else if req.WebSearch.SourceDialect == "litellm" {
+			req.WebSearch.SourceDialect = "perplexity"
+		}
+		var allowRaw, blockRaw []string
+		for _, item := range in.SearchDomainFilter {
+			trimmed := strings.TrimSpace(item)
+			if strings.HasPrefix(trimmed, "-") {
+				blockRaw = append(blockRaw, strings.TrimPrefix(trimmed, "-"))
+			} else if trimmed != "" {
+				allowRaw = append(allowRaw, trimmed)
+			}
+		}
+		if len(req.WebSearch.AllowedDomains) == 0 {
+			req.WebSearch.AllowedDomains = websearch.CleanDomains(allowRaw, 0)
+		}
+		if len(req.WebSearch.ExcludedDomains) == 0 {
+			req.WebSearch.ExcludedDomains = websearch.CleanDomains(blockRaw, 0)
+		}
+		if rec := websearch.NormalizeRecency(in.SearchRecencyFilter); rec != "" && req.WebSearch.Recency == "" {
+			req.WebSearch.Recency = rec
+		}
+	}
+	if in.EnableSearch != nil && *in.EnableSearch && req.WebSearch == nil {
+		req.WebSearch = &ir.WebSearchConfig{Engine: "auto", SourceDialect: "alibaba"}
+	}
+	if req.WebSearch == nil && len(in.SearchParameters) > 0 && strings.TrimSpace(string(in.SearchParameters)) != "null" {
+		var sp struct {
+			Mode    string `json:"mode"`
+			Sources []struct {
+				Type             string   `json:"type"`
+				AllowedWebsites  []string `json:"allowed_websites"`
+				ExcludedWebsites []string `json:"excluded_websites"`
+			} `json:"sources"`
+		}
+		if json.Unmarshal(in.SearchParameters, &sp) == nil && !strings.EqualFold(strings.TrimSpace(sp.Mode), "off") {
+			ws := &ir.WebSearchConfig{Engine: "auto", SourceDialect: "xai"}
+			for _, src := range sp.Sources {
+				switch strings.ToLower(strings.TrimSpace(src.Type)) {
+				case "x", "twitter":
+					ws.IncludeSocial = true
+				case "web":
+					if len(ws.AllowedDomains) == 0 {
+						ws.AllowedDomains = websearch.CleanDomains(src.AllowedWebsites, 5)
+					}
+					if len(ws.ExcludedDomains) == 0 {
+						ws.ExcludedDomains = websearch.CleanDomains(src.ExcludedWebsites, 5)
+					}
+				}
+			}
+			req.WebSearch = ws
+		}
 	}
 
 	if len(in.ToolChoice) > 0 && string(in.ToolChoice) != "null" {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 type respInRequest struct {
@@ -43,12 +44,24 @@ type respInFormat struct {
 }
 
 type respInTool struct {
-	Type        string          `json:"type"`
-	Name        string          `json:"name,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-	Strict      *bool           `json:"strict,omitempty"`
-	Function    *struct {
+	Type              string          `json:"type"`
+	Name              string          `json:"name,omitempty"`
+	Description       string          `json:"description,omitempty"`
+	Parameters        json.RawMessage `json:"parameters,omitempty"`
+	Strict            *bool           `json:"strict,omitempty"`
+	Engine            string          `json:"engine,omitempty"`
+	MaxResults        int             `json:"max_results,omitempty"`
+	MaxTotalResults   int             `json:"max_total_results,omitempty"`
+	AllowedDomains    []string        `json:"allowed_domains,omitempty"`
+	ExcludedDomains   []string        `json:"excluded_domains,omitempty"`
+	SearchContextSize string          `json:"search_context_size,omitempty"`
+	UserLocation      json.RawMessage `json:"user_location,omitempty"`
+	Filters           *struct {
+		AllowedDomains  []string `json:"allowed_domains,omitempty"`
+		BlockedDomains  []string `json:"blocked_domains,omitempty"`
+		ExcludedDomains []string `json:"excluded_domains,omitempty"`
+	} `json:"filters,omitempty"`
+	Function *struct {
 		Name        string          `json:"name"`
 		Description string          `json:"description,omitempty"`
 		Parameters  json.RawMessage `json:"parameters,omitempty"`
@@ -122,6 +135,53 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	}
 
 	for _, t := range in.Tools {
+		switch {
+		case t.Type == "openrouter:web_search":
+			social := req.WebSearch != nil && req.WebSearch.IncludeSocial
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				t.AllowedDomains, t.ExcludedDomains, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			ws.IncludeSocial = ws.IncludeSocial || social
+			req.WebSearch = ws
+			continue
+		case t.Type == "x_search":
+			if req.WebSearch == nil {
+				req.WebSearch = &ir.WebSearchConfig{Engine: "auto", IncludeSocial: true, SourceDialect: "xai"}
+			} else {
+				req.WebSearch.IncludeSocial = true
+			}
+			continue
+		case strings.HasPrefix(t.Type, "web_search"):
+			allow := t.AllowedDomains
+			excl := t.ExcludedDomains
+			if t.Filters != nil {
+				if len(allow) == 0 {
+					allow = t.Filters.AllowedDomains
+				}
+				if len(excl) == 0 {
+					excl = t.Filters.BlockedDomains
+				}
+				if len(excl) == 0 {
+					excl = t.Filters.ExcludedDomains
+				}
+			}
+			social := req.WebSearch != nil && req.WebSearch.IncludeSocial
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				allow, excl, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			ws.SourceDialect = "openai"
+			ws.IncludeSocial = ws.IncludeSocial || social
+			req.WebSearch = ws
+			continue
+		}
 		if t.Type != "" && t.Type != "function" {
 			continue
 		}

@@ -10,11 +10,17 @@ import (
 )
 
 type chatChunk struct {
-	ID      string            `json:"id"`
-	Model   string            `json:"model"`
-	Choices []chatChunkChoice `json:"choices"`
-	Usage   *chatUsage        `json:"usage"`
-	Error   *json.RawMessage  `json:"error"`
+	ID            string            `json:"id"`
+	Model         string            `json:"model"`
+	Choices       []chatChunkChoice `json:"choices"`
+	Usage         *chatUsage        `json:"usage"`
+	Error         *json.RawMessage  `json:"error"`
+	Citations     []string          `json:"citations"`
+	SearchResults []struct {
+		Title   string `json:"title"`
+		URL     string `json:"url"`
+		Snippet string `json:"snippet"`
+	} `json:"search_results"`
 }
 
 type chatChunkChoice struct {
@@ -24,12 +30,24 @@ type chatChunkChoice struct {
 }
 
 type chatChunkDelta struct {
-	Role             string          `json:"role"`
-	Content          *string         `json:"content"`
-	ReasoningContent *string         `json:"reasoning_content"`
-	Reasoning        *string         `json:"reasoning"`
-	Refusal          *string         `json:"refusal"`
-	ToolCalls        []chatInToolRef `json:"tool_calls"`
+	Role             string             `json:"role"`
+	Content          *string            `json:"content"`
+	ReasoningContent *string            `json:"reasoning_content"`
+	Reasoning        *string            `json:"reasoning"`
+	Refusal          *string            `json:"refusal"`
+	ToolCalls        []chatInToolRef    `json:"tool_calls"`
+	Annotations      []chatInAnnotation `json:"annotations"`
+}
+
+type chatInAnnotation struct {
+	Type        string `json:"type"`
+	URLCitation *struct {
+		URL        string `json:"url"`
+		Title      string `json:"title"`
+		Content    string `json:"content"`
+		StartIndex int    `json:"start_index"`
+		EndIndex   int    `json:"end_index"`
+	} `json:"url_citation"`
 }
 
 type chatUsage struct {
@@ -79,6 +97,7 @@ type chatDecoder struct {
 	tagTailBuf      string
 	sawText         bool        // visible text was emitted: later <think> tags are just text
 	idxRemap        map[int]int // upstream tool index -> slot, when an index was reused for a new call
+	seenCitations   map[string]bool
 }
 
 // NewDecoder creates an OpenAI Chat SSE StreamDecoder.
@@ -88,6 +107,7 @@ func (c *Codec) NewDecoder(q codec.Quirks) codec.StreamDecoder {
 		tools:           make(map[int]*activeToolState),
 		openToolIdx:     -1,
 		lastNoIndexSlot: -1,
+		seenCitations:   make(map[string]bool),
 	}
 }
 
@@ -170,10 +190,50 @@ func (d *chatDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 			idx := d.resolveToolIndex(tc)
 			out = append(out, d.handleToolDelta(idx, tc)...)
 		}
+		for _, ann := range delta.Annotations {
+			if ann.Type == "url_citation" && ann.URLCitation != nil && ann.URLCitation.URL != "" {
+				if d.seenCitations != nil {
+					d.seenCitations[ann.URLCitation.URL] = true
+				}
+				c := ir.URLCitation{
+					URL:        ann.URLCitation.URL,
+					Title:      ann.URLCitation.Title,
+					Content:    ann.URLCitation.Content,
+					StartIndex: ann.URLCitation.StartIndex,
+					EndIndex:   ann.URLCitation.EndIndex,
+				}
+				out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
+			}
+		}
 
 		if ch.FinishReason != nil && *ch.FinishReason != "" {
 			d.finishReason = mapChatFinishReason(*ch.FinishReason)
 		}
+	}
+
+	for _, sr := range chunk.SearchResults {
+		u := strings.TrimSpace(sr.URL)
+		if u == "" || (d.seenCitations != nil && d.seenCitations[u]) {
+			continue
+		}
+		if d.seenCitations == nil {
+			d.seenCitations = make(map[string]bool)
+		}
+		d.seenCitations[u] = true
+		c := ir.URLCitation{URL: u, Title: sr.Title, Content: sr.Snippet}
+		out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
+	}
+	for _, u := range chunk.Citations {
+		u = strings.TrimSpace(u)
+		if u == "" || (d.seenCitations != nil && d.seenCitations[u]) {
+			continue
+		}
+		if d.seenCitations == nil {
+			d.seenCitations = make(map[string]bool)
+		}
+		d.seenCitations[u] = true
+		c := ir.URLCitation{URL: u}
+		out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
 	}
 
 	return out, false, nil

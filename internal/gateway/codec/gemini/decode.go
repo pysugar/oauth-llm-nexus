@@ -19,6 +19,14 @@ type gemStreamResponse struct {
 			Role  string      `json:"role"`
 			Parts []gemInPart `json:"parts"`
 		} `json:"content"`
+		GroundingMetadata *struct {
+			GroundingChunks []struct {
+				Web *struct {
+					URI   string `json:"uri"`
+					Title string `json:"title"`
+				} `json:"web"`
+			} `json:"groundingChunks"`
+		} `json:"groundingMetadata"`
 	} `json:"candidates"`
 	UsageMetadata *struct {
 		PromptTokenCount        int `json:"promptTokenCount"`
@@ -178,6 +186,15 @@ func (d *geminiDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gate
 						Kind:      ir.EventThoughtSignature,
 						Signature: p.ThoughtSignature,
 					})
+				}
+			}
+		}
+
+		if cand.GroundingMetadata != nil {
+			for _, gc := range cand.GroundingMetadata.GroundingChunks {
+				if gc.Web != nil && gc.Web.URI != "" {
+					c := ir.URLCitation{URL: gc.Web.URI, Title: gc.Web.Title}
+					out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
 				}
 			}
 		}

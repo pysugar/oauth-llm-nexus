@@ -10,14 +10,16 @@ import (
 )
 
 type chatEncoder struct {
-	id        string
-	model     string
-	created   int64
-	sentRole  bool
-	sentDone  bool
-	usage     ir.Usage
-	toolIndex map[string]int
-	nextTool  int
+	id          string
+	model       string
+	created     int64
+	sentRole    bool
+	sentDone    bool
+	usage       ir.Usage
+	toolIndex   map[string]int
+	nextTool    int
+	annotations []ir.URLCitation
+	seenAnnot   map[string]bool
 }
 
 // NewEncoder creates an OpenAI Chat Completions SSE StreamEncoder.
@@ -27,6 +29,7 @@ func (c *Codec) NewEncoder(model string) codec.StreamEncoder {
 		model:     model,
 		created:   time.Now().Unix(),
 		toolIndex: make(map[string]int),
+		seenAnnot: make(map[string]bool),
 	}
 }
 
@@ -44,6 +47,13 @@ func (e *chatEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 
 	case ir.EventUsage:
 		ir.MergeUsage(&e.usage, ev.Usage)
+		return nil
+
+	case ir.EventAnnotation:
+		if ev.Annotation != nil && ev.Annotation.URL != "" && !e.seenAnnot[ev.Annotation.URL] {
+			e.seenAnnot[ev.Annotation.URL] = true
+			e.annotations = append(e.annotations, *ev.Annotation)
+		}
 		return nil
 
 	case ir.EventThought:
@@ -145,6 +155,16 @@ func (e *chatEncoder) finishWith(w *sse.Writer, finishReason string) error {
 			reason = "stop"
 		}
 	}
+	if len(e.annotations) > 0 {
+		delta := map[string]any{"annotations": formatChatAnnotations(e.annotations)}
+		if !e.sentRole {
+			delta["role"] = "assistant"
+			e.sentRole = true
+		}
+		if err := e.writeChunk(w, delta, nil, nil); err != nil {
+			return err
+		}
+	}
 	if err := e.writeChunk(w, map[string]any{}, &reason, nil); err != nil {
 		return err
 	}
@@ -236,6 +256,9 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 	if len(toolCalls) > 0 {
 		msg["tool_calls"] = toolCalls
 	}
+	if len(res.Annotations) > 0 {
+		msg["annotations"] = formatChatAnnotations(res.Annotations)
+	}
 
 	finishReason := toChatFinishReason(res.FinishReason)
 	if finishReason == "" {
@@ -302,6 +325,35 @@ func encodeChatUsage(u ir.Usage) map[string]any {
 		out["completion_tokens_details"] = map[string]any{
 			"reasoning_tokens": u.ReasoningTokens,
 		}
+	}
+	return out
+}
+
+func formatChatAnnotations(list []ir.URLCitation) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, a := range list {
+		if a.URL == "" || seen[a.URL] {
+			continue
+		}
+		seen[a.URL] = true
+		cit := map[string]any{"url": a.URL}
+		if a.Title != "" {
+			cit["title"] = a.Title
+		}
+		if a.Content != "" {
+			cit["content"] = a.Content
+		}
+		if a.StartIndex != 0 {
+			cit["start_index"] = a.StartIndex
+		}
+		if a.EndIndex != 0 {
+			cit["end_index"] = a.EndIndex
+		}
+		out = append(out, map[string]any{
+			"type":         "url_citation",
+			"url_citation": cit,
+		})
 	}
 	return out
 }

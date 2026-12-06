@@ -11,21 +11,24 @@ import (
 )
 
 type gemEncoder struct {
-	id         string
-	model      string
-	finished   bool
-	toolID     string
-	toolName   string
-	toolArgs   strings.Builder
-	usage      ir.Usage
-	inToolCall bool
+	id          string
+	model       string
+	finished    bool
+	toolID      string
+	toolName    string
+	toolArgs    strings.Builder
+	usage       ir.Usage
+	inToolCall  bool
+	annotations []ir.URLCitation
+	seenAnnot   map[string]bool
 }
 
 // NewEncoder creates a Google Gemini SSE StreamEncoder.
 func (c *Codec) NewEncoder(model string) codec.StreamEncoder {
 	return &gemEncoder{
-		id:    ir.NewID("gem_"),
-		model: model,
+		id:        ir.NewID("gem_"),
+		model:     model,
+		seenAnnot: make(map[string]bool),
 	}
 }
 
@@ -60,6 +63,13 @@ func (e *gemEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 
 	case ir.EventUsage:
 		ir.MergeUsage(&e.usage, ev.Usage)
+		return nil
+
+	case ir.EventAnnotation:
+		if ev.Annotation != nil && ev.Annotation.URL != "" && !e.seenAnnot[ev.Annotation.URL] {
+			e.seenAnnot[ev.Annotation.URL] = true
+			e.annotations = append(e.annotations, *ev.Annotation)
+		}
 		return nil
 
 	case ir.EventThought:
@@ -157,6 +167,9 @@ func (e *gemEncoder) writeChunk(w *sse.Writer, parts []map[string]any, finishRea
 	}
 	if finishReason != "" {
 		cand["finishReason"] = finishReason
+		if len(e.annotations) > 0 {
+			cand["groundingMetadata"] = formatGeminiGrounding(e.annotations)
+		}
 	}
 	payload := map[string]any{
 		"responseId":   e.id,
@@ -214,17 +227,21 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 		parts = []map[string]any{{"text": ""}}
 	}
 
+	cand := map[string]any{
+		"index":        0,
+		"finishReason": toGeminiFinishReason(res.FinishReason),
+		"content": map[string]any{
+			"role":  "model",
+			"parts": parts,
+		},
+	}
+	if len(res.Annotations) > 0 {
+		cand["groundingMetadata"] = formatGeminiGrounding(res.Annotations)
+	}
 	resp := map[string]any{
-		"responseId":   id,
-		"modelVersion": res.Model,
-		"candidates": []map[string]any{{
-			"index":        0,
-			"finishReason": toGeminiFinishReason(res.FinishReason),
-			"content": map[string]any{
-				"role":  "model",
-				"parts": parts,
-			},
-		}},
+		"responseId":    id,
+		"modelVersion":  res.Model,
+		"candidates":    []map[string]any{cand},
 		"usageMetadata": encodeGeminiUsage(res.Usage),
 	}
 
@@ -286,6 +303,23 @@ func encodeGeminiUsage(u ir.Usage) map[string]any {
 		out["thoughtsTokenCount"] = u.ReasoningTokens
 	}
 	return out
+}
+
+func formatGeminiGrounding(list []ir.URLCitation) map[string]any {
+	chunks := make([]map[string]any, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, a := range list {
+		if a.URL == "" || seen[a.URL] {
+			continue
+		}
+		seen[a.URL] = true
+		web := map[string]any{"uri": a.URL}
+		if a.Title != "" {
+			web["title"] = a.Title
+		}
+		chunks = append(chunks, map[string]any{"web": web})
+	}
+	return map[string]any{"groundingChunks": chunks}
 }
 
 func toGeminiFinishReason(reason string) string {

@@ -9,13 +9,26 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
 )
 
+type respAnnotationIn struct {
+	Type       string `json:"type"`
+	URL        string `json:"url"`
+	Title      string `json:"title"`
+	StartIndex int    `json:"start_index"`
+	EndIndex   int    `json:"end_index"`
+}
+
 type respStreamEnvelope struct {
-	Type      string `json:"type"`
-	ItemID    string `json:"item_id"`
-	CallID    string `json:"call_id"`
-	Delta     string `json:"delta"`
-	Arguments string `json:"arguments"`
-	Item      *struct {
+	Type       string            `json:"type"`
+	ItemID     string            `json:"item_id"`
+	CallID     string            `json:"call_id"`
+	Delta      string            `json:"delta"`
+	Arguments  string            `json:"arguments"`
+	Annotation *respAnnotationIn `json:"annotation"`
+	Part       *struct {
+		Type        string             `json:"type"`
+		Annotations []respAnnotationIn `json:"annotations"`
+	} `json:"part"`
+	Item *struct {
 		ID        string `json:"id"`
 		Type      string `json:"type"`
 		CallID    string `json:"call_id"`
@@ -136,7 +149,44 @@ func (d *respDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 			out = append(out, ir.Event{Kind: ir.EventText, Text: env.Delta})
 		}
 
+	case "response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed":
+		if !d.sentStart {
+			d.sentStart = true
+			out = append(out, ir.Event{Kind: ir.EventStart, ResponseID: d.respID, Model: d.model})
+		}
+		out = append(out, ir.Event{Kind: ir.EventServerActivity})
+
+	case "response.output_text.annotation.added":
+		if env.Annotation != nil && env.Annotation.URL != "" && (env.Annotation.Type == "" || env.Annotation.Type == "url_citation") {
+			c := ir.URLCitation{
+				URL:        env.Annotation.URL,
+				Title:      env.Annotation.Title,
+				StartIndex: env.Annotation.StartIndex,
+				EndIndex:   env.Annotation.EndIndex,
+			}
+			out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
+		}
+
+	case "response.content_part.done":
+		if env.Part != nil {
+			for _, a := range env.Part.Annotations {
+				if a.URL != "" && (a.Type == "" || a.Type == "url_citation") {
+					c := ir.URLCitation{
+						URL:        a.URL,
+						Title:      a.Title,
+						StartIndex: a.StartIndex,
+						EndIndex:   a.EndIndex,
+					}
+					out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
+				}
+			}
+		}
+
 	case "response.output_item.added":
+		if env.Item != nil && (env.Item.Type == "web_search_call" || env.Item.Type == "openrouter:web_search") {
+			out = append(out, ir.Event{Kind: ir.EventServerActivity})
+			break
+		}
 		if env.Item != nil && env.Item.Type == "function_call" {
 			d.hasToolCall = true
 			key := env.Item.ID

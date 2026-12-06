@@ -35,15 +35,18 @@ type respEncoder struct {
 	thoughtBuf  strings.Builder
 	argsBuf     strings.Builder
 	usage       ir.Usage
+	annotations []ir.URLCitation
+	seenAnnot   map[string]bool
 	outputItems []map[string]any
 }
 
 // NewEncoder creates an OpenAI Responses SSE StreamEncoder.
 func (c *Codec) NewEncoder(model string) codec.StreamEncoder {
 	return &respEncoder{
-		id:      ir.NewID("resp_"),
-		model:   model,
-		created: time.Now().Unix(),
+		id:        ir.NewID("resp_"),
+		model:     model,
+		created:   time.Now().Unix(),
+		seenAnnot: make(map[string]bool),
 	}
 }
 
@@ -130,7 +133,7 @@ func (e *respEncoder) closeActive(w *sse.Writer) error {
 		}); err != nil {
 			return err
 		}
-		part := map[string]any{"type": "output_text", "text": full, "annotations": []any{}}
+		part := map[string]any{"type": "output_text", "text": full, "annotations": formatRespAnnotations(e.annotations)}
 		if err := e.emit(w, "response.content_part.done", map[string]any{
 			"item_id":       e.activeID,
 			"output_index":  e.outIdx,
@@ -256,6 +259,24 @@ func (e *respEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 
 	case ir.EventUsage:
 		ir.MergeUsage(&e.usage, ev.Usage)
+		return nil
+
+	case ir.EventAnnotation:
+		if ev.Annotation == nil || ev.Annotation.URL == "" || e.seenAnnot[ev.Annotation.URL] {
+			return nil
+		}
+		e.seenAnnot[ev.Annotation.URL] = true
+		idx := len(e.annotations)
+		e.annotations = append(e.annotations, *ev.Annotation)
+		if e.activeKind == outMessage {
+			return e.emit(w, "response.output_text.annotation.added", map[string]any{
+				"item_id":          e.activeID,
+				"output_index":     e.outIdx,
+				"content_index":    0,
+				"annotation_index": idx,
+				"annotation":       formatRespAnnotation(*ev.Annotation),
+			})
+		}
 		return nil
 
 	case ir.EventThought:
@@ -449,7 +470,7 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 			"content": []map[string]any{{
 				"type":        "output_text",
 				"text":        textBuf.String(),
-				"annotations": []any{},
+				"annotations": formatRespAnnotations(res.Annotations),
 			}},
 		})
 		textBuf.Reset()
@@ -542,6 +563,39 @@ func (c *Codec) EncodeError(err *ir.GatewayError) []byte {
 		},
 	})
 	return body
+}
+
+func formatRespAnnotation(a ir.URLCitation) map[string]any {
+	out := map[string]any{
+		"type": "url_citation",
+		"url":  a.URL,
+	}
+	if a.Title != "" {
+		out["title"] = a.Title
+	}
+	if a.StartIndex != 0 {
+		out["start_index"] = a.StartIndex
+	}
+	if a.EndIndex != 0 {
+		out["end_index"] = a.EndIndex
+	}
+	return out
+}
+
+func formatRespAnnotations(list []ir.URLCitation) []any {
+	if len(list) == 0 {
+		return []any{}
+	}
+	out := make([]any, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, a := range list {
+		if a.URL == "" || seen[a.URL] {
+			continue
+		}
+		seen[a.URL] = true
+		out = append(out, formatRespAnnotation(a))
+	}
+	return out
 }
 
 func encodeRespUsage(u ir.Usage) map[string]any {

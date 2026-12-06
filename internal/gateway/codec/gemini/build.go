@@ -7,6 +7,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 const skipThoughtSignatureValidator = "skip_thought_signature_validator"
@@ -81,6 +82,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 	}
 
 	var objectFields map[string][]objectPath
+	var toolsPayload []any
 	if len(req.Tools) > 0 {
 		objectFields = make(map[string][]objectPath)
 		decls := make([]map[string]any, 0, len(req.Tools))
@@ -100,7 +102,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 			}
 			decls = append(decls, d)
 		}
-		payload["tools"] = []map[string]any{{"functionDeclarations": decls}}
+		toolsPayload = append(toolsPayload, map[string]any{"functionDeclarations": decls})
 
 		switch req.ToolChoice.Mode {
 		case "auto":
@@ -126,6 +128,9 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 			}
 		}
 	}
+	if len(toolsPayload) > 0 {
+		payload["tools"] = toolsPayload
+	}
 
 	contents := buildGeminiContents(req.Messages, objectFields)
 	if len(contents) == 0 {
@@ -139,6 +144,9 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, ir.NewError(500, "marshal_error", err.Error())
+	}
+	if req.WebSearch != nil && q.WebSearchMode != "" {
+		return websearch.Apply(q.WebSearchMode, c.Protocol(), model, raw, req.WebSearch)
 	}
 	return raw, nil
 }

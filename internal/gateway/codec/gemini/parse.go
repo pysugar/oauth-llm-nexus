@@ -55,6 +55,7 @@ type gemInFuncResponse struct {
 
 type gemInToolEntry struct {
 	FunctionDeclarations []gemInFuncDecl `json:"functionDeclarations,omitempty"`
+	GoogleSearch         json.RawMessage `json:"googleSearch,omitempty"`
 }
 
 type gemInFuncDecl struct {
@@ -154,6 +155,12 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	}
 
 	for _, te := range in.Tools {
+		if len(te.GoogleSearch) > 0 && string(te.GoogleSearch) != "null" {
+			req.WebSearch = &ir.WebSearchConfig{
+				Engine:        "auto",
+				SourceDialect: "gemini",
+			}
+		}
 		for _, fd := range te.FunctionDeclarations {
 			if fd.Name == "" {
 				continue

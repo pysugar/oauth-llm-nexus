@@ -26,6 +26,7 @@ type anthStreamEnvelope struct {
 		Signature string          `json:"signature"`
 		Data      string          `json:"data"`
 		Input     json.RawMessage `json:"input"`
+		Content   json.RawMessage `json:"content"`
 	} `json:"content_block"`
 	Delta *struct {
 		Type        string `json:"type"`
@@ -34,6 +35,13 @@ type anthStreamEnvelope struct {
 		Signature   string `json:"signature"`
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
+		Citation    *struct {
+			Type           string `json:"type"`
+			URL            string `json:"url"`
+			Title          string `json:"title"`
+			CitedText      string `json:"cited_text"`
+			EncryptedIndex string `json:"encrypted_index"`
+		} `json:"citation"`
 	} `json:"delta"`
 	Usage *anthUsage `json:"usage"`
 	Error *struct {
@@ -142,7 +150,14 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 			if cb.Text != "" {
 				out = append(out, ir.Event{Kind: ir.EventText, Text: cb.Text})
 			}
-		case "tool_use", "server_tool_use":
+		case "server_tool_use":
+			if cb.Name == "web_search" || cb.Name == "web_fetch" {
+				st.kind = "server_web_search"
+				out = append(out, ir.Event{Kind: ir.EventServerActivity})
+				break
+			}
+			fallthrough
+		case "tool_use":
 			callID := ir.UnsanitizeToolID(cb.ID)
 			if callID == "" {
 				callID = ir.NewID("call_")
@@ -163,6 +178,20 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 					CallID: callID,
 					Args:   trimmedInput,
 				})
+			}
+		case "web_search_tool_result":
+			var results []struct {
+				Type  string `json:"type"`
+				URL   string `json:"url"`
+				Title string `json:"title"`
+			}
+			if len(cb.Content) > 0 && json.Unmarshal(cb.Content, &results) == nil {
+				for _, res := range results {
+					if res.URL != "" {
+						c := ir.URLCitation{URL: res.URL, Title: res.Title}
+						out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
+					}
+				}
 			}
 		}
 		d.blocks[env.Index] = st
@@ -192,13 +221,23 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 				out = append(out, ir.Event{Kind: ir.EventThoughtSignature, Signature: env.Delta.Signature})
 			}
 		case "input_json_delta":
-			if env.Delta.PartialJSON != "" && st != nil {
+			if env.Delta.PartialJSON != "" && st != nil && st.kind != "server_web_search" {
 				st.argsSent = true
 				out = append(out, ir.Event{
 					Kind:   ir.EventToolCallDelta,
 					CallID: st.callID,
 					Args:   env.Delta.PartialJSON,
 				})
+			}
+		case "citations_delta":
+			if env.Delta.Citation != nil && env.Delta.Citation.URL != "" {
+				c := ir.URLCitation{
+					URL:            env.Delta.Citation.URL,
+					Title:          env.Delta.Citation.Title,
+					Content:        env.Delta.Citation.CitedText,
+					EncryptedIndex: env.Delta.Citation.EncryptedIndex,
+				}
+				out = append(out, ir.Event{Kind: ir.EventAnnotation, Annotation: &c})
 			}
 		}
 
@@ -214,10 +253,10 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 		if st.kind == "redacted_thinking" && st.signature != "" {
 			d.thinking = append(d.thinking, ir.ThinkingBlock{Signature: st.signature, Redacted: true})
 		}
-		if (st.kind == "tool_use" || st.kind == "server_tool_use") && st.callID != "" {
-			d.toolIDs = append(d.toolIDs, st.callID)
-		}
-		if st.kind == "tool_use" || st.kind == "server_tool_use" {
+		if st.kind == "tool_use" || (st.kind == "server_tool_use" && st.callID != "") {
+			if st.callID != "" {
+				d.toolIDs = append(d.toolIDs, st.callID)
+			}
 			out = append(out, ir.Event{
 				Kind:   ir.EventToolCallDone,
 				CallID: st.callID,
@@ -264,7 +303,7 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 func (d *anthDecoder) Flush() []ir.Event {
 	var out []ir.Event
 	for idx, st := range d.blocks {
-		if st.kind == "tool_use" || st.kind == "server_tool_use" {
+		if st.kind == "tool_use" || (st.kind == "server_tool_use" && st.callID != "") {
 			out = append(out, ir.Event{
 				Kind:   ir.EventToolCallDone,
 				CallID: st.callID,
@@ -302,9 +341,9 @@ func parseAnthUsage(u *anthUsage) ir.Usage {
 
 func mapAnthStopReason(r string) string {
 	switch strings.ToLower(strings.TrimSpace(r)) {
-	case "end_turn", "stop_sequence", "pause_turn":
+	case "end_turn", "stop_sequence":
 		return ir.FinishStop
-	case "max_tokens", "model_context_window_exceeded":
+	case "max_tokens", "model_context_window_exceeded", "pause_turn":
 		return ir.FinishLength
 	case "tool_use":
 		return ir.FinishToolCalls

@@ -25,6 +25,7 @@ type Quirks struct {
 	EmbeddingInputType    bool   // Forward OpenAI embeddings input_type (query/passage) instead of stripping it (NVIDIA)
 	GeminiToolJSONSchema  bool   // Use parametersJsonSchema for free-form Gemini tool parameters
 	CacheTTL              string // Anthropic prompt-cache TTL for gateway-placed marks ("" = 5m default, "1h")
+	WebSearchMode         string // Built-in cloud web search dialect ("", "openrouter", "openai", "gemini", "anthropic")
 }
 
 // StreamDecoder decodes upstream SSE frames into protocol-neutral IR events.
@@ -160,7 +161,7 @@ func IsStrictReasoningModel(modelID string) bool {
 	if base == "" || strings.Contains(base, "-chat") {
 		return false
 	}
-	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "gpt-6"} {
 		if base == prefix || strings.HasPrefix(base, prefix+"-") || strings.HasPrefix(base, prefix+".") {
 			return true
 		}

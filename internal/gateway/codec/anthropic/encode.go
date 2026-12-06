@@ -29,14 +29,18 @@ type anthEncoder struct {
 	activeTool   string
 	sawToolUse   bool
 	usage        ir.Usage
+	annotations  []ir.URLCitation
+	emittedAnnot int
+	seenAnnot    map[string]bool
 	lastPing     time.Time
 }
 
 // NewEncoder creates an Anthropic Messages SSE StreamEncoder.
 func (c *Codec) NewEncoder(model string) codec.StreamEncoder {
 	return &anthEncoder{
-		id:    ir.NewID("msg_"),
-		model: model,
+		id:        ir.NewID("msg_"),
+		model:     model,
+		seenAnnot: make(map[string]bool),
 	}
 }
 
@@ -70,9 +74,31 @@ func (e *anthEncoder) ensureStarted(w *sse.Writer, u ir.Usage) error {
 	return w.WriteJSON("ping", map[string]any{"type": "ping"})
 }
 
+func (e *anthEncoder) flushAnnotations(w *sse.Writer) error {
+	for e.emittedAnnot < len(e.annotations) {
+		if err := w.WriteJSON("content_block_delta", map[string]any{
+			"type":  "content_block_delta",
+			"index": e.blockIdx,
+			"delta": map[string]any{
+				"type":     "citations_delta",
+				"citation": formatAnthCitation(e.annotations[e.emittedAnnot]),
+			},
+		}); err != nil {
+			return err
+		}
+		e.emittedAnnot++
+	}
+	return nil
+}
+
 func (e *anthEncoder) closeBlock(w *sse.Writer) error {
 	if e.activeBlock == blockNone {
 		return nil
+	}
+	if e.activeBlock == blockText {
+		if err := e.flushAnnotations(w); err != nil {
+			return err
+		}
 	}
 	idx := e.blockIdx
 	e.blockIdx++
@@ -105,6 +131,23 @@ func (e *anthEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 
 	case ir.EventUsage:
 		ir.MergeUsage(&e.usage, ev.Usage)
+		return nil
+
+	case ir.EventAnnotation:
+		// Only emit authentic Anthropic citations carrying encrypted_index so multi-turn
+		// Anthropic continuations never fail upstream schema validation.
+		if ev.Annotation == nil || ev.Annotation.URL == "" || ev.Annotation.EncryptedIndex == "" {
+			return nil
+		}
+		key := ev.Annotation.URL + "\x00" + ev.Annotation.EncryptedIndex
+		if e.seenAnnot[key] {
+			return nil
+		}
+		e.seenAnnot[key] = true
+		e.annotations = append(e.annotations, *ev.Annotation)
+		if e.activeBlock == blockText {
+			return e.flushAnnotations(w)
+		}
 		return nil
 
 	case ir.EventThought:
@@ -299,6 +342,8 @@ func (e *anthEncoder) finishWith(w *sse.Writer, reason string, u ir.Usage) error
 	if err := e.closeBlock(w); err != nil {
 		return err
 	}
+	// Any unemitted annotations after the last text block are intentionally dropped: Anthropic
+	// rejects empty text blocks in multi-turn history, and genuine citations occur inside text.
 
 	stopReason := toAnthStopReason(reason, e.sawToolUse)
 	if err := w.WriteJSON("message_delta", map[string]any{
@@ -360,6 +405,31 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 	if len(content) == 0 {
 		content = []any{map[string]any{"type": "text", "text": ""}}
 	}
+	if len(res.Annotations) > 0 {
+		seen := make(map[string]bool, len(res.Annotations))
+		cits := make([]map[string]any, 0, len(res.Annotations))
+		for _, a := range res.Annotations {
+			if a.URL == "" || a.EncryptedIndex == "" {
+				continue
+			}
+			key := a.URL + "\x00" + a.EncryptedIndex
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			cits = append(cits, formatAnthCitation(a))
+		}
+		if len(cits) > 0 {
+			for i := len(content) - 1; i >= 0; i-- {
+				if m, ok := content[i].(map[string]any); ok && m["type"] == "text" {
+					if text, _ := m["text"].(string); text != "" {
+						m["citations"] = cits
+						break
+					}
+				}
+			}
+		}
+	}
 
 	resp := map[string]any{
 		"id":            id,
@@ -405,6 +475,16 @@ func encodeAnthError(err *ir.GatewayError) []byte {
 		},
 	})
 	return raw
+}
+
+func formatAnthCitation(a ir.URLCitation) map[string]any {
+	return map[string]any{
+		"type":            "web_search_result_location",
+		"url":             a.URL,
+		"title":           a.Title,
+		"encrypted_index": a.EncryptedIndex,
+		"cited_text":      a.Content,
+	}
 }
 
 func toAnthStopReason(reason string, hasToolUse bool) string {

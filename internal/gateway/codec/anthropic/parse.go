@@ -7,6 +7,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 type anthInRequest struct {
@@ -42,10 +43,20 @@ type anthOutputConfig struct {
 }
 
 type anthInTool struct {
-	Type        string          `json:"type,omitempty"`
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	Type              string          `json:"type,omitempty"`
+	Name              string          `json:"name"`
+	Description       string          `json:"description,omitempty"`
+	InputSchema       json.RawMessage `json:"input_schema,omitempty"`
+	Parameters        json.RawMessage `json:"parameters,omitempty"`
+	Engine            string          `json:"engine,omitempty"`
+	MaxResults        int             `json:"max_results,omitempty"`
+	MaxTotalResults   int             `json:"max_total_results,omitempty"`
+	MaxUses           int             `json:"max_uses,omitempty"`
+	AllowedDomains    []string        `json:"allowed_domains,omitempty"`
+	ExcludedDomains   []string        `json:"excluded_domains,omitempty"`
+	BlockedDomains    []string        `json:"blocked_domains,omitempty"`
+	SearchContextSize string          `json:"search_context_size,omitempty"`
+	UserLocation      json.RawMessage `json:"user_location,omitempty"`
 }
 
 type anthInToolChoice struct {
@@ -142,6 +153,35 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	}
 
 	for _, t := range in.Tools {
+		if t.Type == "openrouter:web_search" {
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				t.AllowedDomains, t.ExcludedDomains, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			req.WebSearch = ws
+			continue
+		}
+		if strings.HasPrefix(t.Type, "web_search") {
+			excl := t.ExcludedDomains
+			if len(excl) == 0 {
+				excl = t.BlockedDomains
+			}
+			ws, ge := websearch.ParseOpenRouterTool(
+				t.Parameters, t.Engine, t.MaxResults, t.MaxTotalResults,
+				t.AllowedDomains, excl, t.SearchContextSize, t.UserLocation,
+			)
+			if ge != nil {
+				return nil, ge
+			}
+			ws.MaxUses = t.MaxUses
+			ws.ToolVersion = t.Type
+			ws.SourceDialect = "anthropic"
+			req.WebSearch = ws
+			continue
+		}
 		if t.Name == "" {
 			continue
 		}
