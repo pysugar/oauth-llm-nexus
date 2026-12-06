@@ -9,6 +9,8 @@ type Collector struct {
 	finishReason string
 	usage        Usage
 	parts        []Part
+	annotations  []URLCitation
+	seenAnnot    map[string]bool
 	toolIndex    map[string]int
 	err          *GatewayError
 }
@@ -16,6 +18,7 @@ type Collector struct {
 // NewCollector returns an initialized Event aggregator.
 func NewCollector() *Collector {
 	return &Collector{
+		seenAnnot: make(map[string]bool),
 		toolIndex: make(map[string]int),
 	}
 }
@@ -149,6 +152,18 @@ func (c *Collector) Add(ev Event) {
 	case EventUsage:
 		MergeUsage(&c.usage, ev.Usage)
 
+	case EventAnnotation:
+		if ev.Annotation != nil && ev.Annotation.URL != "" {
+			key := ev.Annotation.URL + "\x00" + ev.Annotation.EncryptedIndex
+			if !c.seenAnnot[key] {
+				c.seenAnnot[key] = true
+				c.annotations = append(c.annotations, *ev.Annotation)
+			}
+		}
+
+	case EventServerActivity:
+		// Server tool progress keeps streaming active without mutating collected reply parts.
+
 	case EventFinish:
 		if ev.FinishReason != "" {
 			c.finishReason = ev.FinishReason
@@ -201,6 +216,7 @@ func (c *Collector) Build() *Result {
 		ID:           id,
 		Model:        c.model,
 		Content:      parts,
+		Annotations:  c.annotations,
 		FinishReason: reason,
 		Usage:        c.usage,
 	}

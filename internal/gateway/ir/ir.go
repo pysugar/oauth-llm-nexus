@@ -108,6 +108,58 @@ type Format struct {
 	Strict      *bool
 }
 
+// WebSearchLocation provides coarse regional context for localized web search results.
+type WebSearchLocation struct {
+	Country   string   `json:"country,omitempty"`
+	Region    string   `json:"region,omitempty"`
+	City      string   `json:"city,omitempty"`
+	Timezone  string   `json:"timezone,omitempty"`
+	Latitude  *float64 `json:"latitude,omitempty"`
+	Longitude *float64 `json:"longitude,omitempty"`
+}
+
+// WebSearchConfig holds normalized built-in cloud web search settings.
+// Nexus only supports OpenRouter-style "auto" and "native" search engines.
+type WebSearchConfig struct {
+	Engine            string // "auto" or "native"
+	MaxResults        int
+	MaxTotalResults   int
+	MaxUses           int // Anthropic-native max_uses (kept separate from OpenRouter MaxTotalResults)
+	AllowedDomains    []string
+	ExcludedDomains   []string
+	SearchContextSize string // "", "low", "medium", "high"
+	UserLocation      *WebSearchLocation
+	Recency           string // "", "hour", "day", "week", "month", "year"
+	IncludeSocial     bool   // Enable x_search alongside web_search on xAI
+	ToolVersion       string // Preserves versioned tool names (e.g. web_search_20260209)
+	SourceDialect     string // "openrouter", "openai", "anthropic", "gemini", "litellm", "xai", "perplexity", "alibaba"
+}
+
+// ParseWebSearchEngine normalizes and validates a requested web search engine.
+// Only "", "auto", and "native" are accepted.
+func ParseWebSearchEngine(raw string) (string, *GatewayError) {
+	eng := strings.ToLower(strings.TrimSpace(raw))
+	switch eng {
+	case "", "auto":
+		return "auto", nil
+	case "native":
+		return "native", nil
+	default:
+		return "", NewError(400, "unsupported_web_search_engine",
+			fmt.Sprintf("unsupported web search engine %q: only \"auto\" and \"native\" are supported", raw))
+	}
+}
+
+// URLCitation represents a standardized web search source attribution attached to a reply.
+type URLCitation struct {
+	URL            string `json:"url"`
+	Title          string `json:"title,omitempty"`
+	Content        string `json:"content,omitempty"`
+	StartIndex     int    `json:"start_index,omitempty"`
+	EndIndex       int    `json:"end_index,omitempty"`
+	EncryptedIndex string `json:"encrypted_index,omitempty"`
+}
+
 // Request is the protocol-neutral representation of an inference request.
 type Request struct {
 	Source             Protocol
@@ -115,6 +167,7 @@ type Request struct {
 	System             []Part
 	Messages           []Message
 	Tools              []Tool
+	WebSearch          *WebSearchConfig
 	ToolChoice         ToolChoice
 	ParallelToolCalls  *bool
 	Stream             bool
@@ -163,6 +216,8 @@ const (
 	EventToolCallStart
 	EventToolCallDelta
 	EventToolCallDone
+	EventAnnotation
+	EventServerActivity
 	EventUsage
 	EventFinish
 	EventError
@@ -254,6 +309,7 @@ type Event struct {
 	Name             string
 	Args             string
 	ThoughtSignature string
+	Annotation       *URLCitation
 	FinishReason     string
 	Usage            Usage
 	Err              *GatewayError
@@ -264,6 +320,7 @@ type Result struct {
 	ID           string
 	Model        string
 	Content      []Part
+	Annotations  []URLCitation
 	FinishReason string
 	Usage        Usage
 }
