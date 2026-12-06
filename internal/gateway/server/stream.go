@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -160,19 +161,42 @@ type heldFrame struct {
 
 // streamReader drives a decoder over a pump with idle, hold and first-token timers.
 type streamReader struct {
-	ctx      context.Context
-	pump     *framePump
-	dec      codec.StreamDecoder
-	cs       *clientStream // nil for non-streaming clients
-	idle     time.Duration // no upstream frame for this long aborts the attempt
-	ftt      time.Duration // first-token timeout (0 = none)
-	policy   StreamPolicy
-	started  time.Time
-	ttft     time.Duration
-	eof      bool
-	done     bool
-	content  bool
-	finished string // last finish reason seen
+	ctx          context.Context
+	pump         *framePump
+	dec          codec.StreamDecoder
+	cs           *clientStream // nil for non-streaming clients
+	idle         time.Duration // no upstream frame for this long aborts the attempt
+	ftt          time.Duration // first-token timeout (0 = none)
+	webSearch    bool
+	sawActivity  bool
+	policy       StreamPolicy
+	started      time.Time
+	ttft         time.Duration
+	eof          bool
+	done         bool
+	content      bool
+	finished     string // last finish reason seen
+	outTokens    int
+	reasonTokens int
+}
+
+func (sr *streamReader) effectiveFTT() time.Duration {
+	if sr.ftt <= 0 {
+		return 0
+	}
+	if sr.webSearch && sr.ftt < 45*time.Second {
+		return 45 * time.Second
+	}
+	return sr.ftt
+}
+
+func (sr *streamReader) recordUsage(u ir.Usage) {
+	if u.OutputTokens > sr.outTokens {
+		sr.outTokens = u.OutputTokens
+	}
+	if u.ReasoningTokens > sr.reasonTokens {
+		sr.reasonTokens = u.ReasoningTokens
+	}
 }
 
 func isContentEvent(ev ir.Event) bool {
@@ -192,8 +216,9 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 	idle := time.NewTimer(sr.idleOrDefault())
 	defer idle.Stop()
 	var fttC <-chan time.Time
-	if pre && sr.ftt > 0 {
-		t := time.NewTimer(time.Until(sr.started.Add(sr.ftt)))
+	effFTT := sr.effectiveFTT()
+	if pre && effFTT > 0 && !sr.sawActivity {
+		t := time.NewTimer(time.Until(sr.started.Add(effFTT)))
 		defer t.Stop()
 		fttC = t.C
 	}
@@ -222,6 +247,12 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 					sr.content = true
 					sr.ttft = time.Since(sr.started)
 				}
+				if ev.Kind == ir.EventServerActivity {
+					sr.sawActivity = true
+				}
+				if ev.Kind == ir.EventStart || ev.Kind == ir.EventUsage || ev.Kind == ir.EventFinish {
+					sr.recordUsage(ev.Usage)
+				}
 				if ev.Kind == ir.EventFinish {
 					sr.finished = ev.FinishReason
 				}
@@ -239,7 +270,7 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 				"upstream sent nothing for "+sr.idleOrDefault().String())
 		case <-fttC:
 			return heldFrame{}, ir.NewError(504, "first_token_timeout",
-				"no first token within "+sr.ftt.String())
+				"no first token within "+effFTT.String())
 		case <-holdC:
 			return heldFrame{}, errHoldExpired
 		case <-sr.ctx.Done():
@@ -293,8 +324,12 @@ func errIncomplete() *ir.GatewayError {
 	return ir.NewError(502, "upstream_incomplete", "upstream stream ended before the reply was complete")
 }
 
-func errEmptyReply() *ir.GatewayError {
-	return ir.NewError(502, "empty_reply", "upstream finished without producing any content")
+func errEmptyReply(outTok, reasonTok int) *ir.GatewayError {
+	msg := "upstream finished without producing any content"
+	if outTok > 0 || reasonTok > 0 {
+		msg += fmt.Sprintf(" (output_tokens=%d, reasoning_tokens=%d)", outTok, reasonTok)
+	}
+	return ir.NewError(502, "empty_reply", msg)
 }
 
 func errFinishError() *ir.GatewayError {
@@ -306,8 +341,8 @@ func errFinishError() *ir.GatewayError {
 // may be sent, or a pre-commit error. finished=true means the stream already ended cleanly.
 func (sr *streamReader) hold() (frames []heldFrame, finished bool, ge *ir.GatewayError) {
 	holdUntil := sr.started.Add(sr.policy.HoldMax)
-	if sr.ftt > sr.policy.HoldMax {
-		holdUntil = sr.started.Add(sr.ftt)
+	if effFTT := sr.effectiveFTT(); effFTT > sr.policy.HoldMax {
+		holdUntil = sr.started.Add(effFTT)
 	}
 	held := 0
 	for {
@@ -358,6 +393,9 @@ func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
 		if isContentEvent(ev) {
 			sr.content = true
 		}
+		if ev.Kind == ir.EventStart || ev.Kind == ir.EventUsage || ev.Kind == ir.EventFinish {
+			sr.recordUsage(ev.Usage)
+		}
 		if ev.Kind == ir.EventFinish && ev.FinishReason != "" {
 			sr.finished = ev.FinishReason
 		}
@@ -366,7 +404,7 @@ func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
 		return errFinishError()
 	}
 	if !sr.content {
-		return errEmptyReply()
+		return errEmptyReply(sr.outTokens, sr.reasonTokens)
 	}
 	for _, ev := range tail {
 		emit(ev)

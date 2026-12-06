@@ -10,6 +10,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 // Affinity tuning: a conversation stays on the backend that answered it while that backend's
@@ -109,6 +110,50 @@ type routingState struct {
 	rot      sync.Map // client model -> *atomic.Uint64
 }
 
+func supportsWebSearch(c router.Candidate, clientProto ir.Protocol, ws *ir.WebSearchConfig, firstParty, hasTools bool) bool {
+	if c.Provider == nil || ws == nil {
+		return false
+	}
+	a, ok := websearch.For(c.Provider.Quirks.WebSearchMode)
+	if !ok {
+		return false
+	}
+	targetProto, passthrough, hasTarget := c.Provider.TargetFor(clientProto)
+	if !hasTarget {
+		return false
+	}
+	dec := a.Plan(websearch.RouteContext{
+		ClientProto: clientProto,
+		TargetProto: targetProto,
+		Passthrough: passthrough,
+		Model:       c.UpstreamModel,
+		FirstParty:  firstParty,
+		FreeOnly:    c.Provider.IsFreeOnly(),
+		HasTools:    hasTools,
+		HasEndpoint: func(p ir.Protocol) bool { return c.Provider.EndpointFor(p) != "" },
+	}, ws)
+	return dec.Supported
+}
+
+func filterWebSearchCandidates(plan *router.Plan, req *ir.Request, clientProto ir.Protocol, firstParty bool) *ir.GatewayError {
+	if plan == nil || req == nil || req.WebSearch == nil {
+		return nil
+	}
+	hasTools := len(req.Tools) > 0
+	filtered := make([]router.Candidate, 0, len(plan.Candidates))
+	for _, c := range plan.Candidates {
+		if supportsWebSearch(c, clientProto, req.WebSearch, firstParty, hasTools) {
+			filtered = append(filtered, c)
+		}
+	}
+	if len(filtered) == 0 {
+		return ir.NewError(400, "web_search_not_supported",
+			"no available backend for model "+plan.ClientModel+" supports web search")
+	}
+	plan.Candidates = filtered
+	return nil
+}
+
 // orderPlan reorders a non-pinned plan's candidates: the model's strategy first, then capability
 // filters (too-small context windows and non-vision models for image requests go to the back),
 // then the conversation's sticky backend to the front, with cooling candidates always last.
@@ -170,10 +215,21 @@ func (s *Server) orderPlan(plan *router.Plan, req *ir.Request, session string) {
 		sort.SliceStable(avail, func(i, j int) bool { return rank(avail[i]) < rank(avail[j]) })
 	}
 
+	if req != nil && req.WebSearch != nil && req.WebSearch.Engine == "native" {
+		sort.SliceStable(avail, func(i, j int) bool {
+			return websearch.TierOf(avail[i].Provider.Quirks.WebSearchMode) <
+				websearch.TierOf(avail[j].Provider.Quirks.WebSearchMode)
+		})
+	}
+
 	if session != "" {
 		if st, ok := s.routing.affinity.get(session + "|" + plan.ClientModel); ok && s.shouldStick(st, req) {
 			for i, c := range avail {
 				if c.Provider.ID == st.provider && i > 0 {
+					if !isMidToolTurn(req) && req != nil && req.WebSearch != nil && req.WebSearch.Engine == "native" &&
+						websearch.TierOf(c.Provider.Quirks.WebSearchMode) > websearch.TierOf(avail[0].Provider.Quirks.WebSearchMode) {
+						break
+					}
 					avail = append([]router.Candidate{c}, append(avail[:i:i], avail[i+1:]...)...)
 					break
 				}
@@ -183,8 +239,12 @@ func (s *Server) orderPlan(plan *router.Plan, req *ir.Request, session string) {
 	plan.Candidates = append(avail, cooling...)
 }
 
+func isMidToolTurn(req *ir.Request) bool {
+	return req != nil && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == ir.RoleTool
+}
+
 func (s *Server) shouldStick(st stick, req *ir.Request) bool {
-	if req != nil && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == ir.RoleTool {
+	if isMidToolTurn(req) {
 		return true // mid-turn (answering tool calls): always the same backend
 	}
 	if st.cacheTokens < affinityMinCacheTokens {

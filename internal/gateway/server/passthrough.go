@@ -25,6 +25,8 @@ func (s *Server) servePassthrough(
 	targetProto ir.Protocol,
 	cand router.Candidate,
 	apiKey string,
+	searchAdapter string,
+	searchMode string,
 ) (attemptOutcome, bool, *ir.GatewayError) {
 	outcome := attemptOutcome{
 		ProviderID:    cand.Provider.ID,
@@ -46,6 +48,7 @@ func (s *Server) servePassthrough(
 		}
 
 		setProvenanceHeaders(w, cand, "passthrough")
+		setSearchHeaders(w, searchAdapter, searchMode)
 		ct := resp.Header.Get("Content-Type")
 		if ct == "" {
 			ct = "application/json"
@@ -83,14 +86,15 @@ func (s *Server) servePassthrough(
 	defer pump.Close()
 	cs, _ := w.(*clientStream)
 	rd := &streamReader{
-		ctx:     respContext(resp),
-		pump:    pump,
-		dec:     targetCodec.NewDecoder(cand.Provider.Quirks),
-		cs:      cs,
-		idle:    cand.Provider.Timeout,
-		ftt:     cand.Provider.FirstTokenTimeout,
-		policy:  s.streamPolicy(),
-		started: time.Now(),
+		ctx:       respContext(resp),
+		pump:      pump,
+		dec:       targetCodec.NewDecoder(cand.Provider.Quirks),
+		cs:        cs,
+		idle:      cand.Provider.Timeout,
+		ftt:       cand.Provider.FirstTokenTimeout,
+		webSearch: irReq.WebSearch != nil,
+		policy:    s.streamPolicy(),
+		started:   time.Now(),
 	}
 	frames, finished, ge := rd.hold()
 	if ge != nil {
@@ -98,6 +102,7 @@ func (s *Server) servePassthrough(
 	}
 
 	setProvenanceHeaders(w, cand, "passthrough")
+	setSearchHeaders(w, searchAdapter, searchMode)
 	sse.SetHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	if cs != nil {

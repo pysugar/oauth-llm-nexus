@@ -15,6 +15,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 func (s *Server) executePlan(
@@ -57,6 +58,40 @@ candidates:
 			continue
 		}
 
+		var searchAdapter, searchMode string
+		if irReq.WebSearch != nil {
+			a, ok := websearch.For(cand.Provider.Quirks.WebSearchMode)
+			if !ok {
+				lastErr = ir.NewError(400, "web_search_not_supported",
+					"provider "+cand.Provider.ID+" does not support web search")
+				continue
+			}
+			dec := a.Plan(websearch.RouteContext{
+				ClientProto: clientProto,
+				TargetProto: targetProto,
+				Passthrough: passthrough,
+				Model:       cand.UpstreamModel,
+				FirstParty:  firstPartyChat(r),
+				FreeOnly:    cand.Provider.IsFreeOnly(),
+				HasTools:    len(irReq.Tools) > 0,
+				HasEndpoint: func(p ir.Protocol) bool { return cand.Provider.EndpointFor(p) != "" },
+			}, irReq.WebSearch)
+			if !dec.Supported {
+				lastErr = ir.NewError(400, "web_search_not_supported",
+					"provider "+cand.Provider.ID+" does not support web search for "+cand.UpstreamModel)
+				continue
+			}
+			targetProto = dec.TargetProto
+			passthrough = dec.Passthrough
+			if dec.Stateless && irReq.Store == nil {
+				stateless := *irReq
+				stateless.Store = new(bool)
+				irReq = &stateless
+			}
+			searchAdapter = a.Name()
+			searchMode = dec.Mode
+		}
+
 		// Responses continuations: a raw previous_response_id only goes to a stateful provider that
 		// issued it; any other backend gets the conversation expanded from the ResponseStore.
 		if passthrough && targetProto == ir.ProtoOpenAIResp && irReq.PreviousResponseID != "" &&
@@ -64,7 +99,7 @@ candidates:
 			passthrough = false
 		}
 		// A model whose native Responses API refused a request shape before goes through Chat.
-		if passthrough && targetProto == ir.ProtoOpenAIResp && clientProto == ir.ProtoOpenAIResp &&
+		if irReq.WebSearch == nil && passthrough && targetProto == ir.ProtoOpenAIResp && clientProto == ir.ProtoOpenAIResp &&
 			!cand.Provider.ResponsesStateful && s.responsesShapeRefused(cand) && cand.Provider.EndpointFor(ir.ProtoOpenAIChat) != "" {
 			targetProto, passthrough = ir.ProtoOpenAIChat, false
 		}
@@ -130,7 +165,7 @@ candidates:
 			}
 
 			outcome, committed, attemptErr := s.attemptWithKeys(
-				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced,
+				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced, searchAdapter, searchMode,
 			)
 			if attemptErr == nil {
 				return outcome, nil
@@ -153,7 +188,7 @@ candidates:
 				targetProto, passthrough = ir.ProtoOpenAIResp, false
 				continue
 			}
-			if passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp &&
+			if irReq.WebSearch == nil && passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp &&
 				!cand.Provider.ResponsesStateful && isShapeRefusal(attemptErr) && cand.Provider.EndpointFor(ir.ProtoOpenAIChat) != "" {
 				// The backend's Responses API does not take this request's shape (an item type or
 				// field it lacks): ask the same backend through Chat, and remember it for the model.
@@ -215,6 +250,8 @@ func (s *Server) attemptWithKeys(
 	endpointURL string,
 	payload []byte,
 	forced bool,
+	searchAdapter string,
+	searchMode string,
 ) (attemptOutcome, bool, *ir.GatewayError) {
 	client := s.Registry.HTTPClient()
 	if firstPartyChat(r) {
@@ -294,17 +331,18 @@ func (s *Server) attemptWithKeys(
 			if keyDur <= 0 {
 				keyDur = classDur
 			}
-			if cand.Provider.Keys != nil && apiKey != "" {
+			if cand.Provider.Keys != nil && apiKey != "" && (irReq.WebSearch == nil || resp.StatusCode != http.StatusPaymentRequired) {
 				cand.Provider.Keys.MarkFailureDetailed(apiKey, resp.StatusCode, ge.Message, keyDur)
 			}
-			if action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
+			skipSearch402Cooldown := irReq.WebSearch != nil && resp.StatusCode == http.StatusPaymentRequired
+			if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
 				if nextKey, rotated := cand.Provider.Keys.NextHealthyExcluding(triedKeys); rotated {
 					apiKey = nextKey
 					lastErr = ge
 					continue
 				}
 			}
-			if action.Cooldown && (!forced || resp.StatusCode >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
+			if !skipSearch402Cooldown && action.Cooldown && (!forced || resp.StatusCode >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
 				s.Cooldown.MarkFailureWithRetry(cand.Provider.ID, resp.StatusCode, ge.Message, hints.RetryAfter)
 			}
 			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
@@ -317,13 +355,13 @@ func (s *Server) attemptWithKeys(
 			pipeErr   *ir.GatewayError
 		)
 		if passthrough && !streamCollect {
-			outcome, committed, pipeErr = s.servePassthrough(w, resp, irReq, clientCodec, targetProto, cand, apiKey)
+			outcome, committed, pipeErr = s.servePassthrough(w, resp, irReq, clientCodec, targetProto, cand, apiKey, searchAdapter, searchMode)
 		} else {
 			routeLabel := "translated:" + string(targetProto)
 			if passthrough {
 				routeLabel = "passthrough"
 			}
-			outcome, committed, pipeErr = s.serveTranslated(w, resp, irReq, clientCodec, targetProto, cand, apiKey, routeLabel)
+			outcome, committed, pipeErr = s.serveTranslated(w, resp, irReq, clientCodec, targetProto, cand, apiKey, routeLabel, searchAdapter, searchMode)
 		}
 		resp.Body.Close()
 		if cancel != nil {
@@ -355,17 +393,18 @@ func (s *Server) attemptWithKeys(
 		if router.IsStreamQualityError(pipeErr) || pipeErr.HTTPStatus == 499 {
 			return outcome, false, pipeErr
 		}
-		if cand.Provider.Keys != nil && apiKey != "" {
+		skipSearch402Cooldown := irReq.WebSearch != nil && pipeErr.HTTPStatus == http.StatusPaymentRequired
+		if !skipSearch402Cooldown && cand.Provider.Keys != nil && apiKey != "" {
 			cand.Provider.Keys.MarkFailureDetailed(apiKey, pipeErr.HTTPStatus, pipeErr.Message, classDur)
 		}
-		if action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
+		if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
 			if nextKey, rotated := cand.Provider.Keys.NextHealthyExcluding(triedKeys); rotated {
 				apiKey = nextKey
 				lastErr = pipeErr
 				continue
 			}
 		}
-		if action.Cooldown && (!forced || pipeErr.HTTPStatus >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
+		if !skipSearch402Cooldown && action.Cooldown && (!forced || pipeErr.HTTPStatus >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
 			s.Cooldown.MarkFailure(cand.Provider.ID, pipeErr.HTTPStatus, pipeErr.Message)
 		}
 		return outcome, false, pipeErr
@@ -503,6 +542,17 @@ func setProvenanceHeaders(w http.ResponseWriter, cand router.Candidate, routeLab
 	h.Set("X-Nexus-Route", routeLabel)
 	if cand.Source != "" {
 		h.Set("X-Nexus-Route-Source", cand.Source)
+	}
+}
+
+func setSearchHeaders(w http.ResponseWriter, adapter, mode string) {
+	if adapter == "" {
+		return
+	}
+	h := w.Header()
+	h.Set("X-Nexus-Search-Adapter", adapter)
+	if mode != "" {
+		h.Set("X-Nexus-Search-Mode", mode)
 	}
 }
 

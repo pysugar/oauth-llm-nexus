@@ -26,6 +26,8 @@ func (s *Server) serveTranslated(
 	cand router.Candidate,
 	apiKey string,
 	routeLabel string,
+	searchAdapter string,
+	searchMode string,
 ) (attemptOutcome, bool, *ir.GatewayError) {
 	outcome := attemptOutcome{
 		ProviderID:    cand.Provider.ID,
@@ -59,14 +61,15 @@ func (s *Server) serveTranslated(
 	defer pump.Close()
 	cs, _ := w.(*clientStream)
 	rd := &streamReader{
-		ctx:     respContext(resp),
-		pump:    pump,
-		dec:     dec,
-		cs:      cs,
-		idle:    cand.Provider.Timeout,
-		ftt:     cand.Provider.FirstTokenTimeout,
-		policy:  s.streamPolicy(),
-		started: time.Now(),
+		ctx:       respContext(resp),
+		pump:      pump,
+		dec:       dec,
+		cs:        cs,
+		idle:      cand.Provider.Timeout,
+		ftt:       cand.Provider.FirstTokenTimeout,
+		webSearch: irReq.WebSearch != nil,
+		policy:    s.streamPolicy(),
+		started:   time.Now(),
 	}
 	col := ir.NewCollector()
 
@@ -106,6 +109,7 @@ func (s *Server) serveTranslated(
 		}
 
 		setProvenanceHeaders(w, cand, routeLabel)
+		setSearchHeaders(w, searchAdapter, searchMode)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(outBytes)
@@ -129,6 +133,7 @@ func (s *Server) serveTranslated(
 	}
 
 	setProvenanceHeaders(w, cand, routeLabel)
+	setSearchHeaders(w, searchAdapter, searchMode)
 	sse.SetHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	if cs != nil {

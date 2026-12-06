@@ -69,6 +69,15 @@ func (r *Router) bucket(plan *Plan, cand Candidate, avail, keysCool, cool []Cand
 	return append(avail, cand), keysCool, cool
 }
 
+func (r *Router) pickCoolingProbe(cooling []Candidate) (Candidate, bool) {
+	for _, cand := range cooling {
+		if ok, _ := r.Cooldown.ProbeCandidate(cand.Provider.ID); ok {
+			return cand, true
+		}
+	}
+	return Candidate{}, false
+}
+
 // ConfiguredRoutes returns the bindings eligible under the strategy and whether discovery
 // may supply candidates when none of those bindings is usable.
 func (r *Router) ConfiguredRoutes(routes []models.ModelRoute, strategy string) ([]models.ModelRoute, bool) {
@@ -182,6 +191,10 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 			return plan, nil
 		}
 		if len(coolingCandidates) > 0 {
+			if probe, ok := r.pickCoolingProbe(coolingCandidates); ok {
+				plan.Candidates = []Candidate{probe}
+				return plan, nil
+			}
 			return nil, ir.NewError(503, "all_backends_cooling_down",
 				fmt.Sprintf("all configured backends for %q are temporarily in cooldown (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
 		}
@@ -234,6 +247,10 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 		return plan, nil
 	}
 	if len(exactCool) > 0 {
+		if probe, ok := r.pickCoolingProbe(exactCool); ok {
+			plan.Candidates = []Candidate{probe}
+			return plan, nil
+		}
 		return nil, ir.NewError(503, "all_backends_cooling_down",
 			fmt.Sprintf("all matched backends for %q are cooling down (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
 	}
@@ -259,6 +276,10 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 		return plan, nil
 	}
 	if len(canonCool) > 0 {
+		if probe, ok := r.pickCoolingProbe(canonCool); ok {
+			plan.Candidates = []Candidate{probe}
+			return plan, nil
+		}
 		return nil, ir.NewError(503, "all_backends_cooling_down",
 			fmt.Sprintf("all canonical backends for %q are cooling down (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
 	}

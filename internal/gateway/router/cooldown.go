@@ -16,9 +16,13 @@ type CooldownInfo struct {
 }
 
 type cooldownEntry struct {
-	until    time.Time
-	failures int
-	reason   string
+	until         time.Time
+	failures      int
+	reason        string
+	status        int
+	explicitRetry bool
+	setAt         time.Time
+	lastProbe     time.Time
 }
 
 // Cooldown tracks per-provider transient backoff windows after upstream errors.
@@ -83,6 +87,9 @@ func (c *Cooldown) MarkFailureWithRetry(providerID string, status int, reason st
 	}
 	ent.failures++
 	ent.reason = reason
+	ent.status = status
+	ent.explicitRetry = retryAfter > 0
+	ent.setAt = now
 
 	dur := retryAfter
 	if dur <= 0 {
@@ -90,6 +97,37 @@ func (c *Cooldown) MarkFailureWithRetry(providerID string, status int, reason st
 	}
 	ent.until = now.Add(dur)
 	return dur
+}
+
+// ProbeCandidate grants at most one early recovery probe every 30s (starting 15s after failure)
+// for a provider cooling from a transient outage. Auth/credit failures (401/402/403) and explicit
+// upstream Retry-After windows are never probed early.
+func (c *Cooldown) ProbeCandidate(providerID string) (bool, time.Duration) {
+	if c == nil || providerID == "" {
+		return false, 0
+	}
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent := c.entries[providerID]
+	if ent == nil {
+		return false, 0
+	}
+	rem := ent.until.Sub(now)
+	if rem <= 0 {
+		return false, 0
+	}
+	if ent.explicitRetry || ent.status == 401 || ent.status == 402 || ent.status == 403 {
+		return false, rem
+	}
+	if ent.setAt.IsZero() || now.Sub(ent.setAt) < 15*time.Second {
+		return false, rem
+	}
+	if !ent.lastProbe.IsZero() && now.Sub(ent.lastProbe) < 30*time.Second {
+		return false, rem
+	}
+	ent.lastProbe = now
+	return true, rem
 }
 
 // RecordSuccess clears cooldown and failure counters for providerID.

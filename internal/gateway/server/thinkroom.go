@@ -27,7 +27,7 @@ func thinksByDefault(model string) bool {
 		return !strings.Contains(m, "image") && !strings.Contains(m, "tts") && !strings.Contains(m, "embedding")
 	case strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"):
 		return true
-	case strings.HasPrefix(m, "gpt-5"):
+	case strings.HasPrefix(m, "gpt-5"), strings.HasPrefix(m, "gpt-6"):
 		return !strings.Contains(m, "chat")
 	case strings.Contains(m, "deepseek-reasoner"), strings.Contains(m, "deepseek-r1"), strings.HasPrefix(m, "qwq"), strings.HasSuffix(m, "-thinking"):
 		return true

@@ -305,6 +305,9 @@ func (s *Server) handleInference(
 		ge = s.checkCallerCap(w, r)
 	}
 	if ge == nil {
+		ge = filterWebSearchCandidates(plan, irReq, clientProto, firstPartyChat(r))
+	}
+	if ge == nil {
 		s.orderPlan(plan, irReq, ci.Session)
 	}
 	if ge != nil {
