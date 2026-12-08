@@ -240,7 +240,7 @@ func lastErrOrNil(committed bool, err *ir.GatewayError) *ir.GatewayError {
 func (s *Server) attemptWithKeys(
 	w http.ResponseWriter,
 	r *http.Request,
-	_ ir.Protocol,
+	clientProto ir.Protocol,
 	clientCodec codec.Codec,
 	targetProto ir.Protocol,
 	passthrough bool,
@@ -272,15 +272,51 @@ func (s *Server) attemptWithKeys(
 		apiKey = cand.Provider.Keys.Acquire()
 	}
 
+	var reasoning *responsesReasoningInput
+	if passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp {
+		reasoning = parseResponsesReasoningInput(payload)
+	}
+	var scope rejectedReasoningScope
+	var omitted map[int]bool
+	var rejectedSeal string
+	requestPayload := payload
+	recoverReasoning := func(ge *ir.GatewayError) bool {
+		if reasoning == nil || rejectedSeal != "" || r.Context().Err() != nil {
+			return false
+		}
+		index, ok := reasoning.rejectedIndex(ge, omitted)
+		if !ok {
+			return false
+		}
+		omitted[index] = true
+		rejectedSeal = reasoning.sealed[index].Encrypted
+		requestPayload = reasoning.without(omitted)
+		return true
+	}
+
 	var lastErr *ir.GatewayError
-	for keyTry := 0; keyTry < maxKeys; keyTry++ {
-		var uncapped bool
-		if apiKey, uncapped = s.uncappedKey(cand.Provider, apiKey, triedKeys); !uncapped {
-			return attemptOutcome{ProviderID: cand.Provider.ID}, false, errKeysCapped(cand.Provider.ID)
+	retrySameKey := false
+	for keyTry := 0; keyTry < maxKeys || retrySameKey; {
+		if !retrySameKey {
+			keyTry++
+			var uncapped bool
+			if apiKey, uncapped = s.uncappedKey(cand.Provider, apiKey, triedKeys); !uncapped {
+				return attemptOutcome{ProviderID: cand.Provider.ID}, false, errKeysCapped(cand.Provider.ID)
+			}
+			if apiKey != "" {
+				triedKeys[apiKey] = true
+			}
+			if reasoning != nil {
+				scope = reasoningScope(r, endpointURL, cand.UpstreamModel, apiKey)
+				omitted = s.rejectedReasoning.known(reasoning, scope)
+				rejectedSeal = ""
+				requestPayload = payload
+				if len(omitted) != 0 {
+					requestPayload = reasoning.without(omitted)
+				}
+			}
 		}
-		if apiKey != "" {
-			triedKeys[apiKey] = true
-		}
+		retrySameKey = false
 
 		// Provider.Timeout bounds the wait for response headers (and a non-stream body); a stream is
 		// bounded by its idle gap instead, so long replies are never cut at a fixed wall time.
@@ -290,7 +326,7 @@ func (s *Server) attemptWithKeys(
 			headerTimer = time.AfterFunc(cand.Provider.Timeout, cancel)
 		}
 
-		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, bytes.NewReader(payload))
+		httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, bytes.NewReader(requestPayload))
 		if err != nil {
 			if cancel != nil {
 				cancel()
@@ -326,6 +362,10 @@ func (s *Server) attemptWithKeys(
 				cancel()
 			}
 			ge := codec.ParseUpstreamError(resp.StatusCode, errBody)
+			if recoverReasoning(ge) {
+				retrySameKey = true
+				continue
+			}
 			action, classDur := router.ClassifyGatewayError(ge)
 			keyDur := hints.RetryAfter
 			if keyDur <= 0 {
@@ -335,7 +375,7 @@ func (s *Server) attemptWithKeys(
 				cand.Provider.Keys.MarkFailureDetailed(apiKey, resp.StatusCode, ge.Message, keyDur)
 			}
 			skipSearch402Cooldown := irReq.WebSearch != nil && resp.StatusCode == http.StatusPaymentRequired
-			if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
+			if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry < maxKeys {
 				if nextKey, rotated := cand.Provider.Keys.NextHealthyExcluding(triedKeys); rotated {
 					apiKey = nextKey
 					lastErr = ge
@@ -369,6 +409,9 @@ func (s *Server) attemptWithKeys(
 		}
 
 		if pipeErr == nil {
+			if rejectedSeal != "" && outcome.StreamErr == "" {
+				s.rejectedReasoning.remember(scope, rejectedSeal)
+			}
 			route := "passthrough"
 			if !passthrough {
 				route = "translated:" + string(targetProto)
@@ -387,6 +430,10 @@ func (s *Server) attemptWithKeys(
 		if committed {
 			return outcome, true, pipeErr
 		}
+		if recoverReasoning(pipeErr) {
+			retrySameKey = true
+			continue
+		}
 
 		// Pre-commit stream/payload error (e.g. HTTP 200 wrapping {"error": ...}).
 		action, classDur := router.ClassifyGatewayError(pipeErr)
@@ -397,7 +444,7 @@ func (s *Server) attemptWithKeys(
 		if !skipSearch402Cooldown && cand.Provider.Keys != nil && apiKey != "" {
 			cand.Provider.Keys.MarkFailureDetailed(apiKey, pipeErr.HTTPStatus, pipeErr.Message, classDur)
 		}
-		if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry+1 < maxKeys {
+		if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry < maxKeys {
 			if nextKey, rotated := cand.Provider.Keys.NextHealthyExcluding(triedKeys); rotated {
 				apiKey = nextKey
 				lastErr = pipeErr
