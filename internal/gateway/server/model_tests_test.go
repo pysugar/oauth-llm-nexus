@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 func TestModelTestSelectionAndDispatch(t *testing.T) {
@@ -125,6 +127,50 @@ func TestModelTestSelectionAndDispatch(t *testing.T) {
 	}
 	if dto.ModelCount != 5 || len(dto.Models) != len(dto.ModelEntries) {
 		t.Fatal(dto.Models)
+	}
+}
+
+func TestGatewayProbeLogsConsoleOrigin(t *testing.T) {
+	srv, gdb := setupTestServer(t, &mockUpstreamBehavior{})
+	if err := gdb.AutoMigrate(&models.RequestLog{}); err != nil {
+		t.Fatal(err)
+	}
+	srv.Monitor = monitor.NewProxyMonitor(gdb)
+	srv.Monitor.SetEnabled(true)
+	if err := db.CreateModelRoute(gdb, &models.ModelRoute{
+		ClientModel: "probe", TargetModel: "gpt-4o", TargetProvider: "openai", IsActive: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	protocols := []string{"openai-chat", "openai-responses", "anthropic", "gemini"}
+	for _, protocol := range protocols {
+		payload, _ := json.Marshal(gatewayTestRequest{Model: "probe", Protocol: protocol})
+		req := httptest.NewRequest(http.MethodPost, "/api/gateway/test", bytes.NewReader(payload))
+		req.RemoteAddr = "198.51.100.42:12345"
+		req.Header.Set("User-Agent", "Fixture Browser/1.0")
+		req.Header.Set("X-Forwarded-For", "203.0.113.42")
+		w := httptest.NewRecorder()
+		srv.HandleGatewayTest(w, req)
+		var result gatewayTestResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || !result.OK {
+			t.Fatalf("%s probe failed: %s", protocol, w.Body.String())
+		}
+	}
+	var rows []models.RequestLog
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rows, _ = srv.Monitor.GetLogsWithPagination(1, len(protocols), "Nexus Test Console")
+		if len(rows) == len(protocols) {
+			break
+		}
+	}
+	if len(rows) != len(protocols) {
+		t.Fatalf("found %d of %d test console logs", len(rows), len(protocols))
+	}
+	for _, row := range rows {
+		if row.PeerIP != "198.51.100.42" || row.UserAgent != "Fixture Browser/1.0" || row.CallerID != 0 {
+			t.Fatalf("incorrect console provenance: caller %d, peer %q, user agent %q", row.CallerID, row.PeerIP, row.UserAgent)
+		}
 	}
 }
 

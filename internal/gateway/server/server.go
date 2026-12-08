@@ -449,7 +449,7 @@ func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out atte
 	if status == 0 {
 		status = http.StatusOK
 	}
-	s.Monitor.LogHTTPRequest(r, models.RequestLog{
+	s.logMonitorRequest(r, models.RequestLog{
 		Timestamp:    start.UnixMilli(),
 		Status:       status,
 		Duration:     time.Since(start).Milliseconds(),
@@ -468,7 +468,7 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
 		return
 	}
-	s.Monitor.LogHTTPRequest(r, models.RequestLog{
+	s.logMonitorRequest(r, models.RequestLog{
 		Timestamp:   start.UnixMilli(),
 		Status:      status,
 		Duration:    time.Since(start).Milliseconds(),
@@ -477,4 +477,11 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 		Error:       errMsg,
 		RequestBody: string(rawBody),
 	})
+}
+
+func (s *Server) logMonitorRequest(r *http.Request, entry models.RequestLog) {
+	if _, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
+		entry.CallerName = "Nexus Test Console"
+	}
+	s.Monitor.LogHTTPRequest(r, entry)
 }

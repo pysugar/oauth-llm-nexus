@@ -134,6 +134,11 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, probeTargetKey{}, plan)
 
 	subReq := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload)).WithContext(ctx)
+	// Preserve the origin of the request that triggered this in-process probe.
+	subReq.RemoteAddr = r.RemoteAddr
+	if agent := r.UserAgent(); agent != "" {
+		subReq.Header.Set("User-Agent", agent)
+	}
 	subReq.Header.Set("Content-Type", "application/json")
 	if proto == ir.ProtoAnthropic {
 		subReq.Header.Set("anthropic-version", "2023-06-01")
