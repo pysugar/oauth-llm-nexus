@@ -448,10 +448,8 @@ func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out atte
 	if status == 0 {
 		status = http.StatusOK
 	}
-	s.Monitor.LogRequest(models.RequestLog{
+	s.Monitor.LogHTTPRequest(r, models.RequestLog{
 		Timestamp:    start.UnixMilli(),
-		Method:       r.Method,
-		URL:          r.URL.String(),
 		Status:       status,
 		Duration:     time.Since(start).Milliseconds(),
 		Provider:     out.ProviderID,
@@ -469,10 +467,8 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
 		return
 	}
-	s.Monitor.LogRequest(models.RequestLog{
+	s.Monitor.LogHTTPRequest(r, models.RequestLog{
 		Timestamp:   start.UnixMilli(),
-		Method:      r.Method,
-		URL:         r.URL.String(),
 		Status:      status,
 		Duration:    time.Since(start).Milliseconds(),
 		Provider:    provID,

@@ -84,7 +84,10 @@ func TestAPIKeyAuthCacheFollowsRegenerate(t *testing.T) {
 	if call("Authorization", "Bearer sk-wrong") != http.StatusUnauthorized {
 		t.Fatal("expected wrong key rejected")
 	}
-	newKey := db.RegenerateAPIKey(gdb)
+	newKey, err := db.RegenerateAPIKey(gdb)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if call("Authorization", "Bearer sk-old") != http.StatusUnauthorized {
 		t.Fatal("old key must be rejected after regenerate")
 	}

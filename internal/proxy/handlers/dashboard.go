@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -202,11 +200,9 @@ func RefreshAccountHandler(tokenMgr *token.Manager) http.HandlerFunc {
 // GetAPIKeyHandler returns the current API key
 func GetAPIKeyHandler(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var config models.Config
-		db.Where("key = ?", "api_key").First(&config)
-		apiKey := config.Value
+		apiKey := dbpkg.GetAPIKey(db)
 		masked := false
-		if shouldMaskSensitiveData() {
+		if apiKey != "" && shouldMaskSensitiveData() {
 			apiKey = maskAPIKey(apiKey)
 			masked = true
 		}
@@ -222,13 +218,11 @@ func GetAPIKeyHandler(db *gorm.DB) http.HandlerFunc {
 // RegenerateAPIKeyHandler generates a new API key
 func RegenerateAPIKeyHandler(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		keyBytes := make([]byte, 16)
-		rand.Read(keyBytes)
-		apiKey := "sk-" + hex.EncodeToString(keyBytes)
-
-		db.Model(&models.Config{}).Where("key = ?", "api_key").Update("value", apiKey)
-		dbpkg.InvalidateAPIKeyCache(db)
-		log.Printf("🔑 Regenerated API key: %s", maskAPIKey(apiKey))
+		apiKey, err := dbpkg.RegenerateAPIKey(db)
+		if err != nil {
+			http.Error(w, "Failed to rotate legacy API key", http.StatusInternalServerError)
+			return
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		displayKey := apiKey
@@ -241,6 +235,17 @@ func RegenerateAPIKeyHandler(db *gorm.DB) http.HandlerFunc {
 			"api_key": displayKey,
 			"masked":  masked,
 		})
+	}
+}
+
+// DeleteAPIKeyHandler revokes the legacy key. Named keys and usage history are retained.
+func DeleteAPIKeyHandler(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := dbpkg.DeleteAPIKey(db); err != nil {
+			http.Error(w, "Failed to delete legacy API key", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

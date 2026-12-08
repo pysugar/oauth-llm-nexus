@@ -38,7 +38,7 @@ const out = [
   "",
 ];
 for (const h of HARNESSES) {
-  out.push("## " + h.name, "", "协议：" + h.protocol + "  ", "配置位置：" + h.where.zh, "");
+  out.push("## " + h.name, "", "协议：" + h.protocol, "", "配置位置：" + h.where.zh, "");
   h.steps.forEach((s, i) => out.push((i + 1) + ". " + s.zh));
   out.push("");
   for (const s of h.snippets) out.push("**" + s.label + "**", "", fence(s.code(o, k, m), langOf(s.label)), "");

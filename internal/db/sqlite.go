@@ -47,8 +47,9 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 		return nil, err
 	}
 
-	// Ensure API key exists (generate on first run)
-	ensureAPIKey(db)
+	if err := ensureAPIKey(db); err != nil {
+		return nil, err
+	}
 
 	// Ensure model routes are seeded from YAML if empty
 	ensureModelRoutes(db)
@@ -65,57 +66,97 @@ func migrateModelRoutes(db *gorm.DB) error {
 	})
 }
 
-// ensureAPIKey generates API key if not exists
-func ensureAPIKey(db *gorm.DB) {
-	var config models.Config
-	result := db.Where("key = ?", "api_key").First(&config)
+const legacyAPIKeyConfig = "api_key"
 
-	if result.Error != nil {
-		// Generate new API key: sk-<32 hex chars>
-		keyBytes := make([]byte, 16)
-		rand.Read(keyBytes)
-		apiKey := "sk-" + hex.EncodeToString(keyBytes)
-
-		db.Create(&models.Config{
-			Key:   "api_key",
-			Value: apiKey,
-		})
-		log.Printf("🔑 Generated new API key: %s", formatSensitiveAPIKey(apiKey))
+// ensureAPIKey creates the legacy credential on first run. An empty row is an explicit revocation.
+func ensureAPIKey(db *gorm.DB) error {
+	apiKey, err := generateLegacyAPIKey()
+	if err != nil {
+		return err
 	}
+	result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.Config{Key: legacyAPIKeyConfig, Value: apiKey})
+	if result.Error == nil && result.RowsAffected != 0 {
+		log.Print("Generated initial legacy API key")
+	}
+	return result.Error
 }
 
-// apiKeyCache memoizes the gateway API key per database handle so request auth
-// does not hit SQLite on every call. RegenerateAPIKey refreshes it.
+// Cache present rows, including the empty revocation marker. Serialize cache fills with writes.
 var apiKeyCache sync.Map // map[*gorm.DB]string
+var apiKeyMu sync.Mutex
 
 // InvalidateAPIKeyCache drops the memoized API key for db after an out-of-band update.
 func InvalidateAPIKeyCache(db *gorm.DB) {
+	apiKeyMu.Lock()
+	defer apiKeyMu.Unlock()
 	apiKeyCache.Delete(db)
 }
 
 // GetAPIKey retrieves the API key from database
 func GetAPIKey(db *gorm.DB) string {
-	if v, ok := apiKeyCache.Load(db); ok {
-		return v.(string)
-	}
-	var config models.Config
-	db.Where("key = ?", "api_key").First(&config)
-	if config.Value != "" {
-		apiKeyCache.Store(db, config.Value)
-	}
-	return config.Value
+	key, _ := LegacyAPIKey(db)
+	return key
 }
 
-// RegenerateAPIKey creates a new API key
-func RegenerateAPIKey(db *gorm.DB) string {
-	keyBytes := make([]byte, 16)
-	rand.Read(keyBytes)
-	apiKey := "sk-" + hex.EncodeToString(keyBytes)
+// LegacyAPIKey returns the key and whether inference must require credentials even without named keys.
+func LegacyAPIKey(db *gorm.DB) (key string, required bool) {
+	if v, ok := apiKeyCache.Load(db); ok {
+		return v.(string), true
+	}
+	apiKeyMu.Lock()
+	defer apiKeyMu.Unlock()
+	if v, ok := apiKeyCache.Load(db); ok {
+		return v.(string), true
+	}
 
-	db.Model(&models.Config{}).Where("key = ?", "api_key").Update("value", apiKey)
-	apiKeyCache.Store(db, apiKey)
-	log.Printf("🔑 Regenerated API key: %s", formatSensitiveAPIKey(apiKey))
-	return apiKey
+	var config models.Config
+	result := db.Where("key = ?", legacyAPIKeyConfig).Limit(1).Find(&config)
+	if result.Error != nil {
+		return "", true
+	}
+	if result.RowsAffected == 0 {
+		return "", false
+	}
+	apiKeyCache.Store(db, config.Value)
+	return config.Value, true
+}
+
+func generateLegacyAPIKey() (string, error) {
+	keyBytes := make([]byte, 16)
+	if _, err := rand.Read(keyBytes); err != nil {
+		return "", err
+	}
+	return "sk-" + hex.EncodeToString(keyBytes), nil
+}
+
+// RegenerateAPIKey rotates the legacy API key and returns the newly persisted secret.
+func RegenerateAPIKey(db *gorm.DB) (string, error) {
+	key, err := generateLegacyAPIKey()
+	if err != nil {
+		return "", err
+	}
+	if err := setLegacyAPIKey(db, key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+// DeleteAPIKey revokes the legacy credential while keeping authentication required after restart.
+func DeleteAPIKey(db *gorm.DB) error {
+	return setLegacyAPIKey(db, "")
+}
+
+func setLegacyAPIKey(db *gorm.DB, key string) error {
+	apiKeyMu.Lock()
+	defer apiKeyMu.Unlock()
+	if err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+	}).Create(&models.Config{Key: legacyAPIKeyConfig, Value: key}).Error; err != nil {
+		return err
+	}
+	apiKeyCache.Store(db, key)
+	return nil
 }
 
 // ================= Model Routes =================
@@ -247,21 +288,6 @@ func normalizePolicyStrategy(s string) string {
 		return norm
 	}
 	return models.StrategyFailover
-}
-
-func formatSensitiveAPIKey(apiKey string) string {
-	if !sensitiveLoggingEnabled() {
-		return apiKey
-	}
-	if len(apiKey) <= 10 {
-		return "***"
-	}
-	return apiKey[:6] + strings.Repeat("*", len(apiKey)-10) + apiKey[len(apiKey)-4:]
-}
-
-func sensitiveLoggingEnabled() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("NEXUS_MASK_SENSITIVE")))
-	return v == "1" || v == "true" || v == "yes"
 }
 
 // GetModelRoute returns the first active target for a client model and provider.

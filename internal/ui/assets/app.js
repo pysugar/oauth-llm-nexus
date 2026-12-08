@@ -102,6 +102,10 @@
       wire_inspect: "查看报文详情（Request / Response）",
       activity_title: "网关调用日志",
       activity_sub: "记录每次调用的路由、状态与请求报文，重启后保留。关闭后不再写入新记录，已有记录不受影响。",
+      logs_search: "搜索调用方、IP、模型或后端",
+      logs_search_submit: "搜索",
+      logs_source_unknown: "来源未知",
+      logs_peer_ip: "连接来源 IP",
       enable_logging: "开启请求记录",
       disable_logging: "关闭请求记录",
       logging_off_hint: "请求记录已关闭：新的调用不会写入，下面是关闭前的记录。",
@@ -228,13 +232,15 @@
       btn_copy: "复制",
       btn_remove: "移除",
       btn_reset: "撤销修改",
-      key_legacy: "管理密钥 · 不受限",
+      key_legacy: "旧版密钥 · 不受限",
       key_legacy_rail: "不要发给客户端",
-      key_admin_group: "管理密钥",
-      key_admin_tag: "管理",
-      key_admin_title: "管理密钥",
-      key_admin_warn: "这把密钥不受任何限制，也不能设置权限，只用于管理和本机调试。不要把它配置到客户端里，为每个客户端签发一把命名密钥。",
-      key_admin_in_use: "过去 7 天仍有 {n} 次调用使用管理密钥。到「用量」按调用方查看来源，再换成命名密钥。",
+      key_admin_group: "旧版密钥",
+      key_admin_tag: "旧版",
+      key_admin_title: "旧版（Legacy）密钥",
+      key_admin_warn: "这把推理密钥可调用所有模型和后端。为每个客户端签发一把命名密钥，再撤销此密钥。",
+      key_admin_in_use: "过去 7 天有 {n} 次调用使用旧版密钥。可到「调用日志」搜索 legacy，查看新记录的连接 IP 和 User-Agent。",
+      key_legacy_issued: "旧版密钥已轮换。旧密钥已失效，请复制新密钥。",
+      confirm_delete_legacy: "删除旧版密钥？使用它的客户端会立即失效。如果没有可用的命名密钥，推理接口会拒绝所有请求。",
       key_disabled: "已停用",
       key_active: "启用中",
       key_disabled_banner: "已停用：使用这把密钥的请求会被拒绝，启用后恢复。",
@@ -387,6 +393,10 @@
       wire_inspect: "Inspect Wire (Request / Response)",
       activity_title: "Gateway Call Log",
       activity_sub: "Each call with its route, status and payloads, kept across restarts. Turning logging off stops new records; existing ones stay.",
+      logs_search: "Search caller, IP, model, or backend",
+      logs_search_submit: "Search",
+      logs_source_unknown: "Unknown caller",
+      logs_peer_ip: "Connection IP",
       enable_logging: "Enable Logging",
       disable_logging: "Disable Logging",
       logging_off_hint: "Request logging is off: new calls are not recorded. The records below are from before.",
@@ -513,13 +523,15 @@
       btn_copy: "Copy",
       btn_remove: "Remove",
       btn_reset: "Discard changes",
-      key_legacy: "Admin key · unrestricted",
+      key_legacy: "Legacy key · unrestricted",
       key_legacy_rail: "Do not give to clients",
-      key_admin_group: "Admin key",
-      key_admin_tag: "admin",
-      key_admin_title: "Admin key",
-      key_admin_warn: "This key has no limits and takes no permissions; it is for administration and local debugging only. Don't configure it in clients; issue each client its own named key.",
-      key_admin_in_use: "{n} calls in the last 7 days still used the admin key. Group Usage by caller to find them, then move them to named keys.",
+      key_admin_group: "Legacy key",
+      key_admin_tag: "legacy",
+      key_admin_title: "Legacy key",
+      key_admin_warn: "This inference key can call every model and backend. Issue named keys to clients before revoking it.",
+      key_admin_in_use: "{n} calls used the legacy key in the last 7 days. Search for legacy in Logs to see connection IPs and user agents on new records.",
+      key_legacy_issued: "Legacy key rotated. The previous key has expired. Copy the new key.",
+      confirm_delete_legacy: "Delete the legacy key? Clients using it stop working immediately. Without a usable named key, inference rejects all requests.",
       key_disabled: "Disabled",
       key_active: "Active",
       key_disabled_banner: "Disabled: requests with this key are refused until it is enabled again.",
@@ -622,12 +634,14 @@
     connect: {
       flavor: "openai-chat",
       lang: "shell",
-      apiKey: "", // the legacy admin key, used by the tester's curl
+      apiKey: "", // the legacy key, used by the tester's curl
       masked: false,
       loggingEnabled: false,
       logs: [],
       logsPage: 0,
       logsTotal: 0,
+      logsQuery: "",
+      logsRevision: 0,
       logRetentionDays: 0,
       expandedLogs: {}
     },
@@ -919,6 +933,9 @@
     $("#usageSub").textContent = t("usage_sub");
     $("#activityTitle").textContent = t("activity_title");
     $("#activitySub").textContent = activitySubText();
+    $("#logsSearchInput").placeholder = t("logs_search");
+    $("#logsSearchInput").setAttribute("aria-label", t("logs_search"));
+    $("#logsSearchSubmit").textContent = t("logs_search_submit");
     $("#keysRailTitle").textContent = t("keys_title");
     $("#newKeyBtn").textContent = t("btn_new_access");
   }
@@ -2697,10 +2714,13 @@
   const LOGS_PAGE_SIZE = 50;
   async function loadLogsData(more) {
     const page = more ? state.connect.logsPage + 1 : 1;
+    const revision = ++state.connect.logsRevision;
+    const params = new URLSearchParams({ page, size: LOGS_PAGE_SIZE, q: state.connect.logsQuery });
     const [statusRes, logsRes] = await Promise.all([
       apiJSON("/api/request-logs/status"),
-      apiJSON("/api/request-logs/history?page=" + page + "&size=" + LOGS_PAGE_SIZE)
+      apiJSON("/api/request-logs/history?" + params)
     ]);
+    if (revision !== state.connect.logsRevision) return;
     if (statusRes.ok) {
       state.connect.loggingEnabled = !!statusRes.data.enabled;
       state.connect.logRetentionDays = Number(statusRes.data.retention_days || 0);
@@ -2763,7 +2783,9 @@
             el("span", { class: "tag mono " + (ok ? "ok" : "err"), text: String(row.status) }),
             el("span", { class: "mono", text: row.method + " " + row.url }),
             row.provider ? el("span", { class: "tag accent", text: row.provider }) : null,
-            el("span", { class: "mono", text: modelTxt })
+            el("span", { class: "mono", text: modelTxt }),
+            el("span", { class: "tag mono", text: row.caller_name || t("logs_source_unknown") }),
+            row.peer_ip ? el("span", { class: "muted-count mono", text: row.peer_ip, title: t("logs_peer_ip") }) : null
           ),
           el("div", { class: "call-right" },
             el("span", { class: "muted-count", text: (row.input_tokens || 0) + " / " + (row.output_tokens || 0) + " tok" }),
@@ -2771,6 +2793,7 @@
           )
         ),
         expanded ? el("div", { class: "call-body" },
+          row.user_agent ? el("div", { class: "sub call-user-agent", text: "User-Agent: " + row.user_agent }) : null,
           el("pre", { class: "code-block", text: "REQUEST:\n" + prettyJSON(row.request_body || "(not captured)") }),
           el("pre", { class: "code-block", text: row.error ? ("ERROR:\n" + row.error) : ("RESPONSE:\n" + prettyJSON(row.response_body || "(not captured)")) })
         ) : null
@@ -2981,10 +3004,20 @@
 
   async function rotateClientKey(row) {
     if (!window.confirm(t("confirm_rotate_key", { name: row.name }))) return;
-    const r = await clientKeyCall("POST", "/api/gateway/keys/" + row.id + "/rotate");
+    const path = row.legacy ? "/api/config/apikey/regenerate" : "/api/gateway/keys/" + row.id + "/rotate";
+    const r = await clientKeyCall("POST", path);
     if (!r.ok) return;
-    state.keys.secrets[row.name] = r.data.api_key;
-    state.keys.issued = row.name;
+    if (row.legacy) {
+      state.connect.apiKey = r.data.api_key || "";
+      state.connect.masked = !!r.data.masked;
+    }
+    if (r.data.api_key && !r.data.masked) {
+      state.keys.secrets[row.name] = r.data.api_key;
+      state.keys.issued = row.name;
+    } else {
+      delete state.keys.secrets[row.name];
+      state.keys.issued = "";
+    }
     state.keys.reveal = false;
     showToast(t("key_rotated_toast", { name: row.name }));
     await loadClientKeys();
@@ -3001,9 +3034,15 @@
   }
 
   async function deleteClientKey(row) {
-    if (!window.confirm(t("confirm_delete_key", { name: row.name }))) return;
-    const r = await clientKeyCall("DELETE", "/api/gateway/keys/" + row.id);
+    const prompt = row.legacy ? t("confirm_delete_legacy") : t("confirm_delete_key", { name: row.name });
+    if (!window.confirm(prompt)) return;
+    const path = row.legacy ? "/api/config/apikey" : "/api/gateway/keys/" + row.id;
+    const r = await clientKeyCall("DELETE", path);
     if (!r.ok) return;
+    if (row.legacy) {
+      state.connect.apiKey = "";
+      state.connect.masked = false;
+    }
     forgetKey(row.name);
     showToast(t("key_deleted_toast", { name: row.name }));
     syncConnectHash();
@@ -3293,9 +3332,9 @@
     );
   }
 
-  function renderIssuedBanner(name, secret) {
+  function renderIssuedBanner(name, secret, message = t("key_issued", { name })) {
     return el("div", { class: "notice-banner warn key-issued" },
-      el("div", { text: t("key_issued", { name }) }),
+      el("div", { text: message }),
       el("code", { class: "mono", text: secret }),
       el("div", { class: "form-actions" },
         el("button", { type: "button", class: "btn sm primary", text: t("btn_copy"), onClick: () => copyText(secret) }),
@@ -3597,6 +3636,7 @@
 
   function renderLegacyKeyDetail(row) {
     const calls = keyUsage(row).calls_7d;
+    const secret = state.keys.issued === row.name && state.keys.secrets[row.name];
     return [el("div", { class: "card detail-card" },
       el("div", { class: "route-head-row" },
         el("h2", { class: "key-title", text: t("key_admin_title") }),
@@ -3604,10 +3644,13 @@
         el("span", { class: "mono muted-count", text: row.masked_key })
       ),
       el("div", { class: "notice-banner warn", text: t("key_admin_warn") }),
+      secret ? renderIssuedBanner(row.name, secret, t("key_legacy_issued")) : null,
       calls > 0 ? el("div", { class: "notice-banner warn", text: t("key_admin_in_use", { n: formatCompactNum(calls) }) }) : null,
       renderKeyUsageGrid(row),
       el("div", { class: "form-actions" },
-        el("button", { type: "button", class: "btn sm primary", text: t("btn_new_access"), onClick: startNewKey }))
+        el("button", { type: "button", class: "btn sm primary", text: t("btn_new_access"), onClick: startNewKey }),
+        el("button", { type: "button", class: "btn sm", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) }),
+        el("button", { type: "button", class: "btn sm danger", text: t("btn_delete"), onClick: () => deleteClientKey(row) }))
     )];
   }
 
@@ -3744,6 +3787,11 @@
       }
     });
     $("#refreshLogsBtn").addEventListener("click", () => loadLogsData());
+    $("#logsSearchForm").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      state.connect.logsQuery = $("#logsSearchInput").value.trim();
+      loadLogsData();
+    });
   }
 
   async function init() {

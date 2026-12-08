@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
+	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -18,6 +20,70 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/server"
 	"gorm.io/gorm"
 )
+
+func TestLegacyKeyLifecycle(t *testing.T) {
+	t.Setenv("NEXUS_ADMIN_PASSWORD", "fixture-admin-password")
+	t.Setenv("NEXUS_MASK_SENSITIVE", "")
+	t.Chdir(t.TempDir())
+	reg := provider.NewRegistryWithProviders(http.DefaultClient)
+	open := func() (*gorm.DB, http.Handler) {
+		t.Helper()
+		database, err := db.InitDB("nexus.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := database.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return database, newHTTPHandler(server.New(reg, database, nil))
+	}
+	database, handler := open()
+	call := func(method, path, key string, admin bool, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://127.0.0.1"+path, nil)
+		if admin {
+			req.SetBasicAuth("admin", "fixture-admin-password")
+		} else if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	const list = "/v1/models"
+	const legacy = "/api/config/apikey"
+	old := db.GetAPIKey(database)
+	call(http.MethodGet, list, old, false, http.StatusOK)
+	call(http.MethodPost, legacy+"/regenerate", old, false, http.StatusUnauthorized)
+	call(http.MethodDelete, legacy, old, false, http.StatusUnauthorized)
+	rec := call(http.MethodPost, legacy+"/regenerate", "", true, http.StatusOK)
+	var rotated struct {
+		Key string `json:"api_key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rotated); err != nil || rotated.Key == "" || rotated.Key == old {
+		t.Fatal("rotation did not issue a new key")
+	}
+	call(http.MethodGet, list, old, false, http.StatusUnauthorized)
+	call(http.MethodGet, list, rotated.Key, false, http.StatusOK)
+	call(http.MethodDelete, legacy, "", true, http.StatusNoContent)
+	call(http.MethodDelete, legacy, "", true, http.StatusNoContent)
+	call(http.MethodGet, list, rotated.Key, false, http.StatusUnauthorized)
+	call(http.MethodGet, list, "", false, http.StatusUnauthorized)
+
+	database, handler = open()
+	call(http.MethodGet, list, rotated.Key, false, http.StatusUnauthorized)
+	call(http.MethodGet, list, "", false, http.StatusUnauthorized)
+	_, named, err := clientkey.Create(database, clientkey.Spec{Name: "fixture-client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodGet, list, named, false, http.StatusOK)
+}
 
 func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	t.Setenv("NEXUS_ADMIN_PASSWORD", "")

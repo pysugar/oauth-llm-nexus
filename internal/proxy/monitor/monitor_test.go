@@ -2,13 +2,49 @@ package monitor
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"gorm.io/gorm"
 )
+
+func TestHTTPRequestLogProvenance(t *testing.T) {
+	db := newMonitorTestDB(t)
+	pm := NewProxyMonitor(db)
+	pm.SetEnabled(true)
+	r := httptest.NewRequest(http.MethodPost, "/v1beta/models/sample:streamGenerateContent?key=fixture", nil)
+	r.RemoteAddr = "[::ffff:192.0.2.9]:1234"
+	r.Header.Set("User-Agent", "Fixture Agent/1.0")
+	r.Header.Set("X-Forwarded-For", "203.0.113.62")
+	r = r.WithContext(clientkey.WithCaller(r.Context(), &clientkey.Caller{ID: 7, Name: "fixture-caller"}))
+	pm.LogHTTPRequest(r, models.RequestLog{Status: http.StatusOK})
+
+	var rows []models.RequestLog
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rows, _ = pm.GetLogsWithPagination(1, 1, "fixture-caller")
+		if len(rows) == 1 {
+			break
+		}
+	}
+	if len(rows) != 1 {
+		t.Fatal("expected to find the stored log by caller name")
+	}
+	row := rows[0]
+	if row.CallerName != "fixture-caller" || row.CallerID != 7 || row.PeerIP != "192.0.2.9" ||
+		row.UserAgent != "Fixture Agent/1.0" || row.URL != "/v1beta/models/sample:streamGenerateContent" {
+		t.Fatal("log provenance or redacted URL is incorrect")
+	}
+	for _, query := range []string{"192.0.2.9", "Fixture Agent"} {
+		if _, total := pm.GetLogsWithPagination(1, 1, query); total != 1 {
+			t.Errorf("could not find log by %q", query)
+		}
+	}
+}
 
 func newMonitorTestDB(t *testing.T) *gorm.DB {
 	t.Helper()

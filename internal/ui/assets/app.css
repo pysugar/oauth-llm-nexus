@@ -1301,6 +1301,11 @@ input:focus, select:focus {
   gap: 8px;
 }
 
+.call-user-agent {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
 .empty-state {
   padding: 28px 18px;
   text-align: center;

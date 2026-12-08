@@ -121,9 +121,7 @@ func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.Pr
 		if req.Stream {
 			sw := &streamSnippetRecorder{ResponseWriter: w, statusCode: http.StatusOK}
 			baseHandler(sw, r)
-			pm.LogRequest(models.RequestLog{
-				Method:       r.Method,
-				URL:          r.URL.Path,
+			pm.LogHTTPRequest(r, models.RequestLog{
 				Status:       sw.statusCode,
 				Duration:     time.Since(startTime).Milliseconds(),
 				Provider:     providerID,
@@ -146,9 +144,7 @@ func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.Pr
 			errorMsg = extractErrorMessage(respBody)
 		}
 
-		pm.LogRequest(models.RequestLog{
-			Method:       r.Method,
-			URL:          r.URL.Path,
+		pm.LogHTTPRequest(r, models.RequestLog{
 			Status:       rec.statusCode,
 			Duration:     time.Since(startTime).Milliseconds(),
 			Provider:     providerID,

@@ -12,6 +12,10 @@ type RequestLog struct {
 	Model        string `gorm:"index" json:"model,omitempty"`
 	MappedModel  string `json:"mapped_model,omitempty"`
 	AccountEmail string `json:"account_email,omitempty"`
+	CallerName   string `json:"caller_name,omitempty"`
+	CallerID     uint   `json:"caller_id,omitempty"`
+	PeerIP       string `json:"peer_ip,omitempty"`
+	UserAgent    string `json:"user_agent,omitempty"`
 	Error        string `json:"error,omitempty"`
 	RequestBody  string `gorm:"type:text" json:"request_body,omitempty"`
 	ResponseBody string `gorm:"type:text" json:"response_body,omitempty"`

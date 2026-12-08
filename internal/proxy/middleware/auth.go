@@ -32,14 +32,14 @@ func presentedKeys(r *http.Request) []string {
 
 // APIKeyAuth authenticates inference requests against the legacy configs.api_key (unrestricted)
 // and the named client keys, storing the resolved clientkey.Caller in the request context.
-// Authentication is skipped only when neither kind of key is configured (first run).
+// A revoked legacy key still requires authentication, even without named keys.
 func APIKeyAuth(database *gorm.DB) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Both lookups are cached in-process and invalidated on mutation.
-			legacyKey := db.GetAPIKey(database)
+			legacyKey, authRequired := db.LegacyAPIKey(database)
 			hasClientKeys := clientkey.HasKeys(database)
-			if legacyKey == "" && !hasClientKeys {
+			if !authRequired && !hasClientKeys {
 				next.ServeHTTP(w, r)
 				return
 			}

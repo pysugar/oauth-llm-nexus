@@ -295,7 +295,7 @@ func (s *Server) HandleRotateClientKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleDeleteClientKey(w http.ResponseWriter, r *http.Request) {
 	ref := chi.URLParam(r, "id")
 	if isLegacyKeyRef(ref) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the legacy key cannot be deleted; regenerate it via /api/config/apikey/regenerate"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "delete the legacy key via DELETE /api/config/apikey"})
 		return
 	}
 	row, err := clientkey.Get(s.DB, ref)

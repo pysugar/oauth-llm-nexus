@@ -193,6 +193,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		// API Key management
 		r.Get("/config/apikey", handlers.GetAPIKeyHandler(database))
 		r.Post("/config/apikey/regenerate", handlers.RegenerateAPIKeyHandler(database))
+		r.Delete("/config/apikey", handlers.DeleteAPIKeyHandler(database))
 
 		// Model Routes management
 		r.Get("/model-routes", handlers.ModelRoutesHandler(database))

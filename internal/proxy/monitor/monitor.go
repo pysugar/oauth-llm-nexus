@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"log"
+	"net/http"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -106,6 +109,25 @@ func (pm *ProxyMonitor) SetEnabled(enabled bool) {
 // IsEnabled returns whether logging is enabled
 func (pm *ProxyMonitor) IsEnabled() bool {
 	return pm.enabled.Load()
+}
+
+// LogHTTPRequest records provenance from the authenticated request and the socket peer.
+func (pm *ProxyMonitor) LogHTTPRequest(r *http.Request, entry models.RequestLog) {
+	entry.Method = r.Method
+	entry.URL = r.URL.EscapedPath() // Gemini clients can send their credentials in the query string.
+	if caller := clientkey.FromContext(r.Context()); caller != nil {
+		entry.CallerName = caller.Name
+		entry.CallerID = caller.ID
+	}
+	if peer, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		entry.PeerIP = peer.Addr().Unmap().WithZone("").String()
+	}
+	agent := strings.TrimSpace(r.UserAgent())
+	if len(agent) > 256 {
+		agent = agent[:256]
+	}
+	entry.UserAgent = agent
+	pm.LogRequest(entry)
 }
 
 // LogRequest logs an API request (async, non-blocking)
@@ -254,8 +276,8 @@ func (pm *ProxyMonitor) GetLogsWithPagination(page, pageSize int, search string)
 	// Apply search filter
 	if search != "" {
 		searchPattern := "%" + search + "%"
-		query = query.Where("model LIKE ? OR provider LIKE ? OR url LIKE ? OR account_email LIKE ? OR error LIKE ?",
-			searchPattern, searchPattern, searchPattern, searchPattern, searchPattern)
+		query = query.Where(`model LIKE @q OR provider LIKE @q OR url LIKE @q OR account_email LIKE @q OR error LIKE @q
+			OR caller_name LIKE @q OR peer_ip LIKE @q OR user_agent LIKE @q`, map[string]interface{}{"q": searchPattern})
 	}
 
 	// Count total

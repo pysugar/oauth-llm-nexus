@@ -6,12 +6,12 @@
   // o: this instance's origin, k: the client key, m: the example model.
   const SOP = [
     {
-      zh: "为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量、调用日志按密钥名统计，停用时只吊销这一把。",
-      en: "Issue one named key per client (named after it, limited to the models and backends it needs). Usage and logs are counted per key, and retiring a client revokes only its key."
+      zh: "为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量按密钥名统计，调用日志可按密钥名查找。",
+      en: "Issue one named key per client, limited to the models and backends it needs. Usage is counted by key name, and request logs can be searched by key name."
     },
     {
-      zh: "按客户端说的协议选入口：OpenAI Chat / Responses 用 `{o}/v1`；Anthropic Messages 用 `{o}/anthropic`；Gemini 用 `{o}`（客户端自己拼 `/v1beta/...`）。Nexus 在协议之间翻译，任何协议都能用任何后端的模型。",
-      en: "Pick the entry for the client's protocol: OpenAI Chat / Responses at `{o}/v1`, Anthropic Messages at `{o}/anthropic`, Gemini at `{o}` (the client adds `/v1beta/...`). Nexus translates between protocols, so any protocol reaches any backend's models."
+      zh: "按客户端使用的协议选入口：OpenAI Chat / Responses 用 `{o}/v1`，Anthropic Messages 用 `{o}/anthropic`，Gemini 用 `{o}`（客户端自己拼 `/v1beta/...`）。跨协议使用工具、推理或联网搜索前，请验证所选模型和客户端。",
+      en: "Pick the entry for the client's protocol: OpenAI Chat / Responses at `{o}/v1`, Anthropic Messages at `{o}/anthropic`, or Gemini at `{o}` (the client adds `/v1beta/...`). Verify the selected model and client before using tools, reasoning, or web search across protocols."
     },
     {
       zh: "模型名从 `GET {o}/v1/models` 取，或用「路由」里的公开别名（如 `pkm-chat`），不要在客户端里写死上游模型名；换后端只改路由。",
@@ -33,6 +33,13 @@
 
   const curlChat = (o, k, m) =>
     'curl -s "' + o + '/v1/chat/completions" \\\n  -H "Authorization: Bearer ' + k + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + m + '","messages":[{"role":"user","content":"回复 OK"}]}\'';
+
+  const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+
+  function openAIProviders(origin, model, apiKey) {
+    const provider = (api) => ({ baseUrl: origin + "/v1", api, apiKey, models: [{ id: model, name: model }] });
+    return { nexus: provider("openai-completions"), "nexus-responses": provider("openai-responses") };
+  }
 
   const HARNESSES = [
     {
@@ -117,6 +124,71 @@
       ],
       verify: (o, k, m) => 'opencode run -m nexus/' + m + ' "回复 OK"',
       notes: []
+    },
+    {
+      id: "hermes-agent",
+      name: "Hermes Agent",
+      protocol: "OpenAI Chat / Responses · /v1",
+      where: { zh: "当前 Hermes profile 的 config.yaml 和 .env（默认 ~/.hermes/）", en: "config.yaml and .env in the current Hermes profile (~/.hermes/ by default)" },
+      steps: [
+        { zh: "为 Hermes 签发命名密钥。每个独立运行的 profile 可用自己的密钥。", en: "Issue a named key for Hermes. Independently run profiles can each use their own key." },
+        { zh: "将所需条目合并到 providers，设置 .env，再运行 hermes model 选择 Nexus Chat 或 Nexus Responses。", en: "Merge the needed entries into providers, set .env, then run hermes model to select Nexus Chat or Nexus Responses." },
+        { zh: "发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Logs." }
+      ],
+      snippets: [
+        { label: ".env", code: (o, k) => "NEXUS_API_KEY=" + k },
+        { label: "config.yaml", code: (o, k, m) => "providers:\n" + [
+          ["nexus", "Nexus Chat", "chat_completions"],
+          ["nexus-responses", "Nexus Responses", "codex_responses"]
+        ].map(([id, name, transport]) => "  " + id + ":\n    name: " + name + "\n    api: " + JSON.stringify(o + "/v1") +
+            "\n    key_env: NEXUS_API_KEY\n    transport: " + transport + "\n    default_model: " + JSON.stringify(m) +
+            "\n    models:\n      - " + JSON.stringify(m)).join("\n") }
+      ],
+      verify: () => 'hermes chat -q "回复 OK" --oneshot',
+      notes: [
+        { zh: "如果 bot、定时任务或辅助任务单独指定了模型，请在实际运行的 profile 里分别验证。", en: "Verify bot, scheduled, and auxiliary tasks in their own profile if they select models separately." }
+      ]
+    },
+    {
+      id: "openclaw",
+      name: "OpenClaw",
+      protocol: "OpenAI Chat / Responses · /v1",
+      where: { zh: "当前 OpenClaw profile 的 openclaw.json 和 .env（默认 ~/.openclaw/）", en: "openclaw.json and .env in the current OpenClaw profile (~/.openclaw/ by default)" },
+      steps: [
+        { zh: "为 OpenClaw 签发命名密钥，将其写入 OpenClaw Gateway 可读取的 .env。", en: "Issue a named key for OpenClaw and put it in the .env read by the OpenClaw Gateway." },
+        { zh: "将所需条目合并到 models.providers。Chat 用 nexus，Responses 用 nexus-responses。", en: "Merge the needed entries into models.providers. Use nexus for Chat and nexus-responses for Responses." },
+        { zh: "用 models set 选择默认模型，再发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Use models set to choose the default model, then send a test message and confirm the key name, request path, and backend in Logs." }
+      ],
+      snippets: [
+        { label: ".env", code: (o, k) => "NEXUS_API_KEY=" + k },
+        { label: "openclaw.json", code: (o, k, m) => JSON.stringify({ models: { providers: openAIProviders(o, m, "${NEXUS_API_KEY}") } }, null, 2) }
+      ],
+      verify: (o, k, m) => 'openclaw models set ' + shellQuote("nexus/" + m) + '\nopenclaw agent --agent main --message "回复 OK"',
+      notes: [
+        { zh: "验证 Responses 时，把命令中的 nexus/ 换成 nexus-responses/。已有会话可能固定了旧模型，可在新会话验证，或执行 /model default。", en: "For Responses, replace nexus/ with nexus-responses/ in the command. Use a new session or /model default if an existing session is pinned to its old model." },
+        { zh: "多后端别名的 contextWindow、maxTokens 和图片能力按候选实际支持情况填写。", en: "Set contextWindow, maxTokens, and image input from the capabilities of the alias's actual candidates." }
+      ]
+    },
+    {
+      id: "pi-coding-agent",
+      name: "Pi Coding Agent",
+      protocol: "OpenAI Chat / Responses · /v1",
+      where: { zh: "~/.pi/agent/models.json（或 PI_CODING_AGENT_DIR 对应目录）", en: "~/.pi/agent/models.json (or the PI_CODING_AGENT_DIR directory)" },
+      steps: [
+        { zh: "为 Pi 签发命名密钥，在启动 Pi 的 shell 导出 NEXUS_API_KEY。", en: "Issue a named key for Pi and export NEXUS_API_KEY in the shell running Pi." },
+        { zh: "将所需条目合并到 providers。在 /model 中选择 Chat 的 nexus 或 Responses 的 nexus-responses。", en: "Merge the needed entries into providers. Use /model to select nexus for Chat or nexus-responses for Responses." },
+        { zh: "发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Logs." }
+      ],
+      snippets: [
+        { label: "shell", code: (o, k) => "export NEXUS_API_KEY=" + shellQuote(k) },
+        { label: "models.json", code: (o, k, m) => JSON.stringify({
+          $schema: "https://pi.dev/schemas/models.schema.json", providers: openAIProviders(o, m, "$NEXUS_API_KEY")
+        }, null, 2) }
+      ],
+      verify: (o, k, m) => "pi --model " + shellQuote("nexus/" + m) + ' --print "回复 OK"',
+      notes: [
+        { zh: "验证 Responses 时，把命令中的 nexus/ 换成 nexus-responses/。按实际路由填写模型的推理能力和上下文上限。", en: "For Responses, replace nexus/ with nexus-responses/ in the command. Set reasoning and context limits based on the actual route." }
+      ]
     },
     {
       id: "cline",

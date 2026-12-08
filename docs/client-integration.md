@@ -6,8 +6,8 @@
 
 ## 通用 SOP
 
-1. 为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量、调用日志按密钥名统计，停用时只吊销这一把。
-2. 按客户端说的协议选入口：OpenAI Chat / Responses 用 `http://<nexus-host>:8086/v1`；Anthropic Messages 用 `http://<nexus-host>:8086/anthropic`；Gemini 用 `http://<nexus-host>:8086`（客户端自己拼 `/v1beta/...`）。Nexus 在协议之间翻译，任何协议都能用任何后端的模型。
+1. 为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量按密钥名统计，调用日志可按密钥名查找。
+2. 按客户端使用的协议选入口：OpenAI Chat / Responses 用 `http://<nexus-host>:8086/v1`，Anthropic Messages 用 `http://<nexus-host>:8086/anthropic`，Gemini 用 `http://<nexus-host>:8086`（客户端自己拼 `/v1beta/...`）。跨协议使用工具、推理或联网搜索前，请验证所选模型和客户端。
 3. 模型名从 `GET http://<nexus-host>:8086/v1/models` 取，或用「路由」里的公开别名（如 `pkm-chat`），不要在客户端里写死上游模型名；换后端只改路由。
 4. 把 Nexus 作为一个新增提供方加进客户端，保留原有提供方；回退只需切回，不必改回配置。
 5. 先用下方 curl 验证密钥与模型，再在客户端里发一句话，到「调用日志」确认出现该请求、实际后端与上游模型。
@@ -26,7 +26,8 @@
 
 ## Claude Code
 
-协议：Anthropic Messages · /anthropic  
+协议：Anthropic Messages · /anthropic
+
 配置位置：~/.claude/settings.json（或项目内 .claude/settings.json）的 env
 
 1. 签发名为 claude-code 的密钥。
@@ -61,7 +62,8 @@ claude -p "回复 OK"
 
 ## Codex CLI
 
-协议：OpenAI Responses · /v1  
+协议：OpenAI Responses · /v1
+
 配置位置：~/.codex/config.toml，密钥放环境变量
 
 1. 签发名为 codex 的密钥，并在 shell 配置里 export NEXUS_API_KEY。
@@ -99,7 +101,8 @@ codex exec "回复 OK"
 
 ## Gemini CLI
 
-协议：Gemini API · /v1beta  
+协议：Gemini API · /v1beta
+
 配置位置：~/.gemini/.env 与 ~/.gemini/settings.json
 
 1. 签发名为 gemini-cli 的密钥。
@@ -139,7 +142,8 @@ gemini -p "回复 OK"
 
 ## OpenCode
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：~/.config/opencode/opencode.json（或项目根目录 opencode.json）
 
 1. 签发名为 opencode 的密钥，export NEXUS_API_KEY。
@@ -176,9 +180,174 @@ gemini -p "回复 OK"
 opencode run -m nexus/pkm-chat "回复 OK"
 ```
 
+## Hermes Agent
+
+协议：OpenAI Chat / Responses · /v1
+
+配置位置：当前 Hermes profile 的 config.yaml 和 .env（默认 ~/.hermes/）
+
+1. 为 Hermes 签发命名密钥。每个独立运行的 profile 可用自己的密钥。
+2. 将所需条目合并到 providers，设置 .env，再运行 hermes model 选择 Nexus Chat 或 Nexus Responses。
+3. 发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+
+**.env**
+
+```bash
+NEXUS_API_KEY=sk-nx-你的客户端密钥
+```
+
+**config.yaml**
+
+```yaml
+providers:
+  nexus:
+    name: Nexus Chat
+    api: "http://<nexus-host>:8086/v1"
+    key_env: NEXUS_API_KEY
+    transport: chat_completions
+    default_model: "pkm-chat"
+    models:
+      - "pkm-chat"
+  nexus-responses:
+    name: Nexus Responses
+    api: "http://<nexus-host>:8086/v1"
+    key_env: NEXUS_API_KEY
+    transport: codex_responses
+    default_model: "pkm-chat"
+    models:
+      - "pkm-chat"
+```
+
+**验证**
+
+```bash
+hermes chat -q "回复 OK" --oneshot
+```
+
+注意：
+- 如果 bot、定时任务或辅助任务单独指定了模型，请在实际运行的 profile 里分别验证。
+
+## OpenClaw
+
+协议：OpenAI Chat / Responses · /v1
+
+配置位置：当前 OpenClaw profile 的 openclaw.json 和 .env（默认 ~/.openclaw/）
+
+1. 为 OpenClaw 签发命名密钥，将其写入 OpenClaw Gateway 可读取的 .env。
+2. 将所需条目合并到 models.providers。Chat 用 nexus，Responses 用 nexus-responses。
+3. 用 models set 选择默认模型，再发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+
+**.env**
+
+```bash
+NEXUS_API_KEY=sk-nx-你的客户端密钥
+```
+
+**openclaw.json**
+
+```json
+{
+  "models": {
+    "providers": {
+      "nexus": {
+        "baseUrl": "http://<nexus-host>:8086/v1",
+        "api": "openai-completions",
+        "apiKey": "${NEXUS_API_KEY}",
+        "models": [
+          {
+            "id": "pkm-chat",
+            "name": "pkm-chat"
+          }
+        ]
+      },
+      "nexus-responses": {
+        "baseUrl": "http://<nexus-host>:8086/v1",
+        "api": "openai-responses",
+        "apiKey": "${NEXUS_API_KEY}",
+        "models": [
+          {
+            "id": "pkm-chat",
+            "name": "pkm-chat"
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+**验证**
+
+```bash
+openclaw models set 'nexus/pkm-chat'
+openclaw agent --agent main --message "回复 OK"
+```
+
+注意：
+- 验证 Responses 时，把命令中的 nexus/ 换成 nexus-responses/。已有会话可能固定了旧模型，可在新会话验证，或执行 /model default。
+- 多后端别名的 contextWindow、maxTokens 和图片能力按候选实际支持情况填写。
+
+## Pi Coding Agent
+
+协议：OpenAI Chat / Responses · /v1
+
+配置位置：~/.pi/agent/models.json（或 PI_CODING_AGENT_DIR 对应目录）
+
+1. 为 Pi 签发命名密钥，在启动 Pi 的 shell 导出 NEXUS_API_KEY。
+2. 将所需条目合并到 providers。在 /model 中选择 Chat 的 nexus 或 Responses 的 nexus-responses。
+3. 发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+
+**shell**
+
+```bash
+export NEXUS_API_KEY='sk-nx-你的客户端密钥'
+```
+
+**models.json**
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "nexus": {
+      "baseUrl": "http://<nexus-host>:8086/v1",
+      "api": "openai-completions",
+      "apiKey": "$NEXUS_API_KEY",
+      "models": [
+        {
+          "id": "pkm-chat",
+          "name": "pkm-chat"
+        }
+      ]
+    },
+    "nexus-responses": {
+      "baseUrl": "http://<nexus-host>:8086/v1",
+      "api": "openai-responses",
+      "apiKey": "$NEXUS_API_KEY",
+      "models": [
+        {
+          "id": "pkm-chat",
+          "name": "pkm-chat"
+        }
+      ]
+    }
+  }
+}
+```
+
+**验证**
+
+```bash
+pi --model 'nexus/pkm-chat' --print "回复 OK"
+```
+
+注意：
+- 验证 Responses 时，把命令中的 nexus/ 换成 nexus-responses/。按实际路由填写模型的推理能力和上下文上限。
+
 ## Cline / Roo Code
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：VS Code 扩展设置面板
 
 1. 签发名为 cline（或 roo-code）的密钥。
@@ -208,7 +377,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## Continue
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：~/.continue/config.yaml
 
 1. 签发名为 continue 的密钥。
@@ -246,7 +416,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## Aider
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：环境变量或 ~/.aider.conf.yml
 
 1. 签发名为 aider 的密钥。
@@ -274,7 +445,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## Cherry Studio / Chatbox / Open WebUI
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：各应用的模型服务设置
 
 1. 每个应用签发一把密钥（cherry-studio、chatbox、open-webui）。
@@ -319,7 +491,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## Cursor
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：Settings → Models → OpenAI API Key / Override OpenAI Base URL
 
 1. Cursor 的请求从它的云端发出，局域网地址（如 192.168.1.60）它访问不到。
@@ -344,7 +517,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## SDK · OpenAI / Anthropic / Google GenAI / LangChain
 
-协议：/v1 · /anthropic · /v1beta  
+协议：/v1 · /anthropic · /v1beta
+
 配置位置：应用代码
 
 1. 按 SDK 的协议选入口，客户端名写进密钥名，便于在用量里区分。
@@ -400,7 +574,8 @@ curl -s "http://<nexus-host>:8086/v1/chat/completions" \
 
 ## pkm-app
 
-协议：OpenAI Chat · /v1  
+协议：OpenAI Chat · /v1
+
 配置位置：桌面端「设置 → 连接 Gateway」，或命令行环境变量
 
 1. 签发名为 pkm-app 的密钥，只放行 pkm-* 别名。
