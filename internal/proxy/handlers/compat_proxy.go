@@ -111,7 +111,7 @@ func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.Pr
 		}
 
 		startTime := time.Now()
-		r = pm.TraceRequest(r)
+		r = monitor.TraceRequest(r)
 		providerID := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
 
 		bodyBytes, _ := io.ReadAll(r.Body)

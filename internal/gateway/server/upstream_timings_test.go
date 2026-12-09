@@ -109,4 +109,30 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 	if rows[0].Status != 499 || canceled.CancelStage != "response_first_byte" || canceled.FirstByteMS != nil {
 		t.Fatalf("incorrect canceled request timings: %+v", canceled)
 	}
+
+	pm.SetEnabled(false)
+	if w := call(context.Background(), "logging disabled"); w.Code != http.StatusOK {
+		t.Fatalf("unexpected response with logging disabled: %d", w.Code)
+	}
+	w := httptest.NewRecorder()
+	srv.PrometheusHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("metrics returned %d", w.Code)
+	}
+	for _, want := range []string{
+		`nexus_gateway_requests_total{protocol="openai-responses",provider="openai",status="200"} 3`,
+		`nexus_gateway_requests_total{protocol="openai-responses",provider="openai",status="499"} 1`,
+		`nexus_upstream_attempts_total{connection="new",provider="openai"}`,
+		`nexus_upstream_attempts_total{connection="reused",provider="openai"}`,
+		`nexus_upstream_phase_duration_seconds_count{connection="new",phase="tls",provider="openai"}`,
+		`nexus_upstream_phase_duration_seconds_count{connection="reused",phase="first_byte",provider="openai"}`,
+		`nexus_upstream_cancellations_total{provider="openai",stage="response_first_byte"} 1`,
+	} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("missing metric %s", want)
+		}
+	}
+	if _, total := pm.GetLogsWithPagination(1, 10, "timing-test"); total != 3 {
+		t.Fatalf("expected no additional request log, got %d logs", total)
+	}
 }

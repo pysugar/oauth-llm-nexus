@@ -38,6 +38,7 @@ type Server struct {
 	Metrics   *Metrics
 	DB        *gorm.DB
 	Monitor   *monitor.ProxyMonitor
+	exporter  *prometheusMetrics
 
 	// Stream overrides DefaultStreamPolicy (tests shrink the timers).
 	Stream *StreamPolicy
@@ -74,6 +75,7 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 		Metrics:   NewMetrics(),
 		DB:        database,
 		Monitor:   pm,
+		exporter:  newPrometheusMetrics(),
 	}
 	s.loadFamilyEfforts()
 	return s
@@ -244,9 +246,6 @@ func (s *Server) handleInference(
 ) {
 	startTime := time.Now()
 	clientCodec := codecs.MustFor(clientProto)
-	if !firstPartyChat(r) {
-		r = s.Monitor.TraceRequest(r)
-	}
 	r, ci := withCall(r, "chat", clientProto)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)

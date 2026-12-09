@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
+	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 // callInfo collects what attempts learn about a call (served model, key, route, timing) so the
@@ -31,6 +32,7 @@ type callInfo struct {
 type callInfoKey struct{}
 
 func withCall(r *http.Request, kind string, proto ir.Protocol) (*http.Request, *callInfo) {
+	r = monitor.TraceRequest(r)
 	ci := &callInfo{Kind: kind, Proto: proto}
 	return r.WithContext(context.WithValue(r.Context(), callInfoKey{}, ci)), ci
 }

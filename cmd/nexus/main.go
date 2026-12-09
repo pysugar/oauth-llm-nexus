@@ -181,6 +181,9 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 	r.With(optionalAdminAuth).Get("/monitor", handlers.MonitorPageHandler(proxyMonitor))
 	r.With(optionalAdminAuth).Get("/monitor/history", handlers.MonitorHistoryPageHandler(proxyMonitor))
 
+	// Scrape with the same access policy as the admin endpoints.
+	r.With(optionalAdminAuth).Method(http.MethodGet, "/metrics", gatewayServer.PrometheusHandler())
+
 	// Health check endpoint (public)
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

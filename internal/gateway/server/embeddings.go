@@ -57,7 +57,6 @@ type embeddingResult struct {
 func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	errCodec := codecs.MustFor(ir.ProtoOpenAIChat)
-	r = s.Monitor.TraceRequest(r)
 	r, ci := withCall(r, "embeddings", ir.ProtoOpenAIChat)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)

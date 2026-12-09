@@ -21,16 +21,13 @@ type upstreamLog struct {
 	attempts   []*upstreamAttempt
 }
 
-// TraceRequest enables upstream timing for an incoming request that will be logged.
-func (pm *ProxyMonitor) TraceRequest(r *http.Request) *http.Request {
-	if pm == nil || !pm.IsEnabled() {
-		return r
-	}
+// TraceRequest collects upstream timings for request logs and aggregate metrics.
+func TraceRequest(r *http.Request) *http.Request {
 	ctx := r.Context()
 	return r.WithContext(context.WithValue(ctx, upstreamLogKey{}, &upstreamLog{downstream: ctx}))
 }
 
-// DoUpstream captures transport and body timings when the parent request has logging enabled.
+// DoUpstream captures transport and body timings when the request has a trace collector.
 func DoUpstream(client *http.Client, req *http.Request, provider string) (*http.Response, error) {
 	log, _ := req.Context().Value(upstreamLogKey{}).(*upstreamLog)
 	if log == nil {
@@ -225,7 +222,8 @@ func (b *timedUpstreamBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-func requestUpstreamTimings(r *http.Request, status int) []models.UpstreamTiming {
+// UpstreamTimings returns a snapshot of the attempts made for this gateway request.
+func UpstreamTimings(r *http.Request, status int) []models.UpstreamTiming {
 	log, _ := r.Context().Value(upstreamLogKey{}).(*upstreamLog)
 	if log == nil {
 		return nil
@@ -236,7 +234,7 @@ func requestUpstreamTimings(r *http.Request, status int) []models.UpstreamTiming
 	for i, attempt := range log.attempts {
 		attempt.mu.Lock()
 		timing := attempt.timing
-		if status == 499 && i == len(log.attempts)-1 && timing.CancelStage == "" {
+		if status == 499 && r.Context().Err() != nil && i == len(log.attempts)-1 && timing.CancelStage == "" {
 			timing.CancelStage = attempt.stage
 		}
 		attempt.mu.Unlock()
