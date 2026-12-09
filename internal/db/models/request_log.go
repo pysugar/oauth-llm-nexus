@@ -21,6 +21,23 @@ type RequestLog struct {
 	ResponseBody string `gorm:"type:text" json:"response_body,omitempty"`
 	InputTokens  int    `json:"input_tokens,omitempty"`
 	OutputTokens int    `json:"output_tokens,omitempty"`
+
+	UpstreamTimings []UpstreamTiming `gorm:"serializer:json;type:text" json:"upstream_timings,omitempty"`
+}
+
+// UpstreamTiming describes one upstream HTTP attempt. A nil measurement means the phase was not observed.
+type UpstreamTiming struct {
+	Provider       string `json:"provider"`
+	Status         int    `json:"status,omitempty"`
+	Reused         *bool  `json:"reused,omitempty"`
+	ConnectionMS   *int64 `json:"connection_ms,omitempty"`
+	TCPMS          *int64 `json:"tcp_ms,omitempty"`
+	TLSMS          *int64 `json:"tls_ms,omitempty"`
+	FirstByteMS    *int64 `json:"first_byte_ms,omitempty"`
+	ResponseBodyMS *int64 `json:"response_body_ms,omitempty"`
+	BodyFullyRead  *bool  `json:"body_fully_read,omitempty"`
+	TotalMS        int64  `json:"total_ms"`
+	CancelStage    string `json:"cancel_stage,omitempty"`
 }
 
 // RequestStats holds aggregated statistics for request logs

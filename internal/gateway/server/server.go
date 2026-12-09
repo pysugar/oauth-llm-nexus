@@ -244,6 +244,9 @@ func (s *Server) handleInference(
 ) {
 	startTime := time.Now()
 	clientCodec := codecs.MustFor(clientProto)
+	if !firstPartyChat(r) {
+		r = s.Monitor.TraceRequest(r)
+	}
 	r, ci := withCall(r, "chat", clientProto)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)

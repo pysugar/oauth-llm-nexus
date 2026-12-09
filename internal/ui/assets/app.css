@@ -1306,6 +1306,20 @@ input:focus, select:focus {
   overflow-wrap: anywhere;
 }
 
+.call-timings {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.call-timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .empty-state {
   padding: 28px 18px;
   text-align: center;

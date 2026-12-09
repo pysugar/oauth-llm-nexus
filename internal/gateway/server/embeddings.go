@@ -21,6 +21,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/redact"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 // geminiEmbedBatchLimit caps requests per Gemini :batchEmbedContents call.
@@ -56,6 +57,7 @@ type embeddingResult struct {
 func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	errCodec := codecs.MustFor(ir.ProtoOpenAIChat)
+	r = s.Monitor.TraceRequest(r)
 	r, ci := withCall(r, "embeddings", ir.ProtoOpenAIChat)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)
@@ -409,7 +411,7 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand router.Candidate, proto 
 			return nil, ir.NewError(500, "request_build_failed", err.Error())
 		}
 		p.ApplyHeaders(httpReq, proto, apiKey)
-		resp, err := s.Registry.HTTPClient().Do(httpReq)
+		resp, err := monitor.DoUpstream(s.Registry.HTTPClient(), httpReq, p.ID)
 		if err != nil {
 			cancel()
 			if errors.Is(r.Context().Err(), context.Canceled) {
@@ -422,6 +424,9 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand router.Candidate, proto 
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxRequestBodyBytes))
 		resp.Body.Close()
 		cancel()
+		if readErr != nil && errors.Is(r.Context().Err(), context.Canceled) {
+			return nil, ir.NewError(499, "request_canceled", "client canceled request")
+		}
 		hints := router.ParseRateLimitHeaders(resp.Header, time.Now())
 
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {

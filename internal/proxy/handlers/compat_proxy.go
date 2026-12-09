@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -85,8 +86,12 @@ func forwardRegisteredRequest(w http.ResponseWriter, r *http.Request, reg *provi
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		up.Header.Set("Content-Type", ct)
 	}
-	resp, err := reg.HTTPClient().Do(up)
+	resp, err := monitor.DoUpstream(reg.HTTPClient(), up, p.ID)
 	if err != nil {
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			writeOpenAIError(w, "client canceled request", 499)
+			return
+		}
 		writeOpenAIError(w, "Provider request failed", http.StatusBadGateway)
 		return
 	}
@@ -106,6 +111,7 @@ func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.Pr
 		}
 
 		startTime := time.Now()
+		r = pm.TraceRequest(r)
 		providerID := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
 
 		bodyBytes, _ := io.ReadAll(r.Body)

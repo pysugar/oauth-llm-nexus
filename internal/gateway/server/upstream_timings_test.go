@@ -1,0 +1,112 @@
+package server
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
+)
+
+func TestGatewayUpstreamTimings(t *testing.T) {
+	waiting := make(chan struct{})
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"cancel"`) {
+			close(waiting)
+			<-r.Context().Done()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_a","object":"response","status":"completed","output":[]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	gdb, err := db.InitDB(filepath.Join(t.TempDir(), "nexus.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	pm := monitor.NewProxyMonitor(gdb)
+	pm.SetEnabled(true)
+	srv := New(provider.NewRegistryWithProviders(upstream.Client(), &provider.Provider{
+		ID: "openai", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIResponses: upstream.URL},
+		Native: []ir.Protocol{ir.ProtoOpenAIResp},
+	}), gdb, pm)
+	if err := db.CreateModelRoute(gdb, &models.ModelRoute{
+		ClientModel: "timing-test", TargetModel: "gpt-4o", TargetProvider: "openai", IsActive: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(ctx context.Context, input string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses",
+			strings.NewReader(`{"model":"timing-test","input":"`+input+`"}`))
+		w := httptest.NewRecorder()
+		srv.HandleOpenAIResponses(w, req)
+		return w
+	}
+	for range 2 {
+		if w := call(context.Background(), "hello"); w.Code != http.StatusOK {
+			t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- call(ctx, "cancel") }()
+	select {
+	case <-waiting:
+		cancel()
+	case <-ctx.Done():
+		t.Fatal("request did not reach upstream")
+	}
+	if w := <-done; w.Code != 499 {
+		t.Fatalf("expected 499, got %d %s", w.Code, w.Body.String())
+	}
+
+	var rows []models.RequestLog
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rows, _ = pm.GetLogsWithPagination(1, 3, "timing-test")
+		if len(rows) == 3 {
+			break
+		}
+	}
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 request logs, got %d", len(rows))
+	}
+	for _, row := range rows {
+		if len(row.UpstreamTimings) != 1 {
+			t.Fatalf("expected one upstream attempt per log, got %+v", row.UpstreamTimings)
+		}
+	}
+	newConn, reused, canceled := rows[2].UpstreamTimings[0], rows[1].UpstreamTimings[0], rows[0].UpstreamTimings[0]
+	if newConn.Reused == nil || *newConn.Reused || newConn.TCPMS == nil || newConn.TLSMS == nil {
+		t.Fatalf("missing new connection timings: %+v", newConn)
+	}
+	if reused.Reused == nil || !*reused.Reused || reused.TCPMS != nil || reused.TLSMS != nil {
+		t.Fatalf("incorrect reused connection timings: %+v", reused)
+	}
+	for _, attempt := range []models.UpstreamTiming{newConn, reused} {
+		if attempt.Status != 200 || attempt.FirstByteMS == nil || attempt.ResponseBodyMS == nil ||
+			attempt.BodyFullyRead == nil || !*attempt.BodyFullyRead || attempt.CancelStage != "" {
+			t.Fatalf("missing completed request timings: %+v", attempt)
+		}
+	}
+	if rows[0].Status != 499 || canceled.CancelStage != "response_first_byte" || canceled.FirstByteMS != nil {
+		t.Fatalf("incorrect canceled request timings: %+v", canceled)
+	}
+}

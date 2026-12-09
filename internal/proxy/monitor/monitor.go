@@ -127,6 +127,7 @@ func (pm *ProxyMonitor) LogHTTPRequest(r *http.Request, entry models.RequestLog)
 		agent = agent[:256]
 	}
 	entry.UserAgent = agent
+	entry.UpstreamTimings = requestUpstreamTimings(r, entry.Status)
 	pm.LogRequest(entry)
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
+	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 func (s *Server) executePlan(
@@ -335,7 +336,7 @@ func (s *Server) attemptWithKeys(
 		}
 		cand.Provider.ApplyHeaders(httpReq, targetProto, apiKey)
 
-		resp, err := client.Do(httpReq)
+		resp, err := monitor.DoUpstream(client, httpReq, cand.Provider.ID)
 		streamsBody := upstreamStreams(passthrough, streamCollect, irReq)
 		if headerTimer != nil && (err != nil || streamsBody) {
 			headerTimer.Stop()
@@ -356,10 +357,13 @@ func (s *Server) attemptWithKeys(
 		// Inspect non-2xx HTTP status before streaming/committing.
 		hints := router.ParseRateLimitHeaders(resp.Header, time.Now())
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+			errBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 			resp.Body.Close()
 			if cancel != nil {
 				cancel()
+			}
+			if readErr != nil && errors.Is(r.Context().Err(), context.Canceled) {
+				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ir.NewError(499, "request_canceled", "client canceled request")
 			}
 			ge := codec.ParseUpstreamError(resp.StatusCode, errBody)
 			if recoverReasoning(ge) {
@@ -429,6 +433,9 @@ func (s *Server) attemptWithKeys(
 		}
 		if committed {
 			return outcome, true, pipeErr
+		}
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			return outcome, false, ir.NewError(499, "request_canceled", "client canceled request")
 		}
 		if recoverReasoning(pipeErr) {
 			retrySameKey = true

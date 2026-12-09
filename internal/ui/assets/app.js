@@ -106,6 +106,25 @@
       logs_search_submit: "搜索",
       logs_source_unknown: "来源未知",
       logs_peer_ip: "连接来源 IP",
+      logs_upstream: "上游请求",
+      logs_connection_reused: "复用连接",
+      logs_connection_new: "新建连接",
+      logs_connection_ms: "连接获取",
+      logs_first_byte: "请求写完到首字节",
+      logs_body_ms: "首字节到读完响应体",
+      logs_body_partial_ms: "首字节到停止读取",
+      logs_upstream_total: "上游总耗时",
+      logs_cancel_stage: "取消于 {stage}",
+      logs_stage_before_upstream: "发起上游请求前",
+      logs_stage_connection: "获取连接",
+      logs_stage_dns: "DNS 解析",
+      logs_stage_tcp_connect: "TCP 建连",
+      logs_stage_tls_handshake: "TLS 握手",
+      logs_stage_request_write: "发送请求",
+      logs_stage_response_first_byte: "等待首字节",
+      logs_stage_response_headers: "读取响应头",
+      logs_stage_response_body: "读取响应体",
+      logs_stage_after_upstream: "读完上游响应后",
       enable_logging: "开启请求记录",
       disable_logging: "关闭请求记录",
       logging_off_hint: "请求记录已关闭：新的调用不会写入，下面是关闭前的记录。",
@@ -397,6 +416,25 @@
       logs_search_submit: "Search",
       logs_source_unknown: "Unknown caller",
       logs_peer_ip: "Connection IP",
+      logs_upstream: "Upstream attempts",
+      logs_connection_reused: "Reused connection",
+      logs_connection_new: "New connection",
+      logs_connection_ms: "Connection acquisition",
+      logs_first_byte: "Request sent to first byte",
+      logs_body_ms: "First byte to body read",
+      logs_body_partial_ms: "First byte to read stop",
+      logs_upstream_total: "Upstream total",
+      logs_cancel_stage: "Canceled during {stage}",
+      logs_stage_before_upstream: "upstream setup",
+      logs_stage_connection: "connection acquisition",
+      logs_stage_dns: "DNS lookup",
+      logs_stage_tcp_connect: "TCP connect",
+      logs_stage_tls_handshake: "TLS handshake",
+      logs_stage_request_write: "request write",
+      logs_stage_response_first_byte: "first-byte wait",
+      logs_stage_response_headers: "response headers",
+      logs_stage_response_body: "response body read",
+      logs_stage_after_upstream: "gateway processing after the upstream response",
       enable_logging: "Enable Logging",
       disable_logging: "Disable Logging",
       logging_off_hint: "Request logging is off: new calls are not recorded. The records below are from before.",
@@ -2739,6 +2777,31 @@
     return t("activity_sub") + (days > 0 ? t("logs_retention", { n: days }) : "");
   }
 
+  function renderUpstreamTimings(attempts) {
+    if (!attempts?.length) return null;
+    return el("div", { class: "call-timings" },
+      el("strong", { text: t("logs_upstream") }),
+      ...attempts.map((attempt) => {
+        const metrics = [
+          [t("logs_connection_ms"), attempt.connection_ms],
+          ["TCP", attempt.tcp_ms],
+          ["TLS", attempt.tls_ms],
+          [t("logs_first_byte"), attempt.first_byte_ms],
+          [t(attempt.body_fully_read ? "logs_body_ms" : "logs_body_partial_ms"), attempt.response_body_ms],
+          [t("logs_upstream_total"), attempt.total_ms]
+        ];
+        return el("div", { class: "call-timing" },
+          el("span", { class: "tag accent mono", text: attempt.provider + (attempt.status ? " · HTTP " + attempt.status : "") }),
+          typeof attempt.reused === "boolean" ? el("span", { class: "tag", text: t(attempt.reused ? "logs_connection_reused" : "logs_connection_new") }) : null,
+          ...metrics.filter(([, ms]) => Number.isFinite(ms)).map(([label, ms]) =>
+            el("span", { class: "muted-count", text: label + " " + ms + " ms" })
+          ),
+          attempt.cancel_stage ? el("span", { class: "tag err", text: t("logs_cancel_stage", { stage: t("logs_stage_" + attempt.cancel_stage) }) }) : null
+        );
+      })
+    );
+  }
+
   function renderActivityLogs() {
     const toggleBtn = $("#toggleLoggingBtn");
     const box = $("#activityLogsList");
@@ -2769,6 +2832,7 @@
       const modelTxt = row.mapped_model && row.mapped_model !== row.model
         ? row.model + " → " + row.mapped_model
         : (row.model || "-");
+      const cancelStage = row.upstream_timings?.at(-1)?.cancel_stage;
 
       children.push(el("div", { class: "call-row" },
         el("div", {
@@ -2785,7 +2849,8 @@
             row.provider ? el("span", { class: "tag accent", text: row.provider }) : null,
             el("span", { class: "mono", text: modelTxt }),
             el("span", { class: "tag mono", text: row.caller_name || t("logs_source_unknown") }),
-            row.peer_ip ? el("span", { class: "muted-count mono", text: row.peer_ip, title: t("logs_peer_ip") }) : null
+            row.peer_ip ? el("span", { class: "muted-count mono", text: row.peer_ip, title: t("logs_peer_ip") }) : null,
+            cancelStage ? el("span", { class: "tag err", text: t("logs_cancel_stage", { stage: t("logs_stage_" + cancelStage) }) }) : null
           ),
           el("div", { class: "call-right" },
             el("span", { class: "muted-count", text: (row.input_tokens || 0) + " / " + (row.output_tokens || 0) + " tok" }),
@@ -2794,6 +2859,7 @@
         ),
         expanded ? el("div", { class: "call-body" },
           row.user_agent ? el("div", { class: "sub call-user-agent", text: "User-Agent: " + row.user_agent }) : null,
+          renderUpstreamTimings(row.upstream_timings),
           el("pre", { class: "code-block", text: "REQUEST:\n" + prettyJSON(row.request_body || "(not captured)") }),
           el("pre", { class: "code-block", text: row.error ? ("ERROR:\n" + row.error) : ("RESPONSE:\n" + prettyJSON(row.response_body || "(not captured)")) })
         ) : null
