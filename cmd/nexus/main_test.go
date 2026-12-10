@@ -241,11 +241,11 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 		post("absent", "", 404)
 		post("orphan", "", 503)
 		off, on := false, true
-		if _, err := gem.ApplyRuntimePatch(&off, nil, nil, nil, ""); err != nil {
+		if _, err := reg.Catalog().ApplyProviderPatch(gem, provider.RuntimePatchOptions{Enabled: &off}); err != nil {
 			t.Fatal(err)
 		}
 		post("sample", "gemini", 503)
-		if _, err := gem.ApplyRuntimePatch(&on, nil, nil, nil, ""); err != nil {
+		if _, err := reg.Catalog().ApplyProviderPatch(gem, provider.RuntimePatchOptions{Enabled: &on}); err != nil {
 			t.Fatal(err)
 		}
 	}

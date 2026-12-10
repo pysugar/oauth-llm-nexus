@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -45,8 +43,7 @@ func (o *providerOverride) empty() bool {
 }
 
 func keyFingerprint(key string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(key)))
-	return hex.EncodeToString(sum[:])
+	return provider.KeyFingerprint(key)
 }
 
 func loadProviderOverrides(database *gorm.DB) (map[string]*providerOverride, error) {
@@ -100,14 +97,17 @@ func ApplyPersistedProviderOverrides(database *gorm.DB, reg *provider.Registry) 
 		if !ok || o.empty() {
 			continue
 		}
-		applyOverride(p, o)
+		if err := applyOverride(reg.Catalog(), p, o); err != nil {
+			log.Printf("⚠️ Failed to apply persisted overrides for provider %s: %v", p.ID, err)
+			continue
+		}
 		applied = append(applied, id)
 	}
 	sort.Strings(applied)
 	return applied, nil
 }
 
-func applyOverride(p *provider.Provider, o *providerOverride) {
+func applyOverride(catalog *provider.Catalog, p *provider.Provider, o *providerOverride) error {
 	opts := provider.RuntimePatchOptions{
 		Enabled:        o.Enabled,
 		FreeOnly:       o.FreeOnly,
@@ -115,6 +115,7 @@ func applyOverride(p *provider.Provider, o *providerOverride) {
 		Unredacted:     o.Unredacted,
 		ExtraBody:      o.ExtraBody,
 		SystemPrompts:  o.SystemPrompts,
+		AddAPIKeys:     o.AddedKeys, RemoveAPIKeySHA256: o.RemovedKeys,
 	}
 	if o.Prefer != "" {
 		pr := ir.Protocol(o.Prefer)
@@ -128,22 +129,8 @@ func applyOverride(p *provider.Provider, o *providerOverride) {
 		ks := o.KeyStrategy
 		opts.KeyStrategy = &ks
 	}
-	if _, err := p.ApplyRuntimePatchOptions(opts); err != nil {
-		log.Printf("⚠️ Failed to apply persisted overrides for provider %s: %v", p.ID, err)
-	}
-	if p.Keys == nil {
-		return
-	}
-	if len(o.AddedKeys) > 0 {
-		p.Keys.AddKeys(o.AddedKeys...)
-	}
-	if len(o.RemovedKeys) > 0 {
-		removed := make(map[string]bool, len(o.RemovedKeys))
-		for _, h := range o.RemovedKeys {
-			removed[h] = true
-		}
-		p.Keys.RemoveMatching(func(k string) bool { return removed[keyFingerprint(k)] })
-	}
+	_, err := catalog.ApplyProviderPatch(p, opts)
+	return err
 }
 
 // providerPatch is the subset of a validated PATCH request that is persisted.

@@ -614,12 +614,13 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	raceWG.Add(2)
 	go func() {
 		defer raceWG.Done()
-		for i := 0; i < 100; i++ {
-			v := i%2 == 0
-			_, _ = orPaid.ApplyRuntimePatchOptions(provider.RuntimePatchOptions{FreeOnly: &v})
+		for i := range 101 {
+			v := i < 100 && i%2 == 0
+			if _, err := srv.Registry.Catalog().ApplyProviderPatch(orPaid, provider.RuntimePatchOptions{FreeOnly: &v}); err != nil {
+				t.Errorf("patch free-only: %v", err)
+				return
+			}
 		}
-		v := false
-		_, _ = orPaid.ApplyRuntimePatchOptions(provider.RuntimePatchOptions{FreeOnly: &v})
 	}()
 	go func() {
 		defer raceWG.Done()

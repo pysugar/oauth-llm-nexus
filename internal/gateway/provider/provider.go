@@ -121,7 +121,10 @@ type RuntimePatchOptions struct {
 	KeyStrategy    *string
 	AddAPIKey      string
 	RemoveAPIKey   string
-	Unredacted     *bool
+	// Persisted overrides replay additions and remove keys by fingerprint.
+	AddAPIKeys         []string
+	RemoveAPIKeySHA256 []string
+	Unredacted         *bool
 	// ExtraBody / SystemPrompts replace the whole map when non-nil (an empty map clears it).
 	ExtraBody     *map[string]json.RawMessage
 	SystemPrompts *map[string]string
@@ -139,6 +142,7 @@ func (p *Provider) ApplyRuntimePatch(enabled, freeOnly, includeNonChat *bool, pr
 }
 
 // ApplyRuntimePatchOptions updates mutable runtime settings, key ring entries, and key strategy thread-safely.
+// Production callers must use Catalog.ApplyProviderPatch to invalidate the catalog atomically.
 func (p *Provider) ApplyRuntimePatchOptions(opts RuntimePatchOptions) (catalogAffected bool, err error) {
 	if p == nil {
 		return false, fmt.Errorf("nil provider")
@@ -155,6 +159,7 @@ func (p *Provider) ApplyRuntimePatchOptions(opts RuntimePatchOptions) (catalogAf
 	}
 
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if opts.Enabled != nil {
 		p.Enabled = *opts.Enabled
 	}
@@ -185,13 +190,15 @@ func (p *Provider) ApplyRuntimePatchOptions(opts RuntimePatchOptions) (catalogAf
 			p.Keys.SetStrategy(norm)
 		}
 	}
-	p.mu.Unlock()
-
+	added := opts.AddAPIKeys
 	if k := strings.TrimSpace(opts.AddAPIKey); k != "" {
+		added = append([]string{k}, added...)
+	}
+	if len(added) > 0 {
 		if p.Keys == nil {
-			p.Keys = NewKeyRingWithStrategy(false, p.KeyStrategy, k)
+			p.Keys = NewKeyRingWithStrategy(false, p.KeyStrategy, added...)
 		} else {
-			p.Keys.AddKeys(k)
+			p.Keys.AddKeys(added...)
 		}
 		catalogAffected = true
 	}
@@ -199,6 +206,17 @@ func (p *Provider) ApplyRuntimePatchOptions(opts RuntimePatchOptions) (catalogAf
 		if p.Keys.RemoveByMasked(rm) {
 			catalogAffected = true
 		}
+	}
+	if p.Keys != nil && len(opts.RemoveAPIKeySHA256) > 0 {
+		removed := make(map[string]struct{}, len(opts.RemoveAPIKeySHA256))
+		for _, fingerprint := range opts.RemoveAPIKeySHA256 {
+			removed[fingerprint] = struct{}{}
+		}
+		count := p.Keys.RemoveMatching(func(key string) bool {
+			_, remove := removed[KeyFingerprint(key)]
+			return remove
+		})
+		catalogAffected = catalogAffected || count > 0
 	}
 	return catalogAffected, nil
 }

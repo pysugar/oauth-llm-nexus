@@ -2,11 +2,19 @@
 package provider
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"math"
 	"strings"
 	"sync"
 	"time"
 )
+
+// KeyFingerprint returns the SHA-256 identifier used for persisted key removals.
+func KeyFingerprint(key string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(key)))
+	return hex.EncodeToString(sum[:])
+}
 
 const (
 	// KeyStrategySticky uses the first healthy key until a cooldown forces rotation.

@@ -320,7 +320,7 @@ func TestPinnedUnavailablePrimary(t *testing.T) {
 	}
 	primary, _ := reg.Get("openrouter")
 	off := false
-	if _, err := primary.ApplyRuntimePatch(&off, nil, nil, nil, ""); err != nil {
+	if _, err := reg.Catalog().ApplyProviderPatch(primary, provider.RuntimePatchOptions{Enabled: &off}); err != nil {
 		t.Fatal(err)
 	}
 	for _, resolve := range []func(context.Context, string, string) (*Plan, *ir.GatewayError){r.Resolve, r.ResolveEmbedding, r.ResolveRerank} {
