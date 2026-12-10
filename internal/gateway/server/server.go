@@ -513,8 +513,10 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 
 func (s *Server) logMonitorRequest(r *http.Request, entry models.RequestLog) {
 	if ci := callFrom(r); ci != nil && ci.routeDuration != nil {
-		routeMS, waitMS := ci.routeDuration.Milliseconds(), ci.catalogWait.Milliseconds()
-		entry.RouteMS, entry.CatalogWaitMS, entry.CatalogWaitReason = &routeMS, &waitMS, ci.catalogWaitReason
+		routeUS, routeMS := ci.routeDuration.Microseconds(), ci.routeDuration.Milliseconds()
+		waitMS := ci.catalogWait.Milliseconds()
+		entry.RouteUS, entry.RouteMS = &routeUS, &routeMS
+		entry.CatalogWaitMS, entry.CatalogWaitReason = &waitMS, ci.catalogWaitReason
 	}
 	if _, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
 		entry.CallerName = "Nexus Test Console"

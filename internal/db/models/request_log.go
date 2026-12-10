@@ -24,6 +24,7 @@ type RequestLog struct {
 
 	UpstreamTimings   []UpstreamTiming `gorm:"serializer:json;type:text" json:"upstream_timings,omitempty"`
 	RouteMS           *int64           `json:"route_ms,omitempty"`
+	RouteUS           *int64           `gorm:"column:route_us" json:"route_us,omitempty"`
 	CatalogWaitMS     *int64           `json:"catalog_wait_ms,omitempty"`
 	CatalogWaitReason string           `json:"catalog_wait_reason,omitempty"`
 }
