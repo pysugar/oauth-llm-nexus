@@ -141,3 +141,95 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 		t.Fatalf("expected no additional request log, got %d logs", total)
 	}
 }
+
+func TestGeminiNativeActionTimings(t *testing.T) {
+	const success = `{"totalTokens":42}`
+	const failure = `{"error":{"code":400,"message":"invalid contents","status":"INVALID_ARGUMENT"}}`
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/models/native-invalid:countTokens":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, failure)
+		case r.Header.Get("x-goog-api-key") == "synthetic-first-key":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case r.URL.Path == "/models/native-tokenize:countTokens" &&
+			r.Header.Get("x-goog-api-key") == "synthetic-second-key":
+			_, _ = io.WriteString(w, success)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	gdb, err := db.InitDB(filepath.Join(t.TempDir(), "nexus.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	pm := monitor.NewProxyMonitor(gdb)
+	pm.SetEnabled(true)
+	srv := New(provider.NewRegistryWithProviders(upstream.Client(), &provider.Provider{
+		ID: "gemini", Enabled: true, Endpoints: provider.Endpoints{Gemini: upstream.URL},
+		Native: []ir.Protocol{ir.ProtoGemini}, Keys: provider.NewKeyRing(false, "synthetic-first-key", "synthetic-second-key"),
+	}), gdb, pm)
+	for _, tc := range []struct {
+		model, body string
+		status      int
+	}{
+		{"native-tokenize", success, http.StatusOK},
+		{"native-invalid", failure, http.StatusBadRequest},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/"+tc.model+":countTokens",
+			strings.NewReader(`{"contents":[{"parts":[{"text":"hi"}]}]}`))
+		srv.HandleGeminiModels(rec, req)
+		if rec.Code != tc.status || rec.Body.String() != tc.body || rec.Header().Get("X-Nexus-Provider") != "gemini" ||
+			rec.Header().Get("X-Nexus-Route") != "passthrough" || rec.Header().Get("X-Nexus-Upstream-Model") != tc.model {
+			t.Fatalf("native response changed: status=%d headers=%v body=%q", rec.Code, rec.Header(), rec.Body.String())
+		}
+	}
+
+	var rows []models.RequestLog
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		rows, _ = pm.GetLogsWithPagination(1, 5, "native-")
+		if len(rows) == 2 {
+			break
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d native request logs, want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.Provider != "gemini" || len(row.UpstreamTimings) == 0 {
+			t.Fatalf("native request missing upstream timings: %+v", row)
+		}
+		attempts := row.UpstreamTimings
+		last := attempts[len(attempts)-1]
+		if last.Status != row.Status || last.FirstByteMS == nil || last.ResponseBodyMS == nil {
+			t.Fatalf("missing native attempt timings: %+v", attempts)
+		}
+		if row.Status == http.StatusOK && (len(attempts) != 2 || attempts[0].Status != http.StatusTooManyRequests) {
+			t.Fatalf("successful rotation should log both attempts: %+v", attempts)
+		}
+		if row.Status == http.StatusBadRequest && row.Error != "invalid contents" {
+			t.Fatalf("missing native error: %q", row.Error)
+		}
+	}
+	metrics := httptest.NewRecorder()
+	srv.PrometheusHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, want := range []string{
+		`nexus_gateway_dispatch_delay_seconds_count{protocol="gemini"} 2`,
+		`nexus_route_resolve_duration_seconds_count{path="passthrough",result="ok"} 2`,
+		`nexus_gateway_requests_total{protocol="gemini_action",provider="gemini",status="200"} 1`,
+		`nexus_gateway_requests_total{protocol="gemini_action",provider="gemini",status="400"} 1`,
+	} {
+		if !strings.Contains(metrics.Body.String(), want) {
+			t.Errorf("missing metric %s", want)
+		}
+	}
+}

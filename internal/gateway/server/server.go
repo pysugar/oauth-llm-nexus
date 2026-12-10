@@ -156,6 +156,8 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 	if s.Registry == nil || modelID == "" || (action == "" && r.Method != http.MethodGet) {
 		return false
 	}
+	start := time.Now()
+	r, ci := withCall(r, "gemini_action", ir.ProtoGemini)
 	p, ok := s.Registry.Get("gemini")
 	if !ok || !p.Available() {
 		return false
@@ -164,10 +166,20 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 	if base == "" {
 		return false
 	}
+	ci.routePath = "passthrough"
+	noteRoute(r, start, nil)
 	body, err := readBodyLimited(r.Body, maxRequestBodyBytes)
-	if err != nil {
-		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(400, "read_body_failed", err.Error()))
+	recordFailure := func(status int, message string) {
+		s.recordError(r, p.ID, modelID, status, time.Since(start), message)
+		s.logMonitorError(r, ir.ProtoGemini, modelID, p.ID, body, status, start, message)
+	}
+	writeFailure := func(ge *ir.GatewayError) bool {
+		recordFailure(ge.HTTPStatus, ge.Message)
+		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 		return true
+	}
+	if err != nil {
+		return writeFailure(ir.NewError(400, "read_body_failed", err.Error()))
 	}
 	targetURL := base + "/models/" + url.PathEscape(modelID)
 	if action != "" {
@@ -196,23 +208,23 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		}
 		upReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, bytes.NewReader(body))
 		if err != nil {
-			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(500, "request_build_failed", err.Error()))
-			return true
+			return writeFailure(ir.NewError(500, "request_build_failed", err.Error()))
 		}
 		p.ApplyHeaders(upReq, ir.ProtoGemini, key)
-		resp, err := s.Registry.HTTPClient().Do(upReq)
+		noteAttempt(r, modelID, key, "passthrough", nil)
+		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), upReq, p.ID)
 		if err != nil {
-			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(502, "upstream_transport_error", err.Error()))
-			return true
+			return writeFailure(ir.NewError(502, "upstream_transport_error", err.Error()))
 		}
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxRequestBodyBytes))
 		resp.Body.Close()
 
+		var upstreamError *ir.GatewayError
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			ge := codec.ParseUpstreamError(resp.StatusCode, respBody)
-			act, classDur := router.ClassifyGatewayError(ge)
+			upstreamError = codec.ParseUpstreamError(resp.StatusCode, respBody)
+			act, classDur := router.ClassifyGatewayError(upstreamError)
 			if p.Keys != nil && key != "" {
-				p.Keys.MarkFailureDetailed(key, resp.StatusCode, ge.Message, classDur)
+				p.Keys.MarkFailureDetailed(key, resp.StatusCode, upstreamError.Message, classDur)
 			}
 			if act.RotateKey && p.Keys != nil && keyTry+1 < maxKeys {
 				if nextKey, rotated := p.Keys.NextHealthyExcluding(tried); rotated {
@@ -234,6 +246,14 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		w.Header().Set("X-Nexus-Route", "passthrough")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(respBody)
+		if upstreamError != nil {
+			recordFailure(resp.StatusCode, upstreamError.Message)
+		} else {
+			s.recordSuccess(r, p.ID, modelID, resp.StatusCode, time.Since(start), ir.Usage{})
+			s.logMonitorSuccess(r, modelID, attemptOutcome{
+				ProviderID: p.ID, UpstreamModel: modelID, Status: resp.StatusCode, ResponseBody: string(respBody),
+			}, body, start)
+		}
 		return true
 	}
 	return true
