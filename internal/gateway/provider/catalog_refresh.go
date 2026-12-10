@@ -432,7 +432,8 @@ func (c *Catalog) RefreshNow(ctx context.Context, p *Provider, trigger string) (
 }
 
 // StartBackground preloads registered providers and refreshes them independently of request traffic.
-func (c *Catalog) StartBackground(ctx context.Context, list func() []*Provider) {
+// The returned channel closes when the periodic scheduler exits.
+func (c *Catalog) StartBackground(ctx context.Context, list func() []*Provider) <-chan struct{} {
 	providers := list()
 	c.SetStaticModels(providers)
 	c.mu.Lock()
@@ -441,8 +442,10 @@ func (c *Catalog) StartBackground(ctx context.Context, list func() []*Provider) 
 	for _, p := range providers {
 		c.schedule(p, "startup")
 	}
+	done := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(time.Minute)
+		defer close(done)
+		ticker := time.NewTicker(c.refreshInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -455,6 +458,7 @@ func (c *Catalog) StartBackground(ctx context.Context, list func() []*Provider) 
 			}
 		}
 	}()
+	return done
 }
 
 // CatalogUnavailable reports a temporary lack of discovery data, distinct from a known miss.

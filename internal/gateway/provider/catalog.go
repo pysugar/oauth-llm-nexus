@@ -123,24 +123,25 @@ func makeCatalogSnapshot(p *Provider, discovered []ModelInfo, fetched time.Time)
 
 // Catalog serves immutable, in-memory provider snapshots.
 type Catalog struct {
-	mu         sync.RWMutex
-	client     *http.Client
-	ttl        time.Duration
-	now        func() time.Time
-	slots      map[string]*providerCatalog
-	configured bool
-	queue      chan struct{}
-	background context.Context
-	started    bool
-	onRefresh  func(RefreshEvent)
-	onWait     func(WaitEvent)
+	mu              sync.RWMutex
+	client          *http.Client
+	ttl             time.Duration
+	refreshInterval time.Duration
+	now             func() time.Time
+	slots           map[string]*providerCatalog
+	configured      bool
+	queue           chan struct{}
+	background      context.Context
+	started         bool
+	onRefresh       func(RefreshEvent)
+	onWait          func(WaitEvent)
 }
 
 func NewCatalog(client *http.Client) *Catalog {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Catalog{client: client, ttl: 10 * time.Minute, now: time.Now,
+	return &Catalog{client: client, ttl: 10 * time.Minute, refreshInterval: time.Minute, now: time.Now,
 		slots: make(map[string]*providerCatalog), queue: make(chan struct{}, 4), background: context.Background()}
 }
 

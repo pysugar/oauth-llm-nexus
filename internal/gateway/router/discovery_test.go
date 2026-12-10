@@ -114,3 +114,43 @@ func TestProviderPrefixWaitsForColdVendorNamespace(t *testing.T) {
 		t.Fatalf("unexpected catalog fetches: openrouter=%d denied=%d", openRouterCalls.Load(), deniedCalls.Load())
 	}
 }
+
+func TestProviderHeaderOnlyWaitsForItsPrefixedCatalog(t *testing.T) {
+	newRouterTestDB(t)
+	for _, advertised := range []string{"x", "nvidia/x"} {
+		t.Run(advertised, func(t *testing.T) {
+			var nvidiaCalls, openRouterCalls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				if req.URL.Host == "mock.nvidia" {
+					nvidiaCalls.Add(1)
+					fmt.Fprintf(rec, `{"data":[{"id":%q}]}`, advertised)
+				} else {
+					openRouterCalls.Add(1)
+					fmt.Fprint(rec, `{"data":[{"id":"nvidia/x"}]}`)
+				}
+				return rec.Result(), nil
+			})}
+			nvidia := &provider.Provider{ID: "nvidia", Enabled: true, NoKey: true,
+				Endpoints: provider.Endpoints{OpenAIChat: "http://mock.nvidia/v1"}}
+			openRouter := &provider.Provider{ID: "openrouter", Enabled: true, NoKey: true,
+				Endpoints: provider.Endpoints{OpenAIChat: "http://mock.openrouter/v1"}}
+			reg := provider.NewRegistryWithProviders(client, nvidia, openRouter)
+			var waits []provider.WaitEvent
+			scope := Scope{Wait: time.Second, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
+			plan, ge := New(reg, nil).ResolveScoped(t.Context(), "nvidia/x", "nvidia", scope)
+			if ge != nil || plan == nil || !plan.Forced || len(plan.Candidates) != 1 {
+				t.Fatalf("expected a forced header plan, got %+v %v", plan, ge)
+			}
+			if got := plan.Candidates[0]; got.Provider != nvidia || got.Source != "header" || got.UpstreamModel != advertised {
+				t.Fatalf("expected NVIDIA header routing with model %q, got %+v", advertised, got)
+			}
+			if nvidiaCalls.Load() != 1 || openRouterCalls.Load() != 0 ||
+				reg.Catalog().State(openRouter) != provider.CatalogCold || len(waits) != 1 ||
+				waits[0].Reason != "cold" || waits[0].Outcome != "completed" {
+				t.Fatalf("expected to wait only for NVIDIA, got nvidia=%d openrouter=%d waits=%+v",
+					nvidiaCalls.Load(), openRouterCalls.Load(), waits)
+			}
+		})
+	}
+}

@@ -97,6 +97,92 @@ func TestCatalogStaleReadsShareRefreshAndRetainLastSuccess(t *testing.T) {
 	}
 }
 
+func TestCatalogBackgroundRefreshLifecycle(t *testing.T) {
+	ctx, timeout := context.WithTimeout(t.Context(), 5*time.Second)
+	defer timeout()
+	background, stop := context.WithCancel(ctx)
+	defer stop()
+	pending, release := context.WithCancel(ctx)
+	defer release()
+	p1 := catalogTestProvider("http://first.invalid")
+	p1.ID = "first"
+	p2 := catalogTestProvider("http://second.invalid")
+	p2.ID = "second"
+	calls := map[string]*atomic.Int32{"first.invalid": {}, "second.invalid": {}}
+	periodicStarted := make(chan string, 2)
+	client := &http.Client{Transport: catalogTransport(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if calls[req.URL.Host].Add(1) == 1 {
+			fmt.Fprint(w, `{"data":[{"id":"startup-model"}]}`)
+		} else {
+			periodicStarted <- req.URL.Host
+			<-pending.Done() // Simulate a result that arrives after the scheduler context is canceled.
+			fmt.Fprint(w, `{"data":[{"id":"late-periodic-model"}]}`)
+		}
+		return w.Result(), nil
+	})}
+	reg := NewRegistryWithProviders(client, p1, p2)
+	cat := reg.Catalog()
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	cat.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	cat.refreshInterval = 10 * time.Millisecond
+	events := make(chan RefreshEvent, 4)
+	cat.SetObservers(func(event RefreshEvent) { events <- event }, nil)
+	done := cat.StartBackground(background, reg.List)
+	checkEvents := func(trigger, result string) {
+		t.Helper()
+		seen := make(map[string]bool)
+		for range 2 {
+			select {
+			case event := <-events:
+				if event.Trigger != trigger || event.Result != result || seen[event.Provider] {
+					t.Fatalf("unexpected refresh outcome: %+v", event)
+				}
+				seen[event.Provider] = true
+			case <-ctx.Done():
+				t.Fatalf("missing refresh outcomes for %s", trigger)
+			}
+		}
+		if !seen[p1.ID] || !seen[p2.ID] {
+			t.Fatalf("expected %s from both providers, got %v", trigger, seen)
+		}
+	}
+	checkEvents("startup", "success")
+	for host, count := range calls {
+		if count.Load() != 1 {
+			t.Fatalf("%s startup calls = %d", host, count.Load())
+		}
+	}
+	clock.Add(int64(11 * time.Minute))
+	for range 2 {
+		select {
+		case <-periodicStarted:
+		case <-ctx.Done():
+			t.Fatal("ticker did not start both periodic refreshes")
+		}
+	}
+	stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("background scheduler did not exit")
+	}
+	release()
+	checkEvents("periodic", "discarded")
+	for _, p := range reg.List() {
+		if cat.schedule(p, "periodic") != nil || !cat.HasExactModel(ctx, p, "startup-model") ||
+			cat.HasExactModel(ctx, p, "late-periodic-model") {
+			t.Fatalf("shutdown changed the catalog or allowed another refresh for %s", p.ID)
+		}
+	}
+	for host, count := range calls {
+		if count.Load() != 2 {
+			t.Fatalf("%s refresh calls = %d, want 2", host, count.Load())
+		}
+	}
+}
+
 func TestCatalogRefreshDiscardedOnFreeOnlyChange(t *testing.T) {
 	firstStarted, release := make(chan struct{}), make(chan struct{})
 	var unblock sync.Once
