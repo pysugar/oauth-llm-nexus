@@ -3,7 +3,9 @@ package router
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
@@ -16,12 +18,20 @@ import (
 // then canonical matches). Legacy OAuth backends never serve embeddings. Candidates without an
 // embeddings-capable endpoint are dropped so failover only crosses compatible backends.
 func (r *Router) ResolveEmbedding(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolveAux(ctx, clientModel, headerProvider, embeddingKind)
+	return r.ResolveEmbeddingScoped(ctx, clientModel, headerProvider, Scope{Wait: provider.DefaultCatalogWait})
 }
 
 // ResolveRerank is ResolveEmbedding for `/v1/rerank` models.
 func (r *Router) ResolveRerank(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolveAux(ctx, clientModel, headerProvider, rerankKind)
+	return r.ResolveRerankScoped(ctx, clientModel, headerProvider, Scope{Wait: provider.DefaultCatalogWait})
+}
+
+func (r *Router) ResolveEmbeddingScoped(ctx context.Context, model, override string, scope Scope) (*Plan, *ir.GatewayError) {
+	return r.resolveAux(ctx, model, override, embeddingKind, scope)
+}
+
+func (r *Router) ResolveRerankScoped(ctx context.Context, model, override string, scope Scope) (*Plan, *ir.GatewayError) {
+	return r.resolveAux(ctx, model, override, rerankKind, scope)
 }
 
 // auxKind describes a non-chat API (embeddings, rerank) for resolveAux.
@@ -43,14 +53,25 @@ var rerankKind = auxKind{
 	match:    (*provider.Catalog).MatchRerankModel,
 }
 
-func (r *Router) resolveAux(ctx context.Context, clientModel, headerProvider string, kind auxKind) (*Plan, *ir.GatewayError) {
+func (r *Router) resolveAux(ctx context.Context, clientModel, headerProvider string, kind auxKind, scope Scope) (*Plan, *ir.GatewayError) {
 	rawModel := strings.TrimSpace(clientModel)
 	if rawModel == "" {
 		return nil, ir.NewError(400, "missing_model", "model is required")
 	}
 
-	plan, ge := r.Resolve(ctx, rawModel, headerProvider)
-	if ge != nil && ge.Code != "model_not_found" {
+	deadline := time.Now().Add(scope.Wait)
+	chatScope := scope
+	if pfx, _, prefixed := r.splitProviderPrefix(rawModel); prefixed {
+		p, _ := r.Registry.Get(pfx)
+		if _, exact, _ := kind.match(r.Registry.Catalog(), ctx, p, rawModel); exact && strings.TrimSpace(headerProvider) == "" {
+			chatScope.Wait = 0
+		}
+	} else if strings.TrimSpace(headerProvider) == "" {
+		// An exact auxiliary match must not wait for unrelated chat catalogs.
+		chatScope.Wait = 0
+	}
+	plan, ge := r.ResolveScoped(ctx, rawModel, headerProvider, chatScope)
+	if ge != nil && ge.Code != "model_not_found" && ge.Code != "model_catalog_unavailable" {
 		return nil, ge
 	}
 	if plan != nil {
@@ -91,38 +112,53 @@ func (r *Router) resolveAux(ctx context.Context, clientModel, headerProvider str
 		return nil, auxNotFound(kind, rawModel)
 	}
 
+	scope.path("aux")
 	cat := r.Registry.Catalog()
-	var exact, canonical, cooling []Candidate
+	var providers []*provider.Provider
 	for _, p := range r.Registry.Available() {
-		if !kind.supports(p) {
-			continue
-		}
-		upstreamID, isExact, ok := kind.match(cat, ctx, p, rawModel)
-		if !ok {
-			continue
-		}
-		cand := Candidate{Provider: p, UpstreamModel: p.MapModel(upstreamID), Source: "catalog"}
-		if cool, rem, reason := r.Cooldown.IsCoolingDown(p.ID); cool {
-			out.SkippedReasons = append(out.SkippedReasons,
-				fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
-			cooling = append(cooling, cand)
-			continue
-		}
-		if isExact {
-			exact = append(exact, cand)
-		} else {
-			canonical = append(canonical, cand)
+		if kind.supports(p) {
+			providers = append(providers, p)
 		}
 	}
-	out.Candidates = append(exact, canonical...)
-	if len(out.Candidates) > 0 {
-		return out, nil
+	found, ge := r.discover(ctx, providers, scope, deadline, func(exactTier bool) (*Plan, *ir.GatewayError) {
+		var exact, canonical, cooling []Candidate
+		reasons := slices.Clone(out.SkippedReasons)
+		for _, p := range providers {
+			id, isExact, ok := kind.match(cat, ctx, p, rawModel)
+			if !ok {
+				continue
+			}
+			cand := Candidate{Provider: p, UpstreamModel: p.MapModel(id), Source: "catalog"}
+			if cool, rem, reason := r.Cooldown.IsCoolingDown(p.ID); cool {
+				reasons = append(reasons, fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
+				if !exactTier || isExact {
+					cooling = append(cooling, cand)
+				}
+				continue
+			}
+			if isExact {
+				exact = append(exact, cand)
+			} else {
+				canonical = append(canonical, cand)
+			}
+		}
+		if len(exact) > 0 || !exactTier && len(canonical) > 0 {
+			out.Candidates = append(exact, canonical...)
+			out.SkippedReasons = reasons
+			return out, nil
+		}
+		if !exactTier && len(cooling) > 0 {
+			return nil, ir.NewError(503, "all_backends_cooling_down",
+				fmt.Sprintf("all %s backends for %q are cooling down (%s)", kind.name, rawModel, strings.Join(reasons, "; ")))
+		}
+		return nil, nil
+	})
+	if found != nil || ge != nil {
+		return found, ge
 	}
-	if len(cooling) > 0 {
-		return nil, ir.NewError(503, "all_backends_cooling_down",
-			fmt.Sprintf("all %s backends for %q are cooling down (%s)", kind.name, rawModel, strings.Join(out.SkippedReasons, "; ")))
-	}
-	return nil, auxNotFound(kind, rawModel)
+	ge = auxNotFound(kind, rawModel)
+	ge.Message += unavailableCatalogs(cat, providers, scope)
+	return nil, ge
 }
 
 func auxNotFound(kind auxKind, model string) *ir.GatewayError {

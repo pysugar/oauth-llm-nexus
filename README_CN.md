@@ -127,6 +127,7 @@ docker-compose up -d
 | `NEXUS_USAGE_RETENTION_DAYS` | `90` | 用量账本保留天数（`0` 为永久） |
 | `NEXUS_REQUEST_LOGGING` | 开启 | 调用日志（含请求/响应报文，存于 `request_logs`）的默认状态，`off` 为默认关闭；控制台里的开关会保存，重启后以它为准 |
 | `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | 调用日志保留天数，启动时及每 6 小时删除更早的记录（`0` 为永久） |
+| `NEXUS_CATALOG_SYNC_WAIT` | `3s` | 推理请求等待模型发现的时限，设为 `0` 时路由只读现有快照 |
 | `NEXUS_MODELS_DEV` / `NEXUS_MODELS_DEV_URL` | 开启 / `https://models.dev/api.json` | 模型价格与上下文窗口数据源（`off` 关闭联网） |
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | 上游迟迟不出首个 token 时故障转移（如 `20s`） |
 | `NEXUS_<ID>_CACHE_TTL` | - | 设为 `1h` 时为翻译到 Claude 的请求使用一小时提示缓存 |
@@ -137,6 +138,8 @@ docker-compose up -d
 | `GEMINI_API_KEY` | — | 官方 Gemini API Key，注册表会合并并去重各环境变量中的密钥。 |
 | `NEXUS_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini API 上游基地址覆盖 |
 | `NEXUS_GEMINI_TIMEOUT` | `3m` | Gemini API 透明代理上游超时 |
+
+模型目录在后台刷新。推理未找到模型且允许的后端仍在加载首份快照时，网关返回 HTTP 503 `model_catalog_unavailable` 和 `Retry-After: 2`。模型列表接口首次加载最多等 5 秒。返回部分列表时会带 `Cache-Control: no-store` 和 `X-Nexus-Catalog-Incomplete`，后者列出仍在加载的后端 ID。若所有可发现的后端仍在加载且没有模型可返回，列表接口同样返回 503。
 
 **示例：带密码保护的局域网共享**
 ```bash

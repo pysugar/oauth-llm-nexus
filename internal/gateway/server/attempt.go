@@ -16,7 +16,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
-	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 func (s *Server) executePlan(
@@ -36,7 +35,7 @@ func (s *Server) executePlan(
 candidates:
 	for _, cand := range plan.Candidates {
 		lastProvider = cand.Provider.ID
-		if ge := s.Registry.Catalog().CheckWorkersModel(r.Context(), cand.Provider, cand.UpstreamModel, provider.Chat); ge != nil {
+		if ge := s.checkWorkersModel(r, cand, provider.Chat); ge != nil {
 			lastErr = ge
 			continue
 		}
@@ -336,7 +335,7 @@ func (s *Server) attemptWithKeys(
 		}
 		cand.Provider.ApplyHeaders(httpReq, targetProto, apiKey)
 
-		resp, err := monitor.DoUpstream(client, httpReq, cand.Provider.ID)
+		resp, err := s.doInferenceUpstream(r, client, httpReq, cand.Provider.ID)
 		streamsBody := upstreamStreams(passthrough, streamCollect, irReq)
 		if headerTimer != nil && (err != nil || streamsBody) {
 			headerTimer.Stop()

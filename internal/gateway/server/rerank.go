@@ -40,13 +40,16 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
+	routeStart := time.Now()
+	scope := s.routingScope(r, caller)
 	ge := checkCallerModel(caller, req.Model)
 	if ge == nil {
-		plan, ge = resolveRequestPlan(r, req.Model, s.Router.ResolveRerank)
+		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveRerankScoped)
 	}
 	if ge == nil {
 		ge = applyCallerPolicy(caller, plan)
 	}
+	noteRoute(r, routeStart, ge)
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)
 	}

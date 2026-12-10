@@ -133,10 +133,13 @@ Open **Routing → OpenAI default reasoning effort** to set Luna, Terra, Sol, an
 | `NEXUS_USAGE_RETENTION_DAYS` | `90` | Days of usage ledger to keep (`0` keeps everything) |
 | `NEXUS_REQUEST_LOGGING` | on | Default for the call log (request/response payloads in `request_logs`); `off` starts with it off. The console switch is saved and wins after a restart |
 | `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | Days of call log to keep; older records are deleted at startup and every 6 hours (`0` keeps everything) |
+| `NEXUS_CATALOG_SYNC_WAIT` | `3s` | How long inference can wait for provider model discovery. Set to `0` for snapshot-only routing. |
 | `NEXUS_MODELS_DEV` / `NEXUS_MODELS_DEV_URL` | on / `https://models.dev/api.json` | Model pricing & context catalogue (`off` disables network access) |
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | Fail over when a provider sends no first token in time (e.g. `20s`) |
 | `NEXUS_<ID>_CACHE_TTL` | - | `1h` for one-hour Anthropic prompt-cache marks on translated Claude requests |
 | `NEXUS_ANTHROPIC_ADAPTIVE_MODELS` | - | Extra model prefixes that only accept adaptive thinking |
+
+Model discovery runs in the background. If an inference request cannot resolve its model while an eligible provider is still loading its first snapshot, the gateway returns HTTP 503 `model_catalog_unavailable` with `Retry-After: 2`. Model list endpoints can wait up to five seconds on first load. Partial lists include `Cache-Control: no-store` and `X-Nexus-Catalog-Incomplete` with the pending provider IDs. If all eligible catalogs are still loading and there are no models to return, the list endpoint returns the same 503.
 
 **Example: LAN Access with Password Protection**
 ```bash

@@ -7,11 +7,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
@@ -25,11 +26,23 @@ type aggregatedModel struct {
 	Details      provider.ModelInfo
 }
 
-func (s *Server) collectModels(ctx context.Context, geminiList bool) []aggregatedModel {
-	return s.collectModelsForCaller(ctx, geminiList, clientkey.FromContext(ctx))
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request, geminiList bool, proto ir.Protocol) ([]aggregatedModel, bool) {
+	models, incomplete, discoverable := s.collectModelsForCaller(r.Context(), geminiList, clientkey.FromContext(r.Context()), 5*time.Second)
+	if geminiList {
+		models = slices.DeleteFunc(models, func(m aggregatedModel) bool { return len(m.geminiMethods()) == 0 })
+	}
+	if len(incomplete) > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Nexus-Catalog-Incomplete", strings.Join(incomplete, ","))
+		if len(incomplete) == discoverable && len(models) == 0 {
+			s.writeError(w, codecs.MustFor(proto), router.CatalogUnavailable())
+			return nil, false
+		}
+	}
+	return models, true
 }
 
-func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller) []aggregatedModel {
+func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller, wait time.Duration) ([]aggregatedModel, []string, int) {
 	seen := make(map[string]aggregatedModel)
 	order := make([]string, 0)
 	add := func(id, ownedBy, providerID, native string) {
@@ -70,40 +83,47 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 		}
 	}
 
-	// 2. Merge live/cached models discovered from enabled credentialed gateway providers concurrently.
+	var incomplete []string
+	discoverable := 0
 	if s.Registry != nil && s.Registry.Catalog() != nil {
-		refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		providers := s.Registry.Available()
-		perProvider := make([][]provider.ModelInfo, len(providers))
-		var wg sync.WaitGroup
-		for i, p := range providers {
+		cat := s.Registry.Catalog()
+		var allowed, cold []*provider.Provider
+		for _, p := range s.Registry.Available() {
 			if !caller.AllowsProvider(p.ID) {
 				continue
 			}
-			wg.Add(1)
-			go func(idx int, prov *provider.Provider) {
-				defer wg.Done()
-				cat := s.Registry.Catalog()
-				perProvider[idx] = cat.EnsureFresh(refreshCtx, prov)
-				if geminiList && prov.ID == "gemini" && prov.Endpoints.Gemini != "" {
-					perProvider[idx] = append(perProvider[idx], cat.EmbeddingModels(refreshCtx, prov)...)
-				}
-			}(i, p)
+			allowed = append(allowed, p)
+			if cat.State(p) == provider.CatalogCold {
+				cold = append(cold, p)
+			}
+			if url, _ := p.ModelsListURL(); url != "" {
+				discoverable++
+			}
+			if wait > 0 {
+				cat.RefreshStale(p)
+			}
 		}
-		wg.Wait()
-		for i, p := range providers {
+		cat.Await(ctx, cold, "listing", wait)
+		for _, p := range allowed {
 			if !p.Available() {
 				continue
 			}
-			for _, m := range perProvider[i] {
+			if cat.State(p) == provider.CatalogCold {
+				incomplete = append(incomplete, p.ID)
+			}
+			models, _, _ := cat.Snapshot(p.ID)
+			if geminiList && p.ID == "gemini" && p.Endpoints.Gemini != "" {
+				models = append(models, cat.EmbeddingModels(ctx, p)...)
+			}
+			for _, m := range models {
+				if bound[m.ID] {
+					continue
+				}
 				owned := m.OwnedBy
 				if owned == "" {
 					owned = p.ID
 				}
-				if !bound[m.ID] {
-					add(m.ID, owned, p.ID, p.MapModel(m.ID))
-				}
+				add(m.ID, owned, p.ID, p.MapModel(m.ID))
 			}
 		}
 	}
@@ -117,12 +137,15 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 		}
 		out = append(out, m)
 	}
-	return out
+	return out, incomplete, discoverable
 }
 
 // HandleOpenAIModelsList serves GET /v1/models combining routed models and discovered backend catalogs.
 func (s *Server) HandleOpenAIModelsList(w http.ResponseWriter, r *http.Request) {
-	models := s.collectModels(r.Context(), false)
+	models, ok := s.listModels(w, r, false, ir.ProtoOpenAIChat)
+	if !ok {
+		return
+	}
 	data := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		row := map[string]any{
@@ -185,7 +208,7 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	}
 	add := func(id string) {
 		if policy {
-			plan, ge := s.resolveTextChat(ctx, id, caller, today, view)
+			plan, ge := s.resolveTextChat(ctx, id, caller, today, view, router.Scope{DryRun: true})
 			if ge == nil {
 				data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
 			} else if ge.Code == "chat_catalog_hidden" {
@@ -193,7 +216,7 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 			}
 			return
 		}
-		plan, ge := s.Router.Resolve(ctx, id, "")
+		plan, ge := s.Router.ResolveScoped(ctx, id, "", router.Scope{AllowProvider: caller.AllowsProvider, DryRun: true})
 		if ge != nil || applyCallerPolicy(caller, plan) != nil || len(plan.Candidates) == 0 {
 			return
 		}
@@ -211,7 +234,8 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	if policy && selected != "" {
 		add(selected)
 	} else {
-		for _, model := range s.collectModelsForCaller(ctx, false, caller) {
+		models, _, _ := s.collectModelsForCaller(ctx, false, caller, 5*time.Second)
+		for _, model := range models {
 			if selected == "" || model.ID == selected {
 				add(model.ID)
 			}
@@ -229,7 +253,10 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 
 // HandleAnthropicModelsList serves GET /anthropic/v1/models and GET /v1/messages models metadata.
 func (s *Server) HandleAnthropicModelsList(w http.ResponseWriter, r *http.Request) {
-	models := s.collectModels(r.Context(), false)
+	models, ok := s.listModels(w, r, false, ir.ProtoAnthropic)
+	if !ok {
+		return
+	}
 	data := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		row := map[string]any{
@@ -256,7 +283,10 @@ func (s *Server) HandleAnthropicModelsList(w http.ResponseWriter, r *http.Reques
 
 // HandleGeminiModelsList serves GET /v1beta/models in Google Gemini discovery format.
 func (s *Server) HandleGeminiModelsList(w http.ResponseWriter, r *http.Request) {
-	models := s.collectModels(r.Context(), true)
+	models, ok := s.listModels(w, r, true, ir.ProtoGemini)
+	if !ok {
+		return
+	}
 	data := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		methods := m.geminiMethods()

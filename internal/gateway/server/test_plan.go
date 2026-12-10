@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
@@ -43,7 +44,9 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 		selected = candidates[i]
 	}
-	plan, ge := s.Router.ResolveTest(ctx, model, pin)
+	scope := router.Scope{AllowProvider: caller.AllowsProvider, Wait: testTimeout, DryRun: true}
+	started := time.Now()
+	plan, ge := s.Router.ResolveTestScoped(ctx, model, pin, scope)
 	if ge != nil {
 		return nil, ge
 	}
@@ -59,6 +62,9 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 	}
 	cat := s.Registry.Catalog()
+	if cat.State(cand.Provider) == provider.CatalogCold && caller.AllowsProvider(cand.Provider.ID) {
+		cat.Await(ctx, []*provider.Provider{cand.Provider}, "test", testTimeout-time.Since(started))
+	}
 	if native || cand.Provider.IsFreeOnly() {
 		if native && pin == "" {
 			return nil, ir.NewError(400, "missing_provider", "a backend is required for a native model ID")
@@ -68,14 +74,15 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 			id = model
 		}
 		if !(provider.InventoryLookup{Catalog: cat}).HasExactModel(ctx, cand.Provider, id) {
+			if cat.State(cand.Provider) == provider.CatalogCold {
+				return nil, router.CatalogUnavailable()
+			}
 			return nil, ir.NewError(404, "model_not_found", "the backend does not list this native model ID")
 		}
 		if native {
 			cand.UpstreamModel, cand.Source = model, "catalog"
 			cand.ReasoningEffort = ""
 		}
-	} else {
-		cat.EnsureFresh(ctx, cand.Provider)
 	}
 	m := cat.ModelDetails(cand.Provider, cand.UpstreamModel)
 	return &modelTestPlan{Model: model, Provider: cand.Provider.ID, UpstreamModel: cand.UpstreamModel, Kind: m.Kind, Profiles: m.TestProfiles, candidate: cand}, nil
@@ -97,6 +104,9 @@ func (s *Server) HandleGatewayTestPlan(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	plan, ge := s.modelTestPlan(ctx, strings.TrimSpace(query.Get("model")), query.Get("provider"), query.Get("native") == "true", uint(candidateID))
 	if ge != nil {
+		if ge.Code == "model_catalog_unavailable" {
+			w.Header().Set("Retry-After", "2")
+		}
 		writeJSON(w, ge.HTTPStatus, map[string]string{"error": ge.Message, "code": ge.Code})
 		return
 	}
@@ -107,12 +117,12 @@ type probeTargetKey struct{}
 
 // Keep the validated native model fixed through dispatch, even when aliases, cooldowns
 // or candidate priorities change between planning and inference.
-func resolveRequestPlan(r *http.Request, model string, resolve func(context.Context, string, string) (*router.Plan, *ir.GatewayError)) (*router.Plan, *ir.GatewayError) {
+func resolveRequestPlan(r *http.Request, model string, scope router.Scope, resolve func(context.Context, string, string, router.Scope) (*router.Plan, *ir.GatewayError)) (*router.Plan, *ir.GatewayError) {
 	if probe, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
 		if model != probe.Model || !probe.candidate.Provider.Available() {
 			return nil, ir.NewError(409, "test_target_changed", "the selected test target changed")
 		}
 		return &router.Plan{ClientModel: model, Forced: true, Candidates: []router.Candidate{probe.candidate}}, nil
 	}
-	return resolve(r.Context(), model, r.Header.Get("X-Nexus-Provider"))
+	return resolve(r.Context(), model, r.Header.Get("X-Nexus-Provider"), scope)
 }

@@ -103,6 +103,15 @@ func (c *Cooldown) MarkFailureWithRetry(providerID string, status int, reason st
 // for a provider cooling from a transient outage. Auth/credit failures (401/402/403) and explicit
 // upstream Retry-After windows are never probed early.
 func (c *Cooldown) ProbeCandidate(providerID string) (bool, time.Duration) {
+	return c.probe(providerID, false)
+}
+
+// PeekProbe checks eligibility without consuming a probe slot.
+func (c *Cooldown) PeekProbe(providerID string) (bool, time.Duration) {
+	return c.probe(providerID, true)
+}
+
+func (c *Cooldown) probe(providerID string, dryRun bool) (bool, time.Duration) {
 	if c == nil || providerID == "" {
 		return false, 0
 	}
@@ -126,7 +135,9 @@ func (c *Cooldown) ProbeCandidate(providerID string) (bool, time.Duration) {
 	if !ent.lastProbe.IsZero() && now.Sub(ent.lastProbe) < 30*time.Second {
 		return false, rem
 	}
-	ent.lastProbe = now
+	if !dryRun {
+		ent.lastProbe = now
+	}
 	return true, rem
 }
 

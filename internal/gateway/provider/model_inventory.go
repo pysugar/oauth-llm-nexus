@@ -297,33 +297,26 @@ func (p *Provider) staticInventory() []ModelInfo {
 
 // ModelEntries returns a sorted display copy. Routing continues to use catalog and binding order.
 func (c *Catalog) ModelEntries(p *Provider) ([]ModelInfo, time.Time, string) {
-	c.mu.RLock()
-	var entries []ModelInfo
-	var fetched time.Time
-	var lastErr string
-	if e := c.entries[p.ID]; e != nil {
-		entries, fetched, lastErr = e.inventory, e.fetchedAt, e.lastErr
+	snap, lastErr := c.snapshot(p.ID)
+	if snap == nil {
+		return nil, time.Time{}, lastErr
 	}
-	c.mu.RUnlock()
-	out := mergeModelInfoLists(entries, p.staticInventory())
+	out := slices.Clone(snap.inventory)
 	today := time.Now().UTC().Format(time.DateOnly)
 	for i := range out {
 		out[i].Status = out[i].StatusOn(today)
 	}
 	slices.SortFunc(out, CompareModels)
-	return out, fetched, lastErr
+	return out, snap.fetchedAt, lastErr
 }
 
 // ModelDetails looks up an exact native ID, keeping private aliases and lifecycle data backend-scoped.
 func (c *Catalog) ModelDetails(p *Provider, id string) ModelInfo {
-	c.mu.RLock()
-	if e := c.entries[p.ID]; e != nil {
-		if m, ok := e.byID[id]; ok {
-			c.mu.RUnlock()
+	if snap, _ := c.snapshot(p.ID); snap != nil {
+		if m, ok := snap.byID[id]; ok {
 			return m
 		}
 	}
-	c.mu.RUnlock()
 	m := describeModel(p, id, modelCatalogItem{})
 	m.Static = slices.Contains(p.StaticModels, id)
 	return m
@@ -409,28 +402,19 @@ func naturalCompare(a, b string) int {
 // InventoryLookup exposes all model kinds to the router used by the test bench.
 type InventoryLookup struct{ Catalog *Catalog }
 
-func (v InventoryLookup) HasExactModel(ctx context.Context, p *Provider, id string) bool {
-	v.Catalog.EnsureFresh(ctx, p)
-	v.Catalog.mu.RLock()
-	defer v.Catalog.mu.RUnlock()
-	if e := v.Catalog.entries[p.ID]; e != nil {
-		if _, ok := e.byID[id]; ok {
-			return true
-		}
+func (v InventoryLookup) HasExactModel(_ context.Context, p *Provider, id string) bool {
+	snap, _ := v.Catalog.snapshot(p.ID)
+	if snap == nil {
+		return false
 	}
-	return slices.Contains(p.StaticModels, id)
+	_, ok := snap.inv.exact[id]
+	return ok
 }
 
-func (v InventoryLookup) MatchCanonicalModel(ctx context.Context, p *Provider, id string) (string, bool) {
-	if CanonicalModelID(id) == "" {
+func (v InventoryLookup) MatchCanonicalModel(_ context.Context, p *Provider, id string) (string, bool) {
+	snap, _ := v.Catalog.snapshot(p.ID)
+	if snap == nil {
 		return "", false
 	}
-	v.Catalog.EnsureFresh(ctx, p)
-	v.Catalog.mu.RLock()
-	var entries []ModelInfo
-	if e := v.Catalog.entries[p.ID]; e != nil {
-		entries = e.inventory
-	}
-	v.Catalog.mu.RUnlock()
-	return matchCanonicalInList(mergeModelInfoLists(entries, p.staticInventory()), id, CanonicalModelID(id))
+	return snap.inv.match(id)
 }

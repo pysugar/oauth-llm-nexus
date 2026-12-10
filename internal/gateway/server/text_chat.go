@@ -45,25 +45,32 @@ type chatRoute struct {
 
 // classifyTextChat resolves a published model for the caller and says, for every resolved route,
 // whether the text-chat policy keeps it. Listing and sending share this decision.
-func (s *Server) classifyTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView) (*router.Plan, []chatRoute, *ir.GatewayError) {
+func (s *Server) classifyTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView, scope router.Scope) (*router.Plan, []chatRoute, *ir.GatewayError) {
 	if ge := checkCallerModel(caller, model); ge != nil {
 		return nil, nil, ge
 	}
-	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	plan, ge := s.Router.ResolvePublished(lookup, model)
+	started := time.Now()
+	scope.AllowProvider = caller.AllowsProvider
+	plan, ge := s.Router.ResolvePublishedScoped(ctx, model, scope)
 	if ge != nil {
 		return nil, nil, ge
 	}
 	if ge = applyCallerPolicy(caller, plan); ge != nil {
 		return nil, nil, ge
 	}
+	cat := s.Registry.Catalog()
+	var cold []*provider.Provider
+	for _, candidate := range plan.Candidates {
+		if candidate.Source == "db" && cat.State(candidate.Provider) == provider.CatalogCold {
+			cold = append(cold, candidate.Provider)
+		}
+	}
+	event := cat.Await(ctx, cold, "cold", scope.Wait-time.Since(started))
+	if scope.OnWait != nil && event.Reason != "" {
+		scope.OnWait(event)
+	}
 	routes := make([]chatRoute, 0, len(plan.Candidates))
 	for _, candidate := range plan.Candidates {
-		// An explicit binding can resolve before the provider inventory has been read.
-		if candidate.Source == "db" {
-			s.Registry.Catalog().EnsureFresh(lookup, candidate.Provider)
-		}
 		route := chatRoute{candidate: candidate}
 		if !s.supportsTextChat(candidate, today) {
 			route.Reason = "capability"
@@ -75,8 +82,8 @@ func (s *Server) classifyTextChat(ctx context.Context, model string, caller *cli
 	return plan, routes, nil
 }
 
-func (s *Server) resolveTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView) (*router.Plan, *ir.GatewayError) {
-	plan, routes, ge := s.classifyTextChat(ctx, model, caller, today, view)
+func (s *Server) resolveTextChat(ctx context.Context, model string, caller *clientkey.Caller, today string, view *chatCatalogView, scope router.Scope) (*router.Plan, *ir.GatewayError) {
+	plan, routes, ge := s.classifyTextChat(ctx, model, caller, today, view, scope)
 	if ge != nil {
 		return nil, ge
 	}

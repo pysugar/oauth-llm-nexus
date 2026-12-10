@@ -31,7 +31,7 @@ type rankedDocument struct {
 }
 
 func (s *Server) workersRerank(r *http.Request, cand router.Candidate, raw []byte, forced bool) ([]byte, *ir.GatewayError) {
-	if ge := s.Registry.Catalog().CheckWorkersModel(r.Context(), cand.Provider, cand.UpstreamModel, provider.Rerank); ge != nil {
+	if ge := s.checkWorkersModel(r, cand, provider.Rerank); ge != nil {
 		return nil, ge
 	}
 	var req workersRerankRequest

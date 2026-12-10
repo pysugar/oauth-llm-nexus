@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -62,21 +61,6 @@ func main() {
 	}
 	proxyMonitor.StartRetention(context.Background(), time.Duration(logRetentionDays)*24*time.Hour)
 
-	// Warm upstream model catalogs concurrently in the background so first-request routing has 0ms discovery overhead.
-	go func() {
-		warmCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		var wg sync.WaitGroup
-		for _, p := range gatewayRegistry.Available() {
-			wg.Add(1)
-			go func(prov *gwprovider.Provider) {
-				defer wg.Done()
-				_, _ = gatewayRegistry.Catalog().Refresh(warmCtx, prov)
-			}(p)
-		}
-		wg.Wait()
-	}()
-
 	r := newHTTPHandler(gatewayServer)
 
 	// Start server
@@ -109,6 +93,7 @@ func main() {
 	httpServer := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 30 * time.Second}
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	gatewayRegistry.Catalog().StartBackground(sigCtx, gatewayRegistry.List)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

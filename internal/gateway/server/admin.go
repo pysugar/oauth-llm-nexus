@@ -263,7 +263,7 @@ func (s *Server) HandleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		removedRawKey, _ = p.Keys.FindByMasked(rm)
 	}
 
-	catalogAffected, err := p.ApplyRuntimePatchOptions(provider.RuntimePatchOptions{
+	catalogAffected, err := s.Registry.Catalog().ApplyProviderPatch(p, provider.RuntimePatchOptions{
 		Enabled:        body.Enabled,
 		FreeOnly:       body.FreeOnly,
 		IncludeNonChat: body.IncludeNonChat,
@@ -303,7 +303,7 @@ func (s *Server) HandleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if (catalogAffected || body.Refresh) && p.Available() && s.Registry.Catalog() != nil {
-		_, _ = s.Registry.Catalog().Refresh(r.Context(), p)
+		_, _ = s.Registry.Catalog().RefreshNow(r.Context(), p, "config")
 	}
 
 	dto := s.buildProviderDTO(p, s.Cooldown.Snapshot())
@@ -339,7 +339,7 @@ func (s *Server) HandleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := s.Registry.Catalog().Refresh(r.Context(), p)
+	_, err := s.Registry.Catalog().RefreshNow(r.Context(), p, "admin")
 	catModels, _, _ := s.Registry.Catalog().ModelEntries(p)
 	ids := make([]string, 0, len(catModels))
 	for _, m := range catModels {

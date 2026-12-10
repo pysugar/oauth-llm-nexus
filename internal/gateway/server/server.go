@@ -31,14 +31,15 @@ const maxRequestBodyBytes = 32 * 1024 * 1024
 
 // Server coordinates incoming inference requests across 4 frontend protocols and N backends.
 type Server struct {
-	Registry  *provider.Registry
-	Router    *router.Router
-	Cooldown  *router.Cooldown
-	RespStore *ir.ResponseStore
-	Metrics   *Metrics
-	DB        *gorm.DB
-	Monitor   *monitor.ProxyMonitor
-	exporter  *prometheusMetrics
+	Registry    *provider.Registry
+	Router      *router.Router
+	Cooldown    *router.Cooldown
+	RespStore   *ir.ResponseStore
+	Metrics     *Metrics
+	DB          *gorm.DB
+	Monitor     *monitor.ProxyMonitor
+	exporter    *prometheusMetrics
+	catalogWait time.Duration
 
 	// Stream overrides DefaultStreamPolicy (tests shrink the timers).
 	Stream *StreamPolicy
@@ -68,16 +69,18 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 	cd := router.NewCooldown()
 	rtr := router.New(reg, cd)
 	s := &Server{
-		Registry:  reg,
-		Router:    rtr,
-		Cooldown:  cd,
-		RespStore: ir.NewResponseStore(0, 0),
-		Metrics:   NewMetrics(),
-		DB:        database,
-		Monitor:   pm,
-		exporter:  newPrometheusMetrics(),
+		Registry:    reg,
+		Router:      rtr,
+		Cooldown:    cd,
+		RespStore:   ir.NewResponseStore(0, 0),
+		Metrics:     NewMetrics(),
+		DB:          database,
+		Monitor:     pm,
+		exporter:    newPrometheusMetrics(),
+		catalogWait: catalogWaitFromEnv(),
 	}
 	s.loadFamilyEfforts()
+	s.registerCatalogMetrics()
 	return s
 }
 
@@ -289,21 +292,24 @@ func (s *Server) handleInference(
 	// Client key allowlists: the model alias is checked before routing, providers are filtered from the resolved plan before any upstream call.
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
+	routeStart := time.Now()
+	scope := s.routingScope(r, caller)
 	if r.Context().Value(textChatKey{}) == true {
 		if view, err := s.chatCatalogView(r.Context()); err != nil {
 			ge = chatCatalogUnavailable()
 		} else {
-			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly), view)
+			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly), view, scope)
 		}
 	} else {
 		ge = checkCallerModel(caller, irReq.Model)
 		if ge == nil {
-			plan, ge = resolveRequestPlan(r, irReq.Model, s.Router.Resolve)
+			plan, ge = resolveRequestPlan(r, irReq.Model, scope, s.Router.ResolveScoped)
 		}
 		if ge == nil {
 			ge = applyCallerPolicy(caller, plan)
 		}
 	}
+	noteRoute(r, routeStart, ge)
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)
 	}
@@ -352,6 +358,9 @@ func (s *Server) handleInference(
 func (s *Server) writeError(w http.ResponseWriter, c codec.Codec, ge *ir.GatewayError) {
 	if ge == nil {
 		ge = ir.NewError(500, "internal_error", "unknown error")
+	}
+	if ge.Code == "model_catalog_unavailable" {
+		w.Header().Set("Retry-After", "2")
 	}
 	if cs, ok := w.(*clientStream); ok && cs.headersSent {
 		cs.writeStreamError(c, ge)
@@ -407,7 +416,8 @@ func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, mo
 		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 		return
 	}
-	for _, m := range s.collectModels(ctx, false) {
+	models, _, _ := s.collectModelsForCaller(ctx, false, caller, s.catalogWait)
+	for _, m := range models {
 		if m.ID == modelID {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": "models/" + m.ID, "displayName": m.ID, "provider": m.Provider, "supportedGenerationMethods": m.geminiMethods()})
@@ -482,6 +492,10 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 }
 
 func (s *Server) logMonitorRequest(r *http.Request, entry models.RequestLog) {
+	if ci := callFrom(r); ci != nil && ci.routeDuration != nil {
+		routeMS, waitMS := ci.routeDuration.Milliseconds(), ci.catalogWait.Milliseconds()
+		entry.RouteMS, entry.CatalogWaitMS, entry.CatalogWaitReason = &routeMS, &waitMS, ci.catalogWaitReason
+	}
 	if _, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
 		entry.CallerName = "Nexus Test Console"
 	}

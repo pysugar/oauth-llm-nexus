@@ -89,6 +89,9 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 		t.Fatalf("expected 3 request logs, got %d", len(rows))
 	}
 	for _, row := range rows {
+		if row.RouteMS == nil || row.CatalogWaitMS == nil || *row.CatalogWaitMS != 0 {
+			t.Fatalf("expected route timing with no wait for a database alias, got route=%v wait=%v", row.RouteMS, row.CatalogWaitMS)
+		}
 		if len(row.UpstreamTimings) != 1 {
 			t.Fatalf("expected one upstream attempt per log, got %+v", row.UpstreamTimings)
 		}
@@ -127,6 +130,8 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 		`nexus_upstream_phase_duration_seconds_count{connection="new",phase="tls",provider="openai"}`,
 		`nexus_upstream_phase_duration_seconds_count{connection="reused",phase="first_byte",provider="openai"}`,
 		`nexus_upstream_cancellations_total{provider="openai",stage="response_first_byte"} 1`,
+		`nexus_route_resolve_duration_seconds_count{path="db",result="ok"} 4`,
+		`nexus_gateway_dispatch_delay_seconds_count{protocol="openai-responses"} 4`,
 	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("missing metric %s", want)

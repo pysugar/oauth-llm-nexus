@@ -134,11 +134,10 @@ func (r *Registry) Reload() error {
 		r.byID[p.ID] = p
 		r.order = append(r.order, p.ID)
 	}
-	r.mu.Unlock()
-
 	if r.catalog != nil {
 		r.catalog.SetStaticModels(providers)
 	}
+	r.mu.Unlock()
 	return nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
@@ -69,9 +70,13 @@ func (r *Router) bucket(plan *Plan, cand Candidate, avail, keysCool, cool []Cand
 	return append(avail, cand), keysCool, cool
 }
 
-func (r *Router) pickCoolingProbe(cooling []Candidate) (Candidate, bool) {
+func (r *Router) pickCoolingProbe(cooling []Candidate, dryRun bool) (Candidate, bool) {
+	probe := r.Cooldown.ProbeCandidate
+	if dryRun {
+		probe = r.Cooldown.PeekProbe
+	}
 	for _, cand := range cooling {
-		if ok, _ := r.Cooldown.ProbeCandidate(cand.Provider.ID); ok {
+		if ok, _ := probe(cand.Provider.ID); ok {
 			return cand, true
 		}
 	}
@@ -98,17 +103,48 @@ func (r *Router) ConfiguredRoutes(routes []models.ModelRoute, strategy string) (
 // Resolve builds an execution Plan for clientModel, honoring explicit header/prefix overrides,
 // DB route priorities + policy ("failover" | "pinned"), and exact catalog model discovery.
 func (r *Router) Resolve(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolve(ctx, clientModel, headerProvider, r.Registry.Catalog(), false)
+	return r.ResolveScoped(ctx, clientModel, headerProvider, Scope{Wait: provider.DefaultCatalogWait})
 }
 
 // ResolvePublished uses explicit bindings and exact catalog names, without accepting routing overrides or shorthand.
 func (r *Router) ResolvePublished(ctx context.Context, clientModel string) (*Plan, *ir.GatewayError) {
-	return r.resolve(ctx, clientModel, "", r.Registry.Catalog(), true)
+	return r.ResolvePublishedScoped(ctx, clientModel, Scope{Wait: provider.DefaultCatalogWait})
 }
 
 // ResolveTest applies normal route precedence to the complete provider inventory, including auxiliary models.
 func (r *Router) ResolveTest(ctx context.Context, clientModel, headerProvider string) (*Plan, *ir.GatewayError) {
-	return r.resolve(ctx, clientModel, headerProvider, provider.InventoryLookup{Catalog: r.Registry.Catalog()}, false)
+	return r.ResolveTestScoped(ctx, clientModel, headerProvider, Scope{Wait: provider.DefaultCatalogWait})
+}
+
+// Scope limits discovery I/O without changing permission errors for already published models.
+type Scope struct {
+	AllowProvider func(string) bool
+	Wait          time.Duration
+	OnWait        func(provider.WaitEvent)
+	Path          *string
+	DryRun        bool
+}
+
+func (s Scope) allows(p *provider.Provider) bool {
+	return s.AllowProvider == nil || s.AllowProvider(p.ID)
+}
+
+func (s Scope) path(path string) {
+	if s.Path != nil {
+		*s.Path = path
+	}
+}
+
+func (r *Router) ResolveScoped(ctx context.Context, model, header string, scope Scope) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, model, header, r.Registry.Catalog(), false, scope)
+}
+
+func (r *Router) ResolvePublishedScoped(ctx context.Context, model string, scope Scope) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, model, "", r.Registry.Catalog(), true, scope)
+}
+
+func (r *Router) ResolveTestScoped(ctx context.Context, model, header string, scope Scope) (*Plan, *ir.GatewayError) {
+	return r.resolve(ctx, model, header, provider.InventoryLookup{Catalog: r.Registry.Catalog()}, false, scope)
 }
 
 type modelLookup interface {
@@ -116,26 +152,39 @@ type modelLookup interface {
 	MatchCanonicalModel(context.Context, *provider.Provider, string) (string, bool)
 }
 
-func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string, catalog modelLookup, publishedOnly bool) (*Plan, *ir.GatewayError) {
+func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string, catalog modelLookup, publishedOnly bool, scope Scope) (*Plan, *ir.GatewayError) {
 	rawModel := strings.TrimSpace(clientModel)
 	if rawModel == "" {
 		return nil, ir.NewError(400, "missing_model", "model is required")
 	}
 
+	deadline := time.Now().Add(scope.Wait)
 	overrideProvider := strings.ToLower(strings.TrimSpace(headerProvider))
 	overrideSource := "header"
 	bareModel := rawModel
 
 	if overrideProvider == "" && !publishedOnly {
-		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok && r.shouldTreatAsProviderPrefix(ctx, rawModel, pfx, rest, catalog) {
-			overrideProvider = pfx
-			bareModel = rest
-			overrideSource = "prefix"
+		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok {
+			prefix, ge := r.resolveProviderPrefix(ctx, rawModel, pfx, rest, catalog, scope, deadline)
+			if ge != nil {
+				return nil, ge
+			}
+			if prefix {
+				overrideProvider, bareModel, overrideSource = pfx, rest, "prefix"
+			}
 		}
 	}
 
 	// 1. Explicit provider override via X-Nexus-Provider or <provider>/<model>.
 	if overrideProvider != "" {
+		scope.path("explicit")
+		if pfx, rest, ok := r.splitProviderPrefix(rawModel); ok && pfx == overrideProvider && overrideSource == "header" {
+			p, _ := r.Registry.Get(pfx)
+			if db.GetModelRoute(rawModel, pfx) == "" && !catalog.HasExactModel(ctx, p, rawModel) &&
+				!catalog.HasExactModel(ctx, p, rest) {
+				r.waitForProvider(ctx, p, scope, deadline)
+			}
+		}
 		return r.resolveExplicit(ctx, rawModel, bareModel, overrideProvider, overrideSource, catalog)
 	}
 
@@ -149,6 +198,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 
 	routes, useCatalog := r.ConfiguredRoutes(routing.Candidates, strategy)
 	if len(routes) > 0 {
+		scope.path("db")
 		var availableCandidates, keysCoolingCandidates, coolingCandidates []Candidate
 
 		for _, route := range routes {
@@ -191,7 +241,7 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 			return plan, nil
 		}
 		if len(coolingCandidates) > 0 {
-			if probe, ok := r.pickCoolingProbe(coolingCandidates); ok {
+			if probe, ok := r.pickCoolingProbe(coolingCandidates, scope.DryRun); ok {
 				plan.Candidates = []Candidate{probe}
 				return plan, nil
 			}
@@ -209,7 +259,14 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 	// Exact model ID matches are preferred; canonical normalization (CanonicalModelID) kicks in
 	// when the caller passes an un-namespaced alias such as "deepseek-r1".
 	if r.Registry != nil && r.Registry.Catalog() != nil {
-		resolved, ge := r.resolveCatalogCandidates(ctx, rawModel, plan, catalog, publishedOnly)
+		scope.path("catalog")
+		providers := r.Registry.Available()
+		resolved, ge := r.discover(ctx, providers, scope, deadline, func(exact bool) (*Plan, *ir.GatewayError) {
+			if publishedOnly && !exact {
+				return nil, nil
+			}
+			return r.resolveCatalogTier(ctx, rawModel, plan, catalog, providers, exact, scope.DryRun)
+		})
 		if ge != nil {
 			return nil, ge
 		}
@@ -224,37 +281,37 @@ func (r *Router) resolve(ctx context.Context, clientModel, headerProvider string
 	}
 
 	return nil, ir.NewError(404, "model_not_found",
-		fmt.Sprintf("model %q was not found in configured routes or discovered provider catalogs", rawModel))
+		fmt.Sprintf("model %q was not found in configured routes or discovered provider catalogs%s", rawModel,
+			unavailableCatalogs(r.Registry.Catalog(), r.Registry.Available(), scope)))
 }
 
-func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, plan *Plan, cat modelLookup, publishedOnly bool) (*Plan, *ir.GatewayError) {
-	providers := r.Registry.Available()
+func (r *Router) resolveCatalogTier(ctx context.Context, rawModel string, plan *Plan, cat modelLookup, providers []*provider.Provider, exact, dryRun bool) (*Plan, *ir.GatewayError) {
+	if exact {
 
-	var exactAvail, exactKeysCool, exactCool []Candidate
-	for _, p := range providers {
-		if !cat.HasExactModel(ctx, p, rawModel) {
-			continue
+		var exactAvail, exactKeysCool, exactCool []Candidate
+		for _, p := range providers {
+			if !cat.HasExactModel(ctx, p, rawModel) {
+				continue
+			}
+			cand := Candidate{
+				Provider:      p,
+				UpstreamModel: p.MapModel(rawModel),
+				Source:        "catalog",
+			}
+			exactAvail, exactKeysCool, exactCool = r.bucket(plan, cand, exactAvail, exactKeysCool, exactCool)
 		}
-		cand := Candidate{
-			Provider:      p,
-			UpstreamModel: p.MapModel(rawModel),
-			Source:        "catalog",
-		}
-		exactAvail, exactKeysCool, exactCool = r.bucket(plan, cand, exactAvail, exactKeysCool, exactCool)
-	}
-	if len(exactAvail)+len(exactKeysCool) > 0 {
-		plan.Candidates = append(append(exactAvail, exactKeysCool...), exactCool...)
-		return plan, nil
-	}
-	if len(exactCool) > 0 {
-		if probe, ok := r.pickCoolingProbe(exactCool); ok {
-			plan.Candidates = []Candidate{probe}
+		if len(exactAvail)+len(exactKeysCool) > 0 {
+			plan.Candidates = append(append(exactAvail, exactKeysCool...), exactCool...)
 			return plan, nil
 		}
-		return nil, ir.NewError(503, "all_backends_cooling_down",
-			fmt.Sprintf("all matched backends for %q are cooling down (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
-	}
-	if publishedOnly {
+		if len(exactCool) > 0 {
+			if probe, ok := r.pickCoolingProbe(exactCool, dryRun); ok {
+				plan.Candidates = []Candidate{probe}
+				return plan, nil
+			}
+			return nil, ir.NewError(503, "all_backends_cooling_down",
+				fmt.Sprintf("all matched backends for %q are cooling down (%s)", rawModel, strings.Join(plan.SkippedReasons, "; ")))
+		}
 		return nil, nil
 	}
 
@@ -276,7 +333,7 @@ func (r *Router) resolveCatalogCandidates(ctx context.Context, rawModel string, 
 		return plan, nil
 	}
 	if len(canonCool) > 0 {
-		if probe, ok := r.pickCoolingProbe(canonCool); ok {
+		if probe, ok := r.pickCoolingProbe(canonCool, dryRun); ok {
 			plan.Candidates = []Candidate{probe}
 			return plan, nil
 		}
@@ -326,42 +383,34 @@ func (r *Router) resolveExplicit(ctx context.Context, rawModel, bareModel, provI
 	}, nil
 }
 
-// shouldTreatAsProviderPrefix disambiguates explicit `<provider>/<model>` routing prefixes
-// from upstream vendor-namespaced model IDs (such as `nvidia/nemotron-...`, `nvidia/...:free`,
-// `google/gemma-...`, `openai/gpt-oss-...`, or `deepseek/...`).
-func (r *Router) shouldTreatAsProviderPrefix(ctx context.Context, rawModel, pfx, rest string, catalog modelLookup) bool {
+// providerPrefixEvidence distinguishes routing prefixes from vendor namespaces using known routes and snapshots.
+// Without evidence, the prefix fallback is only safe once the allowed catalogs are no longer cold.
+func (r *Router) providerPrefixEvidence(ctx context.Context, rawModel, pfx, rest string, catalog modelLookup) (prefix, decided bool) {
 	if len(db.GetModelCandidates(rawModel)) > 0 {
-		return false
-	}
-
-	if r.Registry == nil {
-		return false
+		return false, true
 	}
 	p, ok := r.Registry.Get(pfx)
 	if !ok {
-		return false
+		return false, true
 	}
 	if db.GetModelRoute(rawModel, p.ID) != "" || db.GetModelRoute(rest, p.ID) != "" {
-		return true
+		return true, true
 	}
-	if !p.Available() {
-		if r.hasCatalogModel(ctx, rawModel, catalog) {
-			return false
-		}
-		return true
+	if r.Registry.Catalog() == nil {
+		return true, true
 	}
-	if r.Registry.Catalog() != nil {
+	if p.Available() {
 		if catalog.HasExactModel(ctx, p, rawModel) {
-			return false
+			return false, true
 		}
 		if catalog.HasExactModel(ctx, p, rest) {
-			return true
-		}
-		if r.hasCatalogModel(ctx, rawModel, catalog) {
-			return false
+			return true, true
 		}
 	}
-	return true
+	if r.hasCatalogModel(ctx, rawModel, catalog) {
+		return false, true
+	}
+	return true, false
 }
 
 func (r *Router) hasCatalogModel(ctx context.Context, modelID string, catalog modelLookup) bool {

@@ -122,6 +122,11 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Implicit catalog exact-name discovery in provider priority order.
+	// An exact hit only considers published snapshots, so publish both backends first.
+	amd, _ := reg.Get("amd")
+	if _, err := reg.Catalog().Refresh(context.Background(), amd); err != nil {
+		t.Fatal(err)
+	}
 	plan, ge = r.Resolve(context.Background(), "shared-model", "")
 	if ge != nil {
 		t.Fatalf("catalog resolve failed: %v", ge)

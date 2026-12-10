@@ -66,21 +66,12 @@ func (c *Catalog) RerankModels(ctx context.Context, p *Provider) []ModelInfo {
 	return c.auxModels(ctx, p, Rerank)
 }
 
-func (c *Catalog) auxModels(ctx context.Context, p *Provider, kind ModelKind) []ModelInfo {
-	c.EnsureFresh(ctx, p)
-	c.mu.RLock()
-	var entries []ModelInfo
-	if e := c.entries[p.ID]; e != nil {
-		entries = e.inventory
+func (c *Catalog) auxModels(_ context.Context, p *Provider, kind ModelKind) []ModelInfo {
+	snap, _ := c.snapshot(p.ID)
+	if snap == nil {
+		return nil
 	}
-	c.mu.RUnlock()
-	var out []ModelInfo
-	for _, m := range mergeModelInfoLists(entries, p.staticInventory()) {
-		if slices.Contains(m.Operations, kind) {
-			out = append(out, m)
-		}
-	}
-	return out
+	return slices.Clone(snap.aux[kind])
 }
 
 // IsRerankModel reports rerank models (rerank-2.5, jina-reranker-v2, nv-rerankqa, ...).
@@ -89,30 +80,29 @@ func IsRerankModel(modelID string) bool {
 }
 
 // MatchRerankModel resolves clientModel against p's rerank models (exact, then canonical).
-func (c *Catalog) MatchRerankModel(ctx context.Context, p *Provider, clientModel string) (upstreamID string, exact bool, ok bool) {
-	return matchAux(c.RerankModels(ctx, p), clientModel)
+func (c *Catalog) MatchRerankModel(_ context.Context, p *Provider, id string) (string, bool, bool) {
+	return c.matchAux(p, id, Rerank)
 }
 
-func matchAux(list []ModelInfo, clientModel string) (string, bool, bool) {
-	for _, m := range list {
-		if m.ID == clientModel {
-			return m.ID, true, true
-		}
-	}
-	canon := CanonicalModelID(clientModel)
-	if canon == "" {
+func (c *Catalog) matchAux(p *Provider, id string, kind ModelKind) (string, bool, bool) {
+	if p == nil || !p.Available() {
 		return "", false, false
 	}
-	if id, found := matchCanonicalInList(list, clientModel, canon); found {
-		return id, false, true
+	snap, _ := c.snapshot(p.ID)
+	if snap == nil {
+		return "", false, false
 	}
-	return "", false, false
+	index := snap.auxIndex[kind]
+	if exact, ok := index.exact[id]; ok {
+		return exact, true, true
+	}
+	match, ok := index.match(id)
+	return match, false, ok
 }
 
-// MatchEmbeddingModel resolves clientModel against p's embedding catalog using exact,
-// case-insensitive, then canonical (CanonicalModelID) matching.
-func (c *Catalog) MatchEmbeddingModel(ctx context.Context, p *Provider, clientModel string) (upstreamID string, exact bool, ok bool) {
-	return matchAux(c.EmbeddingModels(ctx, p), clientModel)
+// MatchEmbeddingModel resolves an embedding from the current snapshot.
+func (c *Catalog) MatchEmbeddingModel(_ context.Context, p *Provider, id string) (string, bool, bool) {
+	return c.matchAux(p, id, Embedding)
 }
 
 // SupportsRerank reports whether p has an OpenAI-style base URL for `/rerank`.

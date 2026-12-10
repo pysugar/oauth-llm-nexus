@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 )
@@ -34,124 +35,145 @@ type ModelInfo struct {
 	Status              string      `json:"status,omitempty"`
 }
 
-type catalogEntry struct {
-	models    []ModelInfo
-	inventory []ModelInfo
-	byID      map[string]ModelInfo
-	fetchedAt time.Time
-	lastErr   string
+type catalogSnapshot struct {
+	fetchedAt  time.Time
+	discovered []ModelInfo
+	inventory  []ModelInfo
+	models     []ModelInfo
+	byID       map[string]ModelInfo
+	route, inv modelIndex
+	aux        map[ModelKind][]ModelInfo
+	auxIndex   map[ModelKind]modelIndex
 }
 
-type staticCatalog struct {
-	provider *Provider
-	entries  []ModelInfo
+type modelIndex struct {
+	exact, fold, canon, canonFree map[string]string
 }
 
-// Catalog caches per-provider discovered model lists with configurable TTL.
+func indexModels(models []ModelInfo) modelIndex {
+	x := modelIndex{make(map[string]string), make(map[string]string), make(map[string]string), make(map[string]string)}
+	for _, m := range models {
+		if _, ok := x.exact[m.ID]; !ok {
+			x.exact[m.ID] = m.ID
+		}
+		key := foldModelID(m.ID)
+		if _, ok := x.fold[key]; !ok {
+			x.fold[key] = m.ID
+		}
+		canon := CanonicalModelID(m.ID)
+		index := x.canon
+		if strings.HasSuffix(strings.ToLower(m.ID), ":free") {
+			index = x.canonFree
+		}
+		if _, ok := index[canon]; !ok {
+			index[canon] = m.ID
+		}
+	}
+	return x
+}
+
+func foldModelID(id string) string {
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			lowest = min(lowest, next)
+		}
+		return lowest
+	}, id)
+}
+
+func (x modelIndex) match(id string) (string, bool) {
+	canon := CanonicalModelID(id)
+	if canon == "" {
+		return "", false
+	}
+	if m, ok := x.exact[id]; ok {
+		return m, true
+	}
+	if m, ok := x.fold[foldModelID(id)]; ok {
+		return m, true
+	}
+	if m, ok := x.canon[canon]; ok {
+		return m, true
+	}
+	m, ok := x.canonFree[canon]
+	return m, ok
+}
+
+func makeCatalogSnapshot(p *Provider, discovered []ModelInfo, fetched time.Time) *catalogSnapshot {
+	static := p.staticInventory()
+	inventory := mergeModelInfoLists(discovered, static)
+	models := mergeModelInfoLists(routingModels(p, discovered), routingModels(p, static))
+	s := &catalogSnapshot{fetchedAt: fetched, discovered: discovered, inventory: inventory, models: models,
+		route: indexModels(models), inv: indexModels(inventory), byID: make(map[string]ModelInfo, len(inventory)),
+		aux: make(map[ModelKind][]ModelInfo), auxIndex: make(map[ModelKind]modelIndex)}
+	for _, m := range inventory {
+		s.byID[m.ID] = m
+		for _, kind := range m.Operations {
+			if kind == Embedding || kind == Rerank {
+				s.aux[kind] = append(s.aux[kind], m)
+			}
+		}
+	}
+	for kind, entries := range s.aux {
+		s.auxIndex[kind] = indexModels(entries)
+	}
+	return s
+}
+
+// Catalog serves immutable, in-memory provider snapshots.
 type Catalog struct {
-	mu           sync.RWMutex
-	client       *http.Client
-	ttl          time.Duration
-	entries      map[string]*catalogEntry
-	staticModels map[string]staticCatalog
-	refreshLocks map[string]*sync.Mutex
+	mu         sync.RWMutex
+	client     *http.Client
+	ttl        time.Duration
+	now        func() time.Time
+	slots      map[string]*providerCatalog
+	configured bool
+	queue      chan struct{}
+	background context.Context
+	started    bool
+	onRefresh  func(RefreshEvent)
+	onWait     func(WaitEvent)
 }
 
-// NewCatalog creates a model catalog backed by httpClient with a 10-minute default TTL.
 func NewCatalog(client *http.Client) *Catalog {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Catalog{
-		client:       client,
-		ttl:          10 * time.Minute,
-		entries:      make(map[string]*catalogEntry),
-		staticModels: make(map[string]staticCatalog),
-		refreshLocks: make(map[string]*sync.Mutex),
-	}
+	return &Catalog{client: client, ttl: 10 * time.Minute, now: time.Now,
+		slots: make(map[string]*providerCatalog), queue: make(chan struct{}, 4), background: context.Background()}
 }
 
-func (c *Catalog) providerLock(providerID string) *sync.Mutex {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.refreshLocks == nil {
-		c.refreshLocks = make(map[string]*sync.Mutex)
-	}
-	l := c.refreshLocks[providerID]
-	if l == nil {
-		l = &sync.Mutex{}
-		c.refreshLocks[providerID] = l
-	}
-	return l
-}
-
-// SetStaticModels registers static fallback model lists declared in config.
-func (c *Catalog) SetStaticModels(providers []*Provider) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.staticModels = make(map[string]staticCatalog, len(providers))
-	for _, p := range providers {
-		if p != nil && len(p.StaticModels) > 0 {
-			c.staticModels[p.ID] = staticCatalog{p, p.staticInventory()}
-		}
-	}
-}
-
-// Snapshot returns cached + static models for providerID without triggering network IO.
-func (c *Catalog) Snapshot(providerID string) (models []ModelInfo, fetchedAt time.Time, lastErr string) {
+func (c *Catalog) snapshot(providerID string) (*catalogSnapshot, string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	ent := c.entries[providerID]
-	if ent != nil {
-		models = append(models, ent.models...)
-		fetchedAt = ent.fetchedAt
-		lastErr = ent.lastErr
+	if state := c.slots[providerID]; state != nil {
+		if state.snap != nil {
+			return state.snap, state.lastErr
+		}
+		return state.static, state.lastErr
 	}
-	return mergeModelInfoLists(models, c.staticInfoLocked(providerID)), fetchedAt, lastErr
+	return nil, ""
 }
 
-// EnsureFresh returns cached models for provider, refreshing synchronously if stale or uncached.
-func (c *Catalog) EnsureFresh(ctx context.Context, p *Provider) []ModelInfo {
-	if p == nil || !p.Available() {
-		return nil
+// Snapshot returns published routing models without performing upstream I/O.
+func (c *Catalog) Snapshot(providerID string) ([]ModelInfo, time.Time, string) {
+	snap, issue := c.snapshot(providerID)
+	if snap == nil {
+		return nil, time.Time{}, issue
 	}
-	c.mu.RLock()
-	ent := c.entries[p.ID]
-	fresh := ent != nil && time.Since(ent.fetchedAt) < c.ttl
-	c.mu.RUnlock()
-	if fresh {
-		models, _, _ := c.Snapshot(p.ID)
-		return models
-	}
-
-	// Singleflight guard per provider prevents thundering-herd `/models` refreshes on cold start.
-	plock := c.providerLock(p.ID)
-	plock.Lock()
-	defer plock.Unlock()
-
-	c.mu.RLock()
-	ent = c.entries[p.ID]
-	fresh = ent != nil && time.Since(ent.fetchedAt) < c.ttl
-	c.mu.RUnlock()
-	if fresh {
-		models, _, _ := c.Snapshot(p.ID)
-		return models
-	}
-	models, _ := c.Refresh(ctx, p)
-	return models
+	return slices.Clone(snap.models), snap.fetchedAt, issue
 }
 
-// Refresh forces a live upstream `/models` discovery request for provider p, rotating across keys on auth/rate errors.
+// Refresh is the synchronous administrative entry point. Canceling the waiter never cancels discovery.
 func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error) {
-	if p == nil {
-		return nil, nil
-	}
+	return c.RefreshNow(ctx, p, "admin")
+}
+
+func (c *Catalog) fetchInventory(ctx context.Context, p *Provider) ([]ModelInfo, error) {
 	urlStr, proto := p.ModelsListURL()
 	if urlStr == "" {
-		c.mu.RLock()
-		staticList := slices.Clone(c.staticInfoLocked(p.ID))
-		c.mu.RUnlock()
-		return staticList, nil
+		return nil, nil
 	}
 
 	maxKeys := 1
@@ -174,7 +196,7 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, urlStr, nil)
 		if err != nil {
 			cancel()
-			return c.recordError(p.ID, err), err
+			return nil, err
 		}
 		p.ApplyHeaders(req, proto, key)
 
@@ -182,14 +204,14 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 		if err != nil {
 			cancel()
 			err = p.SafeError(err)
-			return c.recordError(p.ID, err), err
+			return nil, err
 		}
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 		resp.Body.Close()
 		cancel()
 		if err != nil {
-			return c.recordError(p.ID, err), err
+			return nil, err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			ge := p.SafeError(parseHTTPStatusError(resp.StatusCode, body))
@@ -207,7 +229,7 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 					}
 				}
 			}
-			return c.recordError(p.ID, ge), ge
+			return nil, ge
 		}
 
 		if p.Keys != nil {
@@ -222,92 +244,39 @@ func (c *Catalog) Refresh(ctx context.Context, p *Provider) ([]ModelInfo, error)
 			inventory, err = parseInventory(p, proto, body)
 		}
 		if err != nil {
-			return c.recordError(p.ID, err), err
+			return nil, err
 		}
-		parsed := routingModels(p, inventory)
-		byID := make(map[string]ModelInfo, len(inventory))
-		for _, m := range inventory {
-			byID[m.ID] = m
-		}
-		c.mu.Lock()
-		c.entries[p.ID] = &catalogEntry{
-			models:    parsed,
-			inventory: inventory,
-			byID:      byID,
-			fetchedAt: time.Now(),
-		}
-		merged := mergeModelInfoLists(parsed, c.staticInfoLocked(p.ID))
-		c.mu.Unlock()
-		return merged, nil
+		return inventory, nil
 	}
 
-	return c.recordError(p.ID, lastErr), lastErr
+	return nil, lastErr
 }
 
-// HasExactModel reports whether p advertises modelID (case-exact, checked against cache or refreshed once).
-func (c *Catalog) HasExactModel(ctx context.Context, p *Provider, modelID string) bool {
+func (c *Catalog) HasExactModel(_ context.Context, p *Provider, id string) bool {
 	if p == nil || !p.Available() {
 		return false
 	}
-	models := c.EnsureFresh(ctx, p)
-	for _, m := range models {
-		if m.ID == modelID {
-			return true
-		}
+	snap, _ := c.snapshot(p.ID)
+	if snap == nil {
+		return false
 	}
-	return false
+	_, ok := snap.route.exact[id]
+	return ok
 }
 
-// MatchCanonicalModel returns the provider's native model ID whose CanonicalModelID equals
-// targetCanon (preferring exact/case-insensitive matches over suffixed variants).
-func (c *Catalog) MatchCanonicalModel(ctx context.Context, p *Provider, clientModel string) (upstreamID string, ok bool) {
+func (c *Catalog) MatchCanonicalModel(_ context.Context, p *Provider, id string) (string, bool) {
 	if p == nil || !p.Available() {
 		return "", false
 	}
-	targetCanon := CanonicalModelID(clientModel)
-	if targetCanon == "" {
-		return "", false
-	}
-	return matchCanonicalInList(c.EnsureFresh(ctx, p), clientModel, targetCanon)
+	return c.SnapshotCanonicalMatch(p.ID, id)
 }
 
-// SnapshotCanonicalMatch returns the native model ID matching targetCanon from cached models without I/O.
-func (c *Catalog) SnapshotCanonicalMatch(providerID, clientModel string) (upstreamID string, ok bool) {
-	targetCanon := CanonicalModelID(clientModel)
-	if targetCanon == "" {
+func (c *Catalog) SnapshotCanonicalMatch(id, model string) (string, bool) {
+	snap, _ := c.snapshot(id)
+	if snap == nil {
 		return "", false
 	}
-	models, _, _ := c.Snapshot(providerID)
-	return matchCanonicalInList(models, clientModel, targetCanon)
-}
-
-func matchCanonicalInList(models []ModelInfo, clientModel, targetCanon string) (string, bool) {
-	for _, m := range models {
-		if m.ID == clientModel {
-			return m.ID, true
-		}
-	}
-	for _, m := range models {
-		if strings.EqualFold(m.ID, clientModel) {
-			return m.ID, true
-		}
-	}
-	var freeCand string
-	for _, m := range models {
-		if CanonicalModelID(m.ID) == targetCanon {
-			if strings.HasSuffix(strings.ToLower(m.ID), ":free") {
-				if freeCand == "" {
-					freeCand = m.ID
-				}
-				continue
-			}
-			return m.ID, true
-		}
-	}
-	if freeCand != "" {
-		return freeCand, true
-	}
-	return "", false
+	return snap.route.match(model)
 }
 
 func shouldRotateCatalogKey(status int, body []byte) bool {
@@ -319,28 +288,6 @@ func shouldRotateCatalogKey(status int, body []byte) bool {
 		return strings.Contains(lower, "api_key_invalid") || strings.Contains(lower, "api key not valid")
 	}
 	return false
-}
-
-func (c *Catalog) recordError(providerID string, err error) []ModelInfo {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	ent, ok := c.entries[providerID]
-	if !ok {
-		ent = &catalogEntry{}
-		c.entries[providerID] = ent
-	}
-	ent.lastErr = err.Error()
-	// Avoid hot-looping failed refreshes on every incoming request; retry after 60s.
-	ent.fetchedAt = time.Now().Add(-(c.ttl - time.Minute))
-	return mergeModelInfoLists(ent.models, c.staticInfoLocked(providerID))
-}
-
-func (c *Catalog) staticInfoLocked(providerID string) []ModelInfo {
-	v, ok := c.staticModels[providerID]
-	if !ok {
-		return nil
-	}
-	return routingModels(v.provider, v.entries)
 }
 
 type openAIModelCatalogItem struct {

@@ -18,22 +18,28 @@ import (
 // callInfo collects what attempts learn about a call (served model, key, route, timing) so the
 // single recording point can write a complete usage record.
 type callInfo struct {
-	Kind          string
-	Proto         ir.Protocol
-	UpstreamModel string
-	KeyFP         string
-	Route         string
-	StreamErr     string
-	Session       string
-	TTFT          time.Duration
-	CacheWrite    int
+	Kind                   string
+	Proto                  ir.Protocol
+	UpstreamModel          string
+	KeyFP                  string
+	Route                  string
+	StreamErr              string
+	Session                string
+	TTFT                   time.Duration
+	CacheWrite             int
+	startedAt              time.Time
+	dispatched             bool
+	routeDuration          *time.Duration
+	routePath, routeResult string
+	catalogWait            time.Duration
+	catalogWaitReason      string
 }
 
 type callInfoKey struct{}
 
 func withCall(r *http.Request, kind string, proto ir.Protocol) (*http.Request, *callInfo) {
 	r = monitor.TraceRequest(r)
-	ci := &callInfo{Kind: kind, Proto: proto}
+	ci := &callInfo{Kind: kind, Proto: proto, startedAt: time.Now()}
 	return r.WithContext(context.WithValue(r.Context(), callInfoKey{}, ci)), ci
 }
 

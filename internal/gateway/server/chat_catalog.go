@@ -215,8 +215,9 @@ func (s *Server) HandleChatCatalog(w http.ResponseWriter, r *http.Request) {
 	today := time.Now().UTC().Format(time.DateOnly)
 	out := make([]chatModelPreview, 0)
 	listed := 0
-	for _, model := range s.collectModelsForCaller(ctx, false, nil) {
-		plan, routes, ge := s.classifyTextChat(ctx, model.ID, nil, today, view)
+	inventory, _, _ := s.collectModelsForCaller(ctx, false, nil, 5*time.Second)
+	for _, model := range inventory {
+		plan, routes, ge := s.classifyTextChat(ctx, model.ID, nil, today, view, router.Scope{DryRun: true})
 		if ge != nil {
 			continue
 		}

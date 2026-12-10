@@ -18,6 +18,8 @@ type prometheusMetrics struct {
 	attempts      *prometheus.CounterVec
 	upstreamPhase *prometheus.HistogramVec
 	cancellations *prometheus.CounterVec
+	routeDuration *prometheus.HistogramVec
+	dispatchDelay *prometheus.HistogramVec
 }
 
 func newPrometheusMetrics() *prometheusMetrics {
@@ -70,6 +72,9 @@ func (s *Server) recordPrometheus(r *http.Request, provider string, status int, 
 		provider = "unrouted"
 	}
 	code := strconv.Itoa(status)
+	if ci.routeDuration != nil {
+		s.exporter.routeDuration.WithLabelValues(ci.routePath, ci.routeResult).Observe(ci.routeDuration.Seconds())
+	}
 	s.exporter.requests.WithLabelValues(provider, protocol, code).Inc()
 	s.exporter.latency.WithLabelValues(provider, protocol, code).Observe(latency.Seconds())
 	for _, attempt := range monitor.UpstreamTimings(r, status) {

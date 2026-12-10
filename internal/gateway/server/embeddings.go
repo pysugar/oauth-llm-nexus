@@ -21,7 +21,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/redact"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
-	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
 // geminiEmbedBatchLimit caps requests per Gemini :batchEmbedContents call.
@@ -98,13 +97,16 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	// Client key allowlists apply before routing (model) and to the resolved plan (providers).
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
+	routeStart := time.Now()
+	scope := s.routingScope(r, caller)
 	ge := checkCallerModel(caller, req.Model)
 	if ge == nil {
-		plan, ge = resolveRequestPlan(r, req.Model, s.Router.ResolveEmbedding)
+		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveEmbeddingScoped)
 	}
 	if ge == nil {
 		ge = applyCallerPolicy(caller, plan)
 	}
+	noteRoute(r, routeStart, ge)
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)
 	}
@@ -157,7 +159,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) attemptEmbedding(r *http.Request, cand router.Candidate, req *embeddingRequest, rawBody []byte, forced bool) (embeddingResult, *ir.GatewayError) {
-	if ge := s.Registry.Catalog().CheckWorkersModel(r.Context(), cand.Provider, cand.UpstreamModel, provider.Embedding); ge != nil {
+	if ge := s.checkWorkersModel(r, cand, provider.Embedding); ge != nil {
 		return embeddingResult{}, ge
 	}
 	switch cand.Provider.EmbeddingProtocol() {
@@ -410,7 +412,7 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand router.Candidate, proto 
 			return nil, ir.NewError(500, "request_build_failed", err.Error())
 		}
 		p.ApplyHeaders(httpReq, proto, apiKey)
-		resp, err := monitor.DoUpstream(s.Registry.HTTPClient(), httpReq, p.ID)
+		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), httpReq, p.ID)
 		if err != nil {
 			cancel()
 			if errors.Is(r.Context().Err(), context.Canceled) {

@@ -22,7 +22,10 @@ type RequestLog struct {
 	InputTokens  int    `json:"input_tokens,omitempty"`
 	OutputTokens int    `json:"output_tokens,omitempty"`
 
-	UpstreamTimings []UpstreamTiming `gorm:"serializer:json;type:text" json:"upstream_timings,omitempty"`
+	UpstreamTimings   []UpstreamTiming `gorm:"serializer:json;type:text" json:"upstream_timings,omitempty"`
+	RouteMS           *int64           `json:"route_ms,omitempty"`
+	CatalogWaitMS     *int64           `json:"catalog_wait_ms,omitempty"`
+	CatalogWaitReason string           `json:"catalog_wait_reason,omitempty"`
 }
 
 // UpstreamTiming describes one upstream HTTP attempt. A nil measurement means the phase was not observed.

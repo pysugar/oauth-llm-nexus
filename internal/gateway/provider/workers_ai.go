@@ -147,22 +147,39 @@ func (c *Catalog) workersInventory(ctx context.Context, p *Provider, key string,
 
 // CheckWorkersModel also covers explicit provider headers and persisted routes, which can name uncataloged models.
 func (c *Catalog) CheckWorkersModel(ctx context.Context, p *Provider, id string, kind ModelKind) *ir.GatewayError {
+	return c.CheckWorkersModelScoped(ctx, p, id, kind, DefaultCatalogWait, nil)
+}
+
+// CheckWorkersModelScoped can share the server's discovery budget with routing.
+func (c *Catalog) CheckWorkersModelScoped(ctx context.Context, p *Provider, id string, kind ModelKind, wait time.Duration, onWait func(WaitEvent)) *ir.GatewayError {
 	if !p.IsWorkersAI() {
 		return nil
 	}
 	if workersHostedID.MatchString(id) {
-		c.EnsureFresh(ctx, p)
-		c.mu.RLock()
-		entry := c.entries[p.ID]
-		catalogReady := entry != nil && entry.lastErr == ""
-		eligible := catalogReady && slices.Contains(entry.byID[id].Operations, kind)
-		c.mu.RUnlock()
-		if !catalogReady {
-			return ir.NewError(503, "workers_ai_catalog_unavailable", "Cloudflare Workers AI eligibility could not be verified")
+		if c.State(p) == CatalogCold {
+			event := c.Await(ctx, []*Provider{p}, "cold", wait)
+			if onWait != nil && event.Reason != "" {
+				onWait(event)
+			}
+		} else {
+			c.RefreshStale(p)
 		}
-		if eligible {
-			return nil
-		}
+		return c.checkWorkersCatalog(p, id, kind)
+	}
+	return ir.NewError(400, "workers_ai_model_unavailable", "model is not in the Cloudflare-hosted free-plan catalog for this operation")
+}
+
+func (c *Catalog) checkWorkersCatalog(p *Provider, id string, kind ModelKind) *ir.GatewayError {
+	c.mu.RLock()
+	slot := c.slots[p.ID]
+	catalogReady := slot != nil && slot.attempted && slot.snap != nil && slot.lastErr == ""
+	eligible := catalogReady && slices.Contains(slot.snap.byID[id].Operations, kind)
+	c.mu.RUnlock()
+	if !catalogReady {
+		return ir.NewError(503, "workers_ai_catalog_unavailable", "Cloudflare Workers AI eligibility could not be verified")
+	}
+	if eligible {
+		return nil
 	}
 	return ir.NewError(400, "workers_ai_model_unavailable", "model is not in the Cloudflare-hosted free-plan catalog for this operation")
 }
