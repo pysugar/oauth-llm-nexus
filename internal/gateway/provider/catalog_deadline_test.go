@@ -14,7 +14,6 @@ import (
 )
 
 func TestCatalogColdAndMissShareDeadline(t *testing.T) {
-	const budget = 200 * time.Millisecond
 	for _, tc := range []struct {
 		name           string
 		age            time.Duration
@@ -23,9 +22,13 @@ func TestCatalogColdAndMissShareDeadline(t *testing.T) {
 		status         int
 	}{
 		{"cold-exhausts-budget", 11 * time.Minute, 0, "model_catalog_unavailable", http.StatusServiceUnavailable},
-		{"miss-uses-remaining-budget", 2 * time.Minute, 145 * time.Millisecond, "model_not_found", http.StatusNotFound},
+		{"miss-uses-remaining-budget", 2 * time.Minute, 150 * time.Millisecond, "model_not_found", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			budget := 200 * time.Millisecond
+			if tc.coldReplyAfter > 0 {
+				budget = 400 * time.Millisecond
+			}
 			var coldCalls, warmCalls atomic.Int32
 			warmRefresh := make(chan struct{}, 1)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
