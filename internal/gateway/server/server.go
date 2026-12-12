@@ -78,7 +78,7 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 		catalogWait: catalogWaitFromEnv(),
 	}
 	if reg != nil {
-		s.Compiler = routing.NewCompiler(reg)
+		s.Compiler = routing.NewCompiler(reg, database)
 	}
 	s.loadFamilyEfforts()
 	s.registerCatalogMetrics()

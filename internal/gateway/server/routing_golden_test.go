@@ -13,7 +13,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
+
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
@@ -107,7 +107,6 @@ func checkGolden(t *testing.T, path string, in routingInputs) {
 			t.Fatal(err)
 		}
 	}
-	db.RefreshModelRouteCache(g)
 	var ps []*provider.Provider
 	for _, v := range in.Providers {
 		p := &provider.Provider{ID: v.ID, Enabled: v.Available, NoKey: true, NoChat: v.NoChat, IncludeNonChat: v.IncludeNonChat, ModelAliases: v.Aliases, ModelCapabilities: map[string][]string{}}

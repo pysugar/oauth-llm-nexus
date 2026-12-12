@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
+
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
@@ -41,7 +41,6 @@ func TestWorkersAIRerankThroughAlias(t *testing.T) {
 	if err := gdb.Create(&models.ModelRoute{ClientModel: "pkm-rerank-cloudflare", TargetProvider: "cf-test", TargetModel: provider.WorkersReranker, IsActive: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	db.RefreshModelRouteCache(gdb)
 	srv := New(reg, gdb, nil)
 	good := `{"success":true,"result":{"response":[{"id":1,"score":0.98}],"meta":{"cost_metric_name_1":"input_tokens","cost_metric_value_1":36,"neurons":0.01017}}}`
 	reply := good

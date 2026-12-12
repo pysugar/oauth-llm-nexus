@@ -15,7 +15,6 @@ import (
 )
 
 func TestDiscoveryColdExactTakesPrecedenceOverCanonical(t *testing.T) {
-	newRouterTestDB(t)
 	var deniedCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -40,7 +39,7 @@ func TestDiscoveryColdExactTakesPrecedenceOverCanonical(t *testing.T) {
 	if _, err := reg.Catalog().Refresh(ctx, canonical); err != nil {
 		t.Fatal(err)
 	}
-	r := routing.Planner{Compiler: routing.NewCompiler(reg)}
+	r := routing.Planner{Compiler: routing.NewCompiler(reg, nil)}
 	plan, ge := r.Plan(ctx, routing.Request{Name: "shared", Wait: time.Second, AllowsProvider: func(id string) bool { return id != "denied" }})
 	if ge != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "exact" {
 		t.Fatalf("expected the cold provider's exact match, got %+v %v", plan, ge)
@@ -51,7 +50,6 @@ func TestDiscoveryColdExactTakesPrecedenceOverCanonical(t *testing.T) {
 }
 
 func TestProviderPrefixWaitsForColdVendorNamespace(t *testing.T) {
-	newRouterTestDB(t)
 	const model = "nvidia/nemotron-x"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -88,7 +86,7 @@ func TestProviderPrefixWaitsForColdVendorNamespace(t *testing.T) {
 	if _, err := reg.Catalog().Refresh(ctx, nvidia); err != nil {
 		t.Fatal(err)
 	}
-	r := (&routing.Planner{Compiler: routing.NewCompiler(reg)})
+	r := (&routing.Planner{Compiler: routing.NewCompiler(reg, nil)})
 	scope := routing.Request{Wait: time.Second, AllowsProvider: func(id string) bool { return id != "denied" }}
 	scope.Name = "nvidia/native-model"
 	plan, ge := r.Plan(ctx, scope)
@@ -120,7 +118,6 @@ func TestProviderPrefixWaitsForColdVendorNamespace(t *testing.T) {
 }
 
 func TestProviderHeaderOnlyWaitsForItsPrefixedCatalog(t *testing.T) {
-	newRouterTestDB(t)
 	for _, advertised := range []string{"x", "nvidia/x"} {
 		t.Run(advertised, func(t *testing.T) {
 			var nvidiaCalls, openRouterCalls atomic.Int32
@@ -142,7 +139,7 @@ func TestProviderHeaderOnlyWaitsForItsPrefixedCatalog(t *testing.T) {
 			reg := provider.NewRegistryWithProviders(client, nvidia, openRouter)
 			var waits []provider.WaitEvent
 			scope := routing.Request{Name: "nvidia/x", ProviderOverride: "nvidia", Wait: time.Second, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
-			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg)}).Plan(t.Context(), scope)
+			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg, nil)}).Plan(t.Context(), scope)
 			if ge != nil || plan == nil || !plan.Forced || len(plan.Candidates) != 1 {
 				t.Fatalf("expected a forced header plan, got %+v %v", plan, ge)
 			}

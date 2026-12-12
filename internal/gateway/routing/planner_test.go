@@ -19,7 +19,7 @@ func backend(id string, names ...string) *provider.Provider {
 func TestPlannerTiersAndErrors(t *testing.T) {
 	a, b := backend("a", "x"), backend("b", "openai/X")
 	a.Enabled = false
-	p := Planner{Compiler: NewCompiler(provider.NewRegistryWithProviders(nil, a, b))}
+	p := Planner{Compiler: NewCompiler(provider.NewRegistryWithProviders(nil, a, b), nil)}
 	for _, tc := range []struct {
 		r    Request
 		code string
@@ -56,7 +56,7 @@ func TestPlannerPrefixWait(t *testing.T) {
 	b.Endpoints.OpenAIChat = srv.URL
 	a.NoChat = true
 	a.StaticModels = []string{"embed-a"}
-	p := Planner{Compiler: NewCompiler(provider.NewRegistryWithProviders(srv.Client(), a, b))}
+	p := Planner{Compiler: NewCompiler(provider.NewRegistryWithProviders(srv.Client(), a, b), nil)}
 	r := Request{Name: "a/x", DryRun: true}
 	plan, ge := p.Plan(t.Context(), r)
 	if ge == nil || ge.HTTPStatus != 503 {

@@ -57,7 +57,6 @@ func setupEmbeddingServer(t *testing.T, capt *embedCapture) (*Server, *gorm.DB) 
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	db.RefreshModelRouteCache(gdb)
 
 	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		rec := httptest.NewRecorder()

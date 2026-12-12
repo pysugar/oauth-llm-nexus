@@ -77,7 +77,7 @@ func TestCatalogColdAndMissShareDeadline(t *testing.T) {
 			var waits []provider.WaitEvent
 			scope := routing.Request{Name: "absent-from-both-catalogs", Wait: budget, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
 			started := time.Now()
-			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg)}).Plan(ctx, scope)
+			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg, nil)}).Plan(ctx, scope)
 			if elapsed := time.Since(started); elapsed >= budget+100*time.Millisecond {
 				t.Fatalf("cold and miss exceeded the single deadline: %v", elapsed)
 			}

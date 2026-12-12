@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
+
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
@@ -33,7 +33,6 @@ func TestThinksByDefault(t *testing.T) {
 func TestSmallReplyLimitGetsThinkingRoom(t *testing.T) {
 	gdb, _ := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var mu sync.Mutex
 	var bodies []map[string]any

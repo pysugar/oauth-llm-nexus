@@ -93,7 +93,6 @@ func setupResponsesServer(t *testing.T, m *respMock) *Server {
 		t.Fatal(err)
 	}
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 	mk := func(id string, stateful bool) *provider.Provider {
 		base := "http://" + id + ".test/v1"
 		return &provider.Provider{

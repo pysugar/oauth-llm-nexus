@@ -56,7 +56,6 @@ func setupStreamServer(t *testing.T, a, b streamScript, mutate func(pa, pb *prov
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	db.RefreshModelRouteCache(gdb)
 	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		script := a
 		if req.URL.Host == "b.test" {

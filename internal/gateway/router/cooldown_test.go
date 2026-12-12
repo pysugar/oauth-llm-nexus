@@ -30,7 +30,7 @@ func TestCooldownRecoveryProbeAndExclusions(t *testing.T) {
 		Native: []ir.Protocol{ir.ProtoOpenAIChat}, Prefer: ir.ProtoOpenAIChat,
 		Keys: provider.NewKeyRing(false, "k1"),
 	}
-	r := routing.Planner{Compiler: routing.NewCompiler(provider.NewRegistryWithProviders(client, p1)), Dependencies: routing.Dependencies{Cooldown: cd}}
+	r := routing.Planner{Compiler: routing.NewCompiler(provider.NewRegistryWithProviders(client, p1), gdb), Dependencies: routing.Dependencies{Cooldown: cd}}
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "p1", TargetModel: "m", Priority: 0, IsActive: true})
 
 	// 1. Transient 502/429 outage -> immediately blocked with 503, probe denied before 15s.

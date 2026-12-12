@@ -20,14 +20,6 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-var (
-	orderedRoutesCache  = make(map[string][]models.ModelRoute)
-	modelPolicyCache    = make(map[string]string)
-	modelRouteCacheLock sync.RWMutex
-	routeVersion        uint64
-	routeHooks          = make(map[*func()]struct{})
-)
-
 // InitDB initializes the SQLite database connection and runs migrations.
 func InitDB(dbPath string) (*gorm.DB, error) {
 	gormLogLevel := logger.Warn
@@ -182,8 +174,6 @@ func ensureModelRoutes(db *gorm.DB) {
 	db.Model(&models.ModelRoute{}).Count(&count)
 
 	if count > 0 {
-		// Already has data, just load cache
-		loadModelRouteCache(db)
 		return
 	}
 
@@ -214,14 +204,12 @@ func ensureModelRoutes(db *gorm.DB) {
 	}
 
 	if data == nil {
-		loadModelRouteCache(db)
 		return
 	}
 
 	var config YAMLConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		log.Printf("❌ Failed to parse model_routes.yaml: %v", err)
-		loadModelRouteCache(db)
 		return
 	}
 
@@ -240,58 +228,50 @@ func ensureModelRoutes(db *gorm.DB) {
 		})
 	}
 
-	loadModelRouteCache(db)
 }
 
-// RefreshModelRouteCache reloads active routes and model policies into memory.
-func RefreshModelRouteCache(db *gorm.DB) {
-	loadModelRouteCache(db)
+// LoadRoutingConfig reads bindings and policies from the same transaction.
+func LoadRoutingConfig(tx *gorm.DB) (map[string]ModelRouting, error) {
+	var rows []models.ModelRoute
+	if err := tx.Where("is_active = ?", true).Order("priority asc, id asc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]ModelRouting, len(rows))
+	for _, row := range rows {
+		row.TargetProvider = NormalizeProvider(row.TargetProvider)
+		cfg := out[row.ClientModel]
+		cfg.Strategy = models.StrategyFailover
+		cfg.Candidates = append(cfg.Candidates, row)
+		out[row.ClientModel] = cfg
+	}
+	var policies []models.ModelPolicy
+	if err := tx.Find(&policies).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range policies {
+		cfg := out[row.ClientModel]
+		cfg.Strategy = normalizePolicyStrategy(row.Strategy)
+		out[row.ClientModel] = cfg
+	}
+	return out, nil
 }
 
-func loadModelRouteCache(db *gorm.DB) {
-	modelRouteCacheLock.Lock()
-	var hooks []func()
-	defer func() {
-		modelRouteCacheLock.Unlock()
-		for _, hook := range hooks {
-			hook()
-		}
-	}()
-	var routes []models.ModelRoute
-	policies := make(map[string]string)
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("is_active = ?", true).Order("priority asc, id asc").Find(&routes).Error; err != nil {
-			return err
-		}
-		if !tx.Migrator().HasTable(&models.ModelPolicy{}) {
-			return nil
-		}
-		var policyRows []models.ModelPolicy
-		if err := tx.Find(&policyRows).Error; err != nil {
-			return err
-		}
-		for _, p := range policyRows {
-			policies[p.ClientModel] = normalizePolicyStrategy(p.Strategy)
-		}
-		return nil
-	}); err != nil {
-		log.Printf("Cannot reload model routes: %v", err)
-		return
-	}
+// The plugin belongs to one GORM configuration, including its WithContext sessions.
+type routingObserver struct{ publish func() }
 
-	routeVersion++
-	for hook := range routeHooks {
-		hooks = append(hooks, *hook)
-	}
-	orderedRoutesCache = make(map[string][]models.ModelRoute)
-	modelPolicyCache = policies
+func (routingObserver) Name() string              { return "nexus:routing" }
+func (routingObserver) Initialize(*gorm.DB) error { return nil }
 
-	for _, r := range routes {
-		r.TargetProvider = NormalizeProvider(r.TargetProvider)
-		orderedRoutesCache[r.ClientModel] = append(orderedRoutesCache[r.ClientModel], r)
-		log.Printf("  - %s -> %s (%s, priority=%d)", r.ClientModel, r.TargetModel, r.TargetProvider, r.Priority)
+// ObserveRouting binds the compiler before the gateway accepts requests.
+func ObserveRouting(database *gorm.DB, publish func()) {
+	observer := routingObserver{publish}
+	database.Config.Plugins[observer.Name()] = observer
+}
+
+func notifyRoutesChanged(database *gorm.DB) {
+	if observer, ok := database.Config.Plugins[(routingObserver{}).Name()].(routingObserver); ok {
+		observer.publish()
 	}
-	log.Printf("📋 Loaded %d model routes into cache", len(routes))
 }
 
 func normalizePolicyStrategy(s string) string {
@@ -301,24 +281,6 @@ func normalizePolicyStrategy(s string) string {
 	return models.StrategyFailover
 }
 
-// GetModelRoute returns the first active target for a client model and provider.
-func GetModelRoute(clientModel, targetProvider string) string {
-	return GetProviderModelRoute(clientModel, targetProvider).TargetModel
-}
-
-// GetProviderModelRoute returns the first active binding for a client model and provider.
-func GetProviderModelRoute(clientModel, targetProvider string) models.ModelRoute {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	targetProvider = NormalizeProvider(targetProvider)
-	for _, route := range orderedRoutesCache[clientModel] {
-		if route.TargetProvider == targetProvider {
-			return route
-		}
-	}
-	return models.ModelRoute{}
-}
-
 // GetAllModelRoutes returns all routes from database ordered by client_model and priority.
 func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
 	var routes []models.ModelRoute
@@ -326,66 +288,9 @@ func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
 	return routes
 }
 
-// GetModelCandidates returns ordered active candidate routes for clientModel.
-func GetModelCandidates(clientModel string) []models.ModelRoute {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return slices.Clone(orderedRoutesCache[clientModel])
-}
-
 type ModelRouting struct {
 	Candidates []models.ModelRoute
 	Strategy   string
-}
-
-// GetModelRouting returns the candidates and policy from the same cache snapshot.
-func GetModelRouting(clientModel string) ModelRouting {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return modelRoutingLocked(clientModel)
-}
-
-// GetAllModelRouting returns snapshots for all aliases with active candidates or policies.
-func GetAllModelRouting() map[string]ModelRouting {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return allRoutingLocked()
-}
-
-func ObserveRouting(hook func()) func() {
-	modelRouteCacheLock.Lock()
-	routeHooks[&hook] = struct{}{}
-	modelRouteCacheLock.Unlock()
-	return func() { modelRouteCacheLock.Lock(); delete(routeHooks, &hook); modelRouteCacheLock.Unlock() }
-}
-
-func RoutingVersion() uint64 {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return routeVersion
-}
-
-func RoutingSnapshot() (map[string]ModelRouting, uint64) {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return allRoutingLocked(), routeVersion
-}
-
-func allRoutingLocked() map[string]ModelRouting {
-	out := make(map[string]ModelRouting, len(orderedRoutesCache)+len(modelPolicyCache))
-	for model := range orderedRoutesCache {
-		out[model] = modelRoutingLocked(model)
-	}
-	for model, strategy := range modelPolicyCache {
-		if _, exists := out[model]; !exists {
-			out[model] = ModelRouting{Strategy: strategy}
-		}
-	}
-	return out
-}
-
-func modelRoutingLocked(clientModel string) ModelRouting {
-	return ModelRouting{Candidates: slices.Clone(orderedRoutesCache[clientModel]), Strategy: modelPolicyLocked(clientModel)}
 }
 
 // SelectModelProvider promotes the selected provider/model pair, creating it if necessary.
@@ -455,41 +360,16 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, 
 	if err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
-// GetModelPolicy returns the routing strategy ("failover" or "pinned") for clientModel.
-func GetModelPolicy(clientModel string) string {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	return modelPolicyLocked(clientModel)
-}
-
-func modelPolicyLocked(clientModel string) string {
-	if s, ok := modelPolicyCache[clientModel]; ok && s != "" {
-		return s
-	}
-	return models.StrategyFailover
-}
-
-// GetAllModelPolicies returns all configured per-model strategies.
-func GetAllModelPolicies() map[string]string {
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-	out := make(map[string]string, len(modelPolicyCache))
-	for k, v := range modelPolicyCache {
-		out[k] = v
-	}
-	return out
-}
-
-// SetModelPolicy persists the routing strategy for clientModel and updates the cache.
+// SetModelPolicy persists the routing strategy for clientModel and publishes the change.
 func SetModelPolicy(db *gorm.DB, clientModel, strategy string) error {
 	if err := saveModelPolicy(db, clientModel, strategy); err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
@@ -529,22 +409,22 @@ func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.Mod
 		return nil
 	})
 	if err == nil {
-		loadModelRouteCache(db)
+		notifyRoutesChanged(db)
 	}
 	return err
 }
 
-// CreateModelRoute creates a new route and refreshes cache
+// CreateModelRoute creates a new route and publishes the change
 func CreateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 	route.TargetProvider = NormalizeProvider(route.TargetProvider)
 	if err := db.Create(route).Error; err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
-// UpdateModelRoute updates a route and refreshes cache
+// UpdateModelRoute updates a route and publishes the change
 func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 	route.TargetProvider = NormalizeProvider(route.TargetProvider)
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -562,7 +442,7 @@ func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 	}); err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
@@ -578,16 +458,16 @@ func SetModelRouteReasoning(db *gorm.DB, route models.ModelRoute, effort string)
 	if result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
-// DeleteModelRoute deletes a route and refreshes cache
+// DeleteModelRoute deletes a route and publishes the change
 func DeleteModelRoute(db *gorm.DB, id uint) error {
 	if err := db.Delete(&models.ModelRoute{}, id).Error; err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
@@ -642,7 +522,7 @@ func ReorderModelRoutes(db *gorm.DB, clientModel string, ids []uint) error {
 	if err != nil {
 		return err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return nil
 }
 
@@ -668,7 +548,7 @@ func DeleteModelAlias(db *gorm.DB, clientModel string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	loadModelRouteCache(db)
+	notifyRoutesChanged(db)
 	return removed, nil
 }
 
@@ -697,7 +577,7 @@ func DeleteRoutesWithoutProvider(db *gorm.DB, registered func(providerID string)
 		return nil, err
 	}
 	if len(stale) > 0 {
-		loadModelRouteCache(db)
+		notifyRoutesChanged(db)
 	}
 	return stale, nil
 }
@@ -708,5 +588,6 @@ func ResetModelRoutes(db *gorm.DB) error {
 		return err
 	}
 	ensureModelRoutes(db)
+	notifyRoutesChanged(db)
 	return nil
 }

@@ -31,7 +31,6 @@ func TestWebSearchRoutingPromotionAndStreaming(t *testing.T) {
 	sqlDB, _ := gdb.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var mu sync.Mutex
 	var captured []struct {
@@ -247,7 +246,6 @@ func TestMultiRelayAndNativeFirstWebSearchRouting(t *testing.T) {
 	sqlDB, _ := gdb.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var mu sync.Mutex
 	var calls []struct {
@@ -447,7 +445,6 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	sqlDB, _ := gdb.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var mu sync.Mutex
 	var seenCalls []struct {

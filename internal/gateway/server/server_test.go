@@ -47,7 +47,6 @@ func setupTestServer(t *testing.T, behavior *mockUpstreamBehavior) (*Server, *go
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	db.RefreshModelRouteCache(gdb)
 
 	client := &http.Client{
 		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
@@ -323,7 +322,6 @@ func TestV2StreamFirstNonSSEErrorCancelAndGeminiCountTokens(t *testing.T) {
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	db.RefreshModelRouteCache(gdb)
 
 	var sawStreamTrue atomic.Bool
 	client := &http.Client{
@@ -575,7 +573,6 @@ func TestOpenAIChatPassthroughAppliesMaxCompletionTokensQuirk(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	oai := &provider.Provider{
 		ID:        "openai",
@@ -605,7 +602,6 @@ func TestP0FeaturesEndToEnd(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var seenTurn2Msgs []map[string]any
 	var seenReasoningTemp bool
@@ -784,7 +780,6 @@ func TestGeminiRelayMatrixAndFailoverSync(t *testing.T) {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	_ = gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{})
-	db.RefreshModelRouteCache(gdb)
 
 	var seenGemKeys []string
 	var countTokensRawQuery string

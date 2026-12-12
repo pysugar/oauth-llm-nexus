@@ -2,6 +2,10 @@ package routing
 
 import (
 	"context"
+	"fmt"
+	"log"
+
+	"gorm.io/gorm"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +65,7 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 
 func (t *Table) Names() []string { return slices.Clone(t.listed) }
 
-// compile consumes a private routing cache copy ordered by priority and row ID.
+// compile consumes an immutable routing configuration ordered by priority and row ID.
 func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, stamp InputStamp) *Table {
 	t := &Table{BuiltAt: time.Now(), stamp: stamp, providers: views, byID: make(map[string]provider.RoutingView), routes: routes, names: make(map[string]*Entry)}
 	t.stamp.Generations = make(map[string]uint64, len(views))
@@ -113,20 +117,24 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 }
 
 type Compiler struct {
-	reg     *provider.Registry
-	mu      sync.Mutex
-	current atomic.Pointer[Table]
+	database *gorm.DB
+	reg      *provider.Registry
+	mu       sync.Mutex
+	current  atomic.Pointer[Table]
 }
 
-func NewCompiler(reg *provider.Registry) *Compiler {
-	c := &Compiler{reg: reg}
+func NewCompiler(reg *provider.Registry, database *gorm.DB) *Compiler {
+	c := &Compiler{reg: reg, database: database}
+	if database != nil {
+		db.ObserveRouting(database, c.Rebuild)
+	}
 	c.Rebuild()
 	return c
 }
 
 func (c *Compiler) Load() *Table { return c.current.Load() }
 func (c *Compiler) Current(t *Table) bool {
-	return t != nil && t.stamp.Routes == db.RoutingVersion() && t.stamp.Catalog == c.reg.Catalog().Generation()
+	return t != nil && t == c.Load() && t.stamp.Catalog == c.reg.Catalog().Generation()
 }
 
 // Latest also covers a publication during the background coalescing window.
@@ -138,7 +146,8 @@ func (c *Compiler) Latest() *Table {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.Current(c.Load()) {
-		c.rebuildLocked()
+		old := c.Load()
+		c.publishLocked(old.routes, old.stamp.Routes)
 	}
 	return c.Load()
 }
@@ -146,10 +155,29 @@ func (c *Compiler) Latest() *Table {
 func (c *Compiler) Rebuild() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.rebuildLocked()
+	var routes map[string]db.ModelRouting
+	if c.database != nil {
+		err := c.database.Transaction(func(tx *gorm.DB) error {
+			var err error
+			routes, err = db.LoadRoutingConfig(tx)
+			return err
+		})
+		if err != nil {
+			if c.Load() == nil {
+				panic(fmt.Errorf("load initial routing configuration: %w", err))
+			}
+			log.Printf("Cannot reload model routes: %v", err)
+			return
+		}
+	}
+	rv := uint64(1)
+	if old := c.Load(); old != nil {
+		rv += old.stamp.Routes
+	}
+	c.publishLocked(routes, rv)
 }
-func (c *Compiler) rebuildLocked() {
-	routes, rv := db.RoutingSnapshot()
+
+func (c *Compiler) publishLocked(routes map[string]db.ModelRouting, rv uint64) {
 	views, gen := c.reg.RoutingViews()
 	t := compile(views, routes, InputStamp{Routes: rv, Catalog: gen})
 	t.Version = 1
@@ -170,10 +198,9 @@ func (c *Compiler) Start(ctx context.Context) {
 		default:
 		}
 	})
-	unsubscribe := db.ObserveRouting(c.Rebuild)
-	c.Rebuild()
+	c.Latest()
 	go func() {
-		defer unsubscribe()
+
 		defer cat.SetPublishSignal(nil)
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
@@ -184,9 +211,7 @@ func (c *Compiler) Start(ctx context.Context) {
 			case <-ticker.C:
 				select {
 				case <-dirty:
-					if !c.Current(c.Load()) {
-						c.Rebuild()
-					}
+					c.Latest()
 				default:
 				}
 			}
@@ -197,6 +222,9 @@ func (c *Compiler) Start(ctx context.Context) {
 // Bindings returns saved members in priority order, including disabled and stale entries.
 func (t *Table) Bindings(name string) db.ModelRouting {
 	cfg := t.routes[name]
+	if cfg.Strategy == "" {
+		cfg.Strategy = models.StrategyFailover
+	}
 	cfg.Candidates = slices.Clone(cfg.Candidates)
 	return cfg
 }

@@ -22,10 +22,7 @@ func (q *query) await(ps []*provider.Provider, reason string) {
 	if event.Reason != "" && q.OnWait != nil {
 		q.OnWait(event)
 	}
-	if !q.Compiler.Current(q.Compiler.Load()) {
-		q.Compiler.Rebuild()
-	}
-	q.table = q.Compiler.Load()
+	q.table = q.Compiler.Latest()
 }
 
 func (q *query) eligible(kind provider.ModelKind) (cold, warm []*provider.Provider) {

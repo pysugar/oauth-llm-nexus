@@ -131,7 +131,11 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.Migrator().HasTable(&models.Account{}) || len(db.GetModelCandidates("retired-seed")) > 0 || len(db.GetModelCandidates("seeded")) != 1 {
+	cfg, err := db.LoadRoutingConfig(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Migrator().HasTable(&models.Account{}) || len(cfg["retired-seed"].Candidates) > 0 || len(cfg["seeded"].Candidates) != 1 {
 		t.Fatal("fresh installation seeded an account table or incorrect bindings")
 	}
 
@@ -222,7 +226,7 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"google","strategy":"pinned"}`, "", 404)
 	call("POST", "/api/gateway/models/mixed/failover", `{"providers":["gemini","codex"],"strategy":"pinned"}`, "", 404)
 	call("POST", "/api/gateway/models/orphan/failover", `{"providers":["gemini"],"strategy":"pinned"}`, "", 422)
-	if db.GetModelPolicy("mixed") != models.StrategyFailover || db.GetModelPolicy("orphan") != models.StrategyFailover {
+	if gw.Compiler.Latest().Bindings("mixed").Strategy != models.StrategyFailover || gw.Compiler.Latest().Bindings("orphan").Strategy != models.StrategyFailover {
 		t.Fatal("rejected selection changed routing policy")
 	}
 
@@ -262,7 +266,7 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	call("POST", "/v1/chat/completions", `{"model":"mixed","messages":[{"role":"user","content":"hello"}]}`, "", 503)
 	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"gemini","strategy":"pinned","target_model":"sample"}`, "", 200)
 	checkLists(true)
-	if rows := db.GetModelCandidates("mixed"); len(rows) != 2 || rows[0].TargetProvider != "gemini" || rows[1].TargetProvider != "codex" {
+	if rows := gw.Compiler.Latest().Bindings("mixed").Candidates; len(rows) != 2 || rows[0].TargetProvider != "gemini" || rows[1].TargetProvider != "codex" {
 		t.Fatalf("unexpected persisted bindings: %+v", rows)
 	}
 	call("POST", "/v1beta/models/sample:countTokens", "{}", "", 200)

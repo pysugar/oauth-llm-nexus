@@ -29,7 +29,6 @@ func TestRotateStrategyAndCacheAffinity(t *testing.T) {
 	if err := db.SetModelPolicy(srv.DB, "m", "rotate"); err != nil {
 		t.Fatal(err)
 	}
-	db.RefreshModelRouteCache(srv.DB)
 	var got []string
 	for i := 0; i < 4; i++ {
 		got = append(got, sessionCall(srv, "", plainBody).Header().Get("X-Nexus-Provider"))
@@ -40,7 +39,6 @@ func TestRotateStrategyAndCacheAffinity(t *testing.T) {
 
 	// A conversation whose last answer from b left a warm cache sticks to b on the next turn.
 	_ = db.SetModelPolicy(srv.DB, "m", "failover")
-	db.RefreshModelRouteCache(srv.DB)
 	srv.observeRouting("conv-1", "m", "b", ir.Usage{CacheReadTokens: 4000})
 	if p := sessionCall(srv, "conv-1", plainBody).Header().Get("X-Nexus-Provider"); p != "b" {
 		t.Fatalf("expected cache affinity to b, got %q", p)

@@ -35,7 +35,7 @@ func TestCompileOrigins(t *testing.T) {
 func TestCompilerPublication(t *testing.T) {
 	p := &provider.Provider{ID: "a", StaticModels: []string{"embed-text"}}
 	reg := provider.NewRegistryWithProviders(nil, p)
-	c := NewCompiler(reg)
+	c := NewCompiler(reg, nil)
 	c.Start(t.Context())
 	before := c.Load()
 	yes := true
@@ -53,7 +53,7 @@ func TestCompilerPublication(t *testing.T) {
 
 func TestRouteWriteRebuildsSynchronously(t *testing.T) {
 	database := routeDB(t)
-	c := NewCompiler(provider.NewRegistryWithProviders(nil))
+	c := NewCompiler(provider.NewRegistryWithProviders(nil), database)
 	c.Start(t.Context())
 	before := c.Load()
 	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "manual", TargetProvider: "gone", TargetModel: "x", IsActive: true}); err != nil {
@@ -62,7 +62,13 @@ func TestRouteWriteRebuildsSynchronously(t *testing.T) {
 	if !c.Current(c.Load()) || c.Load().names["manual"] == nil || before.names["manual"] != nil {
 		t.Fatal("route write returned with stale table")
 	}
-	db.RefreshModelRouteCache(routeDB(t))
+	other := NewCompiler(provider.NewRegistryWithProviders(nil), routeDB(t))
+	if err := db.SetModelPolicy(database.WithContext(t.Context()), "manual", models.StrategyPinned); err != nil {
+		t.Fatal(err)
+	}
+	if other.Load().names["manual"] != nil || c.Load().names["manual"].Strategy != models.StrategyPinned {
+		t.Fatal("database routing isolation failed")
+	}
 }
 
 func benchmarkCompiler(b *testing.B) *Compiler {
@@ -82,8 +88,7 @@ func benchmarkCompiler(b *testing.B) *Compiler {
 	if err := database.Create(&rows).Error; err != nil {
 		b.Fatal(err)
 	}
-	db.RefreshModelRouteCache(database)
-	return NewCompiler(provider.NewRegistryWithProviders(nil, ps...))
+	return NewCompiler(provider.NewRegistryWithProviders(nil, ps...), database)
 }
 
 func BenchmarkRebuild(b *testing.B) {
@@ -100,7 +105,7 @@ func routeDB(b testing.TB) *gorm.DB {
 	}
 	sql, _ := database.DB()
 	b.Cleanup(func() { sql.Close() })
-	if err = database.AutoMigrate(&models.ModelRoute{}); err != nil {
+	if err = database.AutoMigrate(&models.ModelRoute{}, &models.ModelPolicy{}); err != nil {
 		b.Fatal(err)
 	}
 	return database

@@ -92,7 +92,6 @@ func newRouterTestDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	db.RefreshModelRouteCache(gdb)
 	return gdb
 }
 
@@ -100,7 +99,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
 	cd := NewCooldown()
-	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: cd}}
+	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: cd}}
 
 	// Explicit <provider>/<model> prefix handles nested slashes like openrouter/anthropic/claude.
 	plan, ge := r.Plan(t.Context(), routing.Request{Name: "openrouter/anthropic/claude-sonnet-4.5", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
@@ -293,9 +292,9 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 	}
 
 	// Verify bare canonical ID "gemma-4-31b-it" fans out to BOTH nvidia and amd with native IDs.
-	newRouterTestDB(t)
+	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
-	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
+	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
 	plan, ge := r.Plan(t.Context(), routing.Request{Name: "gemma-4-31b-it", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("canonical resolve failed: %v", ge)
@@ -310,7 +309,7 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 func TestPinnedUnavailablePrimary(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
-	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
+	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
 	for i, id := range []string{"openrouter", "amd"} {
 		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "shared-model", TargetProvider: id, TargetModel: "shared-model", Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
@@ -342,7 +341,7 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
 	cd := NewCooldown()
-	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: cd}}
+	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: cd}}
 
 	for i, prov := range []string{"deepseek", "amd", "openrouter"} {
 		_ = db.CreateModelRoute(gdb, &models.ModelRoute{

@@ -60,7 +60,6 @@ func setupMaskServer(t *testing.T, up *upstreamCapture, mutate func(*provider.Pr
 	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	db.RefreshModelRouteCache(gdb)
 	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
 		raw, _ := io.ReadAll(req.Body)
 		up.mu.Lock()
