@@ -305,6 +305,7 @@ brew services restart oauth-llm-nexus
 | `GET /api/gateway/providers` | 内部 | 列出聚合网关后端、每把 Key 健康状态、冷却、实时统计及缓存模型 |
 | `PATCH /api/gateway/providers/{id}` | 内部 | 热更新后端开关（`enabled`/`free_only`/`include_non_chat`/`prefer`/`key_strategy`）与密钥池 |
 | `POST /api/gateway/providers/{id}/refresh` | 内部 | 刷新指定后端的线上模型目录 |
+| `GET /api/gateway/routing/inputs` | 内部 | 导出路由输入（后端顺序、目录模型 ID 与类型、绑定、策略），不含 Key、URL 和请求头，用于路由等价测试 |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | 内部 | 查询或重置常驻多维度请求 / 延迟 / Token 统计 |
 | `GET /api/gateway/models` | 内部 | 列出统一模型、当前主后端与 `failover`/`pinned` 策略 |
 | `GET /api/gateway/models/matrix` | 内部 | 按归一化模型 ID 聚合列出所有支持的后端矩阵 |

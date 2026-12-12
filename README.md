@@ -305,6 +305,7 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /api/gateway/providers` | Internal | List gateway backends, per-key statuses, cooldowns, live stats, and models |
 | `PATCH /api/gateway/providers/{id}` | Internal | Update runtime flags (`enabled`, `free_only`, `include_non_chat`, `prefer`, `key_strategy`), add/remove keys |
 | `POST /api/gateway/providers/{id}/refresh` | Internal | Refresh cached upstream model catalog for a backend |
+| `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset always-on per-provider / per-model usage & latency counters |
 | `GET /api/gateway/models` | Internal | List unified models with active backend & `failover`/`pinned` policy |
 | `GET /api/gateway/models/matrix` | Internal | List supporting backends grouped by canonical model ID |
