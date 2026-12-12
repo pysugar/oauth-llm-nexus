@@ -170,6 +170,10 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 		routingError(w, 400, "invalid name")
 		return
 	}
+	if s.DB == nil {
+		routingError(w, 503, "routing database unavailable")
+		return
+	}
 	database := s.DB.WithContext(r.Context())
 	if r.Method != http.MethodGet {
 		match := r.Header.Get("If-Match")
@@ -194,6 +198,8 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		s.routingDocs.Lock()
+		defer s.routingDocs.Unlock()
 		err := db.ReplaceRoutingName(database, name, match[1:17], cfg)
 		if errors.Is(err, db.ErrRoutingRevision) {
 			routingError(w, 412, err.Error())
@@ -207,6 +213,9 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(204)
 			return
 		}
+	} else {
+		s.routingDocs.RLock()
+		defer s.routingDocs.RUnlock()
 	}
 	var rev string
 	err := database.Transaction(func(tx *gorm.DB) error {

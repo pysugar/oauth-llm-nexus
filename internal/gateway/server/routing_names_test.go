@@ -116,3 +116,23 @@ func TestRoutingNameValidation(t *testing.T) {
 	nameCall(t, h, "PUT", "/new", etag, `{"strategy":"rotate","unexpected":1}`, 400)
 	nameCall(t, h, "GET", "/new", "", "", 404)
 }
+
+func TestRoutingNameConcurrentIfMatch(t *testing.T) {
+	s, _ := setupTestServer(t, &mockUpstreamBehavior{})
+	h := nameRouter(s)
+	tag := nameCall(t, h, "GET", "/concurrent", "", "", 404).Header().Get("ETag")
+	results := make(chan int, 2)
+	for _, strategy := range []string{"rotate", "pinned"} {
+		go func() {
+			req := httptest.NewRequest("PUT", "/routing/names/concurrent", strings.NewReader(fmt.Sprintf(`{"strategy":%q}`, strategy)))
+			req.Header.Set("If-Match", tag)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			results <- w.Code
+		}()
+	}
+	a, b := <-results, <-results
+	if min(a, b) != 200 || max(a, b) != 412 {
+		t.Fatal(a, b)
+	}
+}

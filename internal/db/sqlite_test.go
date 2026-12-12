@@ -99,6 +99,11 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	for _, stmt := range []string{"ALTER TABLE model_routes DROP COLUMN role", "ALTER TABLE model_policies DROP COLUMN discovery"} {
+		if err := legacy.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	database, err := InitDB(path)
 	if err != nil {
 		t.Fatal(err)
@@ -107,12 +112,12 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 		t.Fatal("legacy provider-only unique index is still present")
 	}
 	routing := testRouting(t, database, client)
-	if routing.Strategy != models.StrategyPinned || len(routing.Members) != 2 {
+	if routing.Discovery != nil || routing.Strategy != models.StrategyPinned || len(routing.Members) != 2 {
 		t.Fatalf("migration changed the existing bindings or strategy: %+v", routing)
 	}
 	for i, want := range []models.ModelRoute{terra, gemma} {
 		got := routing.Members[i]
-		if got.ID != want.ID || got.TargetProvider != want.TargetProvider || got.TargetModel != want.TargetModel || got.Priority != want.Priority {
+		if got.Role != "member" || got.ID != want.ID || got.TargetProvider != want.TargetProvider || got.TargetModel != want.TargetModel || got.Priority != want.Priority {
 			t.Fatalf("migration changed route %+v to %+v", want, got)
 		}
 	}

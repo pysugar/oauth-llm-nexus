@@ -20,7 +20,7 @@ func RoutingRevision(tx *gorm.DB, name string) (string, error) {
 		return "", err
 	}
 	var rows []models.ModelRoute
-	if err := tx.Where("client_model = ?", name).Order("role, priority, target_provider, target_model").Find(&rows).Error; err != nil {
+	if err := tx.Where("client_model = ?", name).Order("role, priority, CASE WHEN role = 'member' THEN id END, target_provider, target_model").Find(&rows).Error; err != nil {
 		return "", err
 	}
 	type binding struct {

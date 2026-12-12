@@ -447,7 +447,7 @@ func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 			return err
 		}
 		route.ReasoningEffort = ""
-		if err == nil && current.ClientModel == route.ClientModel &&
+		if current.ClientModel == route.ClientModel &&
 			NormalizeProvider(current.TargetProvider) == route.TargetProvider && current.TargetModel == route.TargetModel {
 			route.ReasoningEffort = current.ReasoningEffort
 		}
