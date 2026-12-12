@@ -304,6 +304,10 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /api/gateway/providers` | Internal | List gateway backends, per-key statuses, cooldowns, live stats, and models |
 | `PATCH /api/gateway/providers/{id}` | Internal | Update runtime flags (`enabled`, `free_only`, `include_non_chat`, `prefer`, `key_strategy`), add/remove keys |
 | `POST /api/gateway/providers/{id}/refresh` | Internal | Refresh cached upstream model catalog for a backend |
+| `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. Filter by `view` and `q`. |
+| `GET/PUT/DELETE /api/gateway/routing/names/{name}` | Internal | Read, replace or delete a routing document. Use the GET ETag (also returned on 404) as If-Match for writes. |
+| `POST /api/gateway/routing/preview` | Internal | Preview candidate order and decision trace with optional client key policy, without spending probes. |
+| `GET /api/gateway/routing/catalog` | Internal | Inspect catalog freshness, refresh failures and retry times. |
 | `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset always-on per-provider / per-model usage & latency counters |
 | `GET /api/gateway/models` | Internal | List unified models with active backend & `failover`/`pinned` policy |

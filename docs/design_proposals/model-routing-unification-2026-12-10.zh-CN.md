@@ -3,7 +3,7 @@
 > 范围：`internal/gateway/{provider,router,server}`、`internal/db`、`internal/ui/assets`、`cmd/nexus`
 > 关系：取代 [目录快照方案](catalog-snapshot-routing-2026-12-10.zh-CN.md) 中关于路由器的部分（§4.1）。该文档的目录快照层（§3.2–3.5）、同步等待边界（§4.2–4.3）和目录指标（§7）保留，作为本方案的阶段 1。
 > 关联：[控制台改版](console-redesign-2026-12-02.zh-CN.md) §4.1、[交接](handoff-2026-11-20.md) §7.1 第 5 项（只读路由预演）与 §7.3（同名模型首选后端）
-> 实施状态（2026-12-12）　P1 已上线（`c1bbe0b` 至 `864d3d0`）。pn51 自 12 月 12 日 18:12 起运行 P2a（`158a56f`）。P2b 已完成（`1e811ff` 至 `8f702b3`），主动采样 5 次，全部 match（§9）。
+> 实施状态（2026-12-12）　P1 已上线（`c1bbe0b` 至 `864d3d0`）。P2a 在 pn51 主动采样 5 次，全部 match（§9）。P2b 已上线（`3409c47`）。P3 已完成（`4b11e01` 至 `6498b69`），P4 将切换控制台。
 
 ---
 
@@ -106,6 +106,13 @@ manual: targets = members
            → 按 auto 处理并标记 stale_bindings          // 保留现有回退语义
 auto:   targets = members ++ (discovered − excludes − 已在 members 中的 (provider, upstream))
 ```
+
+P3 边界语义
+
+- auto 名字先使用有序成员，再按注册顺序追加精确匹配。按后端和上游模型组成的二元组去重。排除只影响发现项，同后端的显式成员保留。目录新出现同名模型时自动重建，不需要改写配置。
+- 命中带排除规则的名字后不走规范化回退。排除导致 targets 为空时，规划返回 404 `model_not_found`，Trace 记录 `excluded`，模型列表隐藏该名字，管理端 problems 视图保留它。
+- 显式 manual 且没有成员时同样返回 404，不进模型列表，problems 标为 `empty_manual`。manual 忽略排除规则但保留存储，切回 auto 时重新生效。
+- 两种模式下 pinned 都只使用第一个目标。非空 manual 的成员全部未注册且策略非 pinned 时按 auto 处理，标记 `StaleFallback`。未显式设置 discovery 且没有排除的旧名字保留原有分层查找语义。
 
 规范化匹配（如 `deepseek-r1` → `deepseek-ai/DeepSeek-R1`）**不编译成表项**。它是名字查不到时的查询期回退，按后端逐家查预建索引，详见 §4.3。原因：它依赖客户端输入的原始大小写，并且只对非 published 请求开放。
 
@@ -319,7 +326,7 @@ lookup 未命中 且 req.Wait > 0：
 
 - `model_policies` 增加 `discovery TEXT NULL`：`NULL` 表示按 §3.2 推导，即今天的行为；`'manual'` / `'auto'` 表示显式设置。
 - `model_routes` 增加 `role TEXT NOT NULL DEFAULT 'member'`：`'member'` 或 `'exclude'`。exclude 行的 `target_model` 为空字符串，沿用现有唯一索引 `(client_model, target_provider, target_model)`。
-- 现有数据**不需要迁移**：新列取默认值时，编译结果与今天逐项相同。阶段 2 的黄金测试会验证这一点。
+- 现有数据**不需要迁移**：新列取默认值时，编译结果与今天逐项相同。P3 已通过两份 P2b 黄金快照回放。回滚至 `sha-3409c4790df4` 必须同时恢复部署前的数据库，以免旧程序误用 exclude 行。
 - `db` 包的全局缓存 `orderedRoutesCache`/`modelPolicyCache` 在阶段 2 末移除，由 `LoadRoutingConfig(tx)` 加编译器取代。
 
 ### 5.2 名字文档 API（新）
@@ -329,17 +336,19 @@ lookup 未命中 且 req.Wait > 0：
 ```
 GET    /api/gateway/routing/names?view=aliases|auto|multi|problems&q=   摘要列表（来自 Table）
 GET    /api/gateway/routing/names/{name}                                 Entry + DryRun Plan + Trace + rev
-PUT    /api/gateway/routing/names/{name}   If-Match: <rev>
+PUT    /api/gateway/routing/names/{name}   If-Match: "<rev>"
        { "strategy": "failover", "discovery": "auto"|"manual"|null,
          "members":  [{ "provider": "openai", "model": "gpt-6-luna", "reasoning_effort": "" }],
          "excludes": ["openrouter"] }
        → 单事务替换该名字的策略与全部绑定；同步重建；返回新视图
-DELETE /api/gateway/routing/names/{name}                                 删除策略与绑定（回到纯发现）
+DELETE /api/gateway/routing/names/{name}                                 同样要求 If-Match，删除策略与绑定（回到纯发现）
 POST   /api/gateway/routing/preview                                      { name, key_id, protocol, kind, stream, web_search, images } → Plan + Trace
 GET    /api/gateway/routing/catalog                                      各后端快照状态、年龄、退避、最近错误
 ```
 
-旧端点（`/api/gateway/select`、`candidates/order`、`models/{client}/failover`、`policy`、`alias`、`/api/model-routes/*`）在一个版本内保留，改成内部转换为名字文档的薄适配，并加 `Deprecation` 响应头。UI 全部切到新端点后再删除。
+GET 详情同时返回 `config`、`entry`、`plan`、`trace` 和 `rev`。新建名字先 GET，使用 404 响应中的空配置 ETag。PUT 和 DELETE 缺少 If-Match 返回 428，修订号过期返回 412。名字中的斜杠可编码为 `%2F`。预演支持 `text_chat`、`provider`、`tools` 和 `input_tokens`，采用 DryRun 和零等待。
+
+旧端点（`/api/gateway/select`、`candidates/order`、`models/{client}/failover`、`policy`、`alias`、`/api/model-routes/*`）继续独立读写 member，不做适配，不加弃用头。清理失效后端和删除整个别名时也删除相关 exclude。按所有者 2026-12-12 的决定，P4 切换 UI 时一并删除旧端点。
 
 ---
 
@@ -399,7 +408,7 @@ GET    /api/gateway/routing/catalog                                      各后�
 | 列表输出顺序 | 编译时固定 `listed` 顺序，用黄金测试比对 `/v1/models` 全量输出 |
 | 精确层和规范化层的细节（大小写、`:free`、带命名空间的 ID、不可用后端视为不存在） | `tierAvailable` 与快照索引分别有表驱动测试，对照旧的 `matchCanonicalInList` |
 | 显式绑定的模型不在目录中 | 成员 Target 标为 Trusted，不按操作类型过滤（与今天一致） |
-| 旧 API 的客户端（控制台以外的脚本） | 适配一个版本，带 `Deprecation` 头 |
+| 旧 API 的客户端（控制台以外的脚本） | P4 切换 UI 时同步切换脚本并删除旧端点 |
 | 遗留代码删除 | 先确认依赖 `ResolveModelWithProvider*` 的处理器未挂载、测试不依赖，再删除。引用不止 `proxy/handlers/openai.go`、`claude.go`，还有 `genai.go`、`responses.go`、`test.go` 和 `db/sqlite_test.go`（P2a 时核对） |
 
 ---
@@ -436,7 +445,7 @@ P2a 的实际结果（2026-12-12）：
 | **P1 目录快照层** | 按[目录快照方案](catalog-snapshot-routing-2026-12-10.zh-CN.md) §3.2–3.5、§4.2–4.3、§7 实施；路由器只做最小改动：查找只读快照，冷启动和未命中限时等待，I/O 按调用方限定 | 是，修复线上 7 秒 | `refreshLocks`、`recordError` 改写 `fetchedAt` 的做法 | **已上线**：`c1bbe0b`，收尾 `acd17b2`..`864d3d0` |
 | **P2a 路由表 + 规划器并行** | `routing` 包、编译器、规划器、轨迹、DryRun、`PeekProbe`；黄金测试；影子比对；入口不切换 | 是，行为不变 | — | **已上线**：`91e1d6f`..`158a56f`，主动采样见 §9 |
 | **P2b 切换并删除旧路径** | 全部入口按 §4.7 切换到规划器；`LoadRoutingConfig(tx)`；最后用一个单独的行为变更提交修正 §3.4 第 1 条 | 是，除最后一个提交外行为不变 | `servingHealth`、`activeBackend`、`buildModelViewWithData` 的路由部分、`resolveAux` 的发现部分、`router` 的名字解析、`db` 路由全局缓存、遗留 `ResolveModelWithProvider*`（见 §8） | **已完成**（`1e811ff` 至 `8f702b3`） |
-| **P3 语义扩展 + 新 API** | `discovery`、`role` 两列；名字文档 API；预演 API；目录状态 API；旧端点改为适配 | 是 | — | 未开始 |
+| **P3 语义扩展 + 新 API** | `discovery`、`role` 两列；名字文档 API；预演 API；目录状态 API；缓存隐藏标签 | 是 | — | **已完成**（`4b11e01` 至 `6498b69`） |
 | **P4 控制台** | 路由页按 §6 改版；目录页联动；测试台显示路由耗时 | 是 | 旧 API 适配（下一个版本） | 未开始 |
 | **P5 按需** | 快照持久化、key 级覆盖、虚拟名字、导入导出、加权 | — | — | — |
 
@@ -450,7 +459,7 @@ P2a 的实际结果（2026-12-12）：
 1. **规范化等价不自动并入故障转移。** 只在 UI 中作为「同类模型」建议，由用户一键加入成员。理由：等价变体可能是不同版本，上下文长度和价格也不同；`:free` 端点可能保留提示词，与默认私有的隐私要求冲突。
 2. **`providers.yaml: model_aliases` 保留读取、标记废弃。** 编译时继续生效，在 UI 只读展示，并提示改用名字文档。加载时若发现非空配置，输出一次废弃警告日志。
 3. **manual 别名的绑定全部失效时，保留回退到自动发现。** 前提是策略不是 pinned。在路由页「有问题」分组中显式提示，Entry 带 `Origin=StaleFallback`。
-4. **采用名字文档 PUT**，带修订号做乐观并发。旧端点保留一个版本作为内部适配，并带 `Deprecation` 响应头；UI 切换完成后的下一个版本删除。
+4. **采用名字文档 PUT**，带修订号做乐观并发。所有者于 2026-12-12 决定保留独立的旧端点，不做适配，不加弃用头，P4 切换 UI 时一起删除。
 
 ---
 
