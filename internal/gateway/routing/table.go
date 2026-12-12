@@ -1,0 +1,175 @@
+package routing
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+)
+
+type Origin string
+
+const (
+	Alias         Origin = "alias"
+	PolicyOnly    Origin = "policy_only"
+	Discovered    Origin = "discovered"
+	StaleFallback Origin = "stale_fallback"
+)
+
+type Target struct {
+	Provider, Upstream, Source, Effort string
+	Priority                           int
+	RouteID                            uint
+}
+type Entry struct {
+	Name, Strategy string
+	Origin         Origin
+	Targets        []Target
+	Stale          []uint
+}
+type InputStamp struct {
+	Routes, Catalog uint64
+	Generations     map[string]uint64
+}
+type Table struct {
+	Version   uint64
+	BuiltAt   time.Time
+	stamp     InputStamp
+	providers []provider.RoutingView
+	byID      map[string]provider.RoutingView
+	routes    map[string]db.ModelRouting
+	names     map[string]*Entry
+	listed    []string
+}
+
+func (t *Table) Lookup(name string) (Entry, bool) {
+	e := t.names[name]
+	if e == nil {
+		return Entry{}, false
+	}
+	out := *e
+	out.Targets = slices.Clone(e.Targets)
+	out.Stale = slices.Clone(e.Stale)
+	return out, true
+}
+func (t *Table) Names() []string { return slices.Clone(t.listed) }
+
+// compile consumes a private routing cache copy ordered by priority and row ID.
+func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, stamp InputStamp) *Table {
+	t := &Table{BuiltAt: time.Now(), stamp: stamp, providers: views, byID: make(map[string]provider.RoutingView), routes: routes, names: make(map[string]*Entry)}
+	t.stamp.Generations = make(map[string]uint64, len(views))
+	for _, v := range views {
+		t.byID[v.P.ID] = v
+		t.stamp.Generations[v.P.ID] = v.Generation
+	}
+	for name, cfg := range routes {
+		e := &Entry{Name: name, Strategy: cfg.Strategy, Origin: PolicyOnly}
+		t.names[name] = e
+		if len(cfg.Candidates) == 0 {
+			continue
+		}
+		t.listed = append(t.listed, name)
+		e.Origin = Alias
+		for _, r := range cfg.Candidates {
+			v, ok := t.byID[r.TargetProvider]
+			upstream := strings.TrimSpace(r.TargetModel)
+			if !ok {
+				e.Stale = append(e.Stale, r.ID)
+			} else if upstream == "" {
+				upstream = v.P.MapModel(name)
+			}
+			e.Targets = append(e.Targets, Target{r.TargetProvider, upstream, "db", r.ReasoningEffort, r.Priority, r.ID})
+		}
+		if len(e.Stale) == len(e.Targets) && cfg.Strategy != models.StrategyPinned {
+			e.Origin = StaleFallback
+			e.Targets = nil
+		}
+	}
+	slices.Sort(t.listed)
+	for _, v := range views {
+		for id := range v.RangeModels {
+			e := t.names[id]
+			if e == nil {
+				e = &Entry{Name: id, Strategy: models.StrategyFailover, Origin: Discovered}
+				t.names[id] = e
+			}
+			if e.Origin == Alias {
+				continue
+			}
+			if len(e.Targets) == 0 && e.Origin != StaleFallback {
+				t.listed = append(t.listed, id)
+			}
+			e.Targets = append(e.Targets, Target{Provider: v.P.ID, Upstream: v.P.MapModel(id), Source: "catalog"})
+		}
+	}
+	return t
+}
+
+type Compiler struct {
+	reg     *provider.Registry
+	mu      sync.Mutex
+	current atomic.Pointer[Table]
+}
+
+func NewCompiler(reg *provider.Registry) *Compiler {
+	c := &Compiler{reg: reg}
+	c.Rebuild()
+	return c
+}
+func (c *Compiler) Load() *Table { return c.current.Load() }
+func (c *Compiler) Current(t *Table) bool {
+	return t != nil && t.stamp.Routes == db.RoutingVersion() && t.stamp.Catalog == c.reg.Catalog().Generation()
+}
+func (c *Compiler) Rebuild() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	routes, rv := db.RoutingSnapshot()
+	views, gen := c.reg.RoutingViews()
+	t := compile(views, routes, InputStamp{Routes: rv, Catalog: gen})
+	t.Version = 1
+	if old := c.Load(); old != nil {
+		t.Version += old.Version
+	}
+	c.current.Store(t)
+}
+
+// Start binds the single gateway compiler to the process lifetime. Route writes
+// rebuild synchronously. A buffered signal coalesces bursts of catalog updates.
+func (c *Compiler) Start(ctx context.Context) {
+	dirty := make(chan struct{}, 1)
+	cat := c.reg.Catalog()
+	cat.SetPublishSignal(func() {
+		select {
+		case dirty <- struct{}{}:
+		default:
+		}
+	})
+	unsubscribe := db.ObserveRouting(c.Rebuild)
+	c.Rebuild()
+	go func() {
+		defer unsubscribe()
+		defer cat.SetPublishSignal(nil)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				select {
+				case <-dirty:
+					if !c.Current(c.Load()) {
+						c.Rebuild()
+					}
+				default:
+				}
+			}
+		}
+	}()
+}

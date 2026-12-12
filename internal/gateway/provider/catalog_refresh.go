@@ -24,6 +24,7 @@ const (
 )
 
 type providerCatalog struct {
+	generation          uint64
 	provider            *Provider
 	identity            [32]byte
 	static, snap        *catalogSnapshot
@@ -116,6 +117,7 @@ func (c *Catalog) SetStaticModels(providers []*Provider) {
 		retireRefresh(old)
 	}
 	c.slots, c.configured = updated, true
+	c.publishLocked(nil)
 	started := c.started
 	c.mu.Unlock()
 	if started {
@@ -158,6 +160,7 @@ func (c *Catalog) ApplyProviderPatch(p *Provider, opts RuntimePatchOptions) (boo
 		return false, nil
 	}
 	retireRefresh(slot)
+	defer c.publishLocked(slot)
 	slot.identity = catalogIdentity(p)
 	slot.static = makeCatalogSnapshot(p, nil, time.Time{})
 	if p.IsFreeOnly() && !wasFree {
@@ -311,6 +314,9 @@ func (c *Catalog) runRefresh(ctx context.Context, p *Provider, slot *providerCat
 		slot.snap = snapshot
 		slot.attempted, slot.stale, slot.lastErr, slot.failures, slot.nextRetry = true, false, "", 0, time.Time{}
 		slot.periodicDelay = time.Duration(rand.Int64N(int64(30 * time.Second)))
+	}
+	if result != "discarded" {
+		c.publishLocked(slot)
 	}
 	if slot.call == call {
 		slot.call, call.err = nil, err

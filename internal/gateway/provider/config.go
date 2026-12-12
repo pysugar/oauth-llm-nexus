@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"gopkg.in/yaml.v3"
 )
+
+var aliasWarning sync.Once
 
 // ProviderFileConfig defines the YAML schema for config/providers.yaml.
 type ProviderFileConfig struct {
@@ -382,6 +385,9 @@ func materializeProvider(cfg ProviderYAML) *Provider {
 
 	for k, v := range cfg.StaticHeaders {
 		p.StaticHeaders[k] = expandEnvVal(v)
+	}
+	if len(cfg.ModelAliases) > 0 {
+		aliasWarning.Do(func() { log.Print("[Gateway] providers.yaml model_aliases is deprecated; use model routes") })
 	}
 	for k, v := range cfg.ModelAliases {
 		p.ModelAliases[k] = v

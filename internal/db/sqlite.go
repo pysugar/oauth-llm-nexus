@@ -24,6 +24,8 @@ var (
 	orderedRoutesCache  = make(map[string][]models.ModelRoute)
 	modelPolicyCache    = make(map[string]string)
 	modelRouteCacheLock sync.RWMutex
+	routeVersion        uint64
+	routeHooks          = make(map[*func()]struct{})
 )
 
 // InitDB initializes the SQLite database connection and runs migrations.
@@ -248,8 +250,13 @@ func RefreshModelRouteCache(db *gorm.DB) {
 
 func loadModelRouteCache(db *gorm.DB) {
 	modelRouteCacheLock.Lock()
-	defer modelRouteCacheLock.Unlock()
-
+	var hooks []func()
+	defer func() {
+		modelRouteCacheLock.Unlock()
+		for _, hook := range hooks {
+			hook()
+		}
+	}()
 	var routes []models.ModelRoute
 	policies := make(map[string]string)
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -272,6 +279,10 @@ func loadModelRouteCache(db *gorm.DB) {
 		return
 	}
 
+	routeVersion++
+	for hook := range routeHooks {
+		hooks = append(hooks, *hook)
+	}
 	orderedRoutesCache = make(map[string][]models.ModelRoute)
 	modelPolicyCache = policies
 
@@ -401,6 +412,29 @@ func GetModelRouting(clientModel string) ModelRouting {
 func GetAllModelRouting() map[string]ModelRouting {
 	modelRouteCacheLock.RLock()
 	defer modelRouteCacheLock.RUnlock()
+	return allRoutingLocked()
+}
+
+func ObserveRouting(hook func()) func() {
+	modelRouteCacheLock.Lock()
+	routeHooks[&hook] = struct{}{}
+	modelRouteCacheLock.Unlock()
+	return func() { modelRouteCacheLock.Lock(); delete(routeHooks, &hook); modelRouteCacheLock.Unlock() }
+}
+
+func RoutingVersion() uint64 {
+	modelRouteCacheLock.RLock()
+	defer modelRouteCacheLock.RUnlock()
+	return routeVersion
+}
+
+func RoutingSnapshot() (map[string]ModelRouting, uint64) {
+	modelRouteCacheLock.RLock()
+	defer modelRouteCacheLock.RUnlock()
+	return allRoutingLocked(), routeVersion
+}
+
+func allRoutingLocked() map[string]ModelRouting {
 	out := make(map[string]ModelRouting, len(orderedRoutesCache)+len(modelPolicyCache))
 	for model := range orderedRoutesCache {
 		out[model] = modelRoutingLocked(model)

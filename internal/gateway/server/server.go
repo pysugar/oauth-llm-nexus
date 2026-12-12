@@ -22,6 +22,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/redact"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 	"gorm.io/gorm"
@@ -31,6 +32,7 @@ const maxRequestBodyBytes = 32 * 1024 * 1024
 
 // Server coordinates incoming inference requests across 4 frontend protocols and N backends.
 type Server struct {
+	Compiler    *routing.Compiler
 	Registry    *provider.Registry
 	Router      *router.Router
 	Cooldown    *router.Cooldown
@@ -78,6 +80,9 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 		Monitor:     pm,
 		exporter:    newPrometheusMetrics(),
 		catalogWait: catalogWaitFromEnv(),
+	}
+	if reg != nil {
+		s.Compiler = routing.NewCompiler(reg)
 	}
 	s.loadFamilyEfforts()
 	s.registerCatalogMetrics()

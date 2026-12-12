@@ -93,6 +93,7 @@ func main() {
 	httpServer := &http.Server{Addr: addr, Handler: r, ReadHeaderTimeout: 30 * time.Second}
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	gatewayServer.Compiler.Start(sigCtx)
 	gatewayRegistry.Catalog().StartBackground(sigCtx, gatewayRegistry.List)
 	shutdownDone := make(chan struct{})
 	go func() {

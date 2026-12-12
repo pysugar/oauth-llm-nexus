@@ -1,0 +1,103 @@
+package provider
+
+import (
+	"slices"
+	"time"
+)
+
+// RoutingView pins immutable indexes. Availability and credentials stay live.
+type RoutingView struct {
+	P          *Provider
+	State      CatalogState
+	Generation uint64
+	snap       *catalogSnapshot
+}
+
+func (v RoutingView) RangeModels(yield func(string) bool) {
+	if v.snap != nil {
+		for _, m := range v.snap.models {
+			if !yield(m.ID) {
+				return
+			}
+		}
+	}
+}
+func (v RoutingView) Inventory() []ModelInfo {
+	if v.snap == nil {
+		return nil
+	}
+	return slices.Clone(v.snap.inventory)
+}
+func (v RoutingView) Match(name string, kind ModelKind) (string, bool, bool) {
+	if v.snap == nil {
+		return "", false, false
+	}
+	idx := v.snap.route
+	if kind != Chat {
+		idx = v.snap.auxIndex[kind]
+	}
+	if id, ok := idx.exact[name]; ok {
+		return id, true, true
+	}
+	id, ok := idx.match(name)
+	return id, false, ok
+}
+
+// RoutingViews takes registry and catalog locks in reload order.
+func (r *Registry) RoutingViews() ([]RoutingView, uint64) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	c := r.catalog
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]RoutingView, 0, len(r.order))
+	for _, id := range r.order {
+		v := RoutingView{P: r.byID[id], State: c.stateLocked(c.slots[id])}
+		if s := c.slots[id]; s != nil {
+			v.snap, v.Generation = s.snap, s.generation
+			if v.snap == nil {
+				v.snap = s.static
+			}
+		}
+		out = append(out, v)
+	}
+	return out, c.generation
+}
+
+func (c *Catalog) Generation() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.generation
+}
+
+// SetPublishSignal installs a nonblocking notification only. It must not acquire locks.
+func (c *Catalog) SetPublishSignal(signal func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onPublish = signal
+}
+func (c *Catalog) publishLocked(slot *providerCatalog) {
+	c.generation++
+	if slot != nil {
+		slot.generation = c.generation
+	} else {
+		for _, s := range c.slots {
+			s.generation = c.generation
+		}
+	}
+	if c.onPublish != nil {
+		c.onPublish()
+	}
+}
+
+// WouldWait mirrors the miss admission checks without scheduling any work.
+func (c *Catalog) WouldWait(p *Provider) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	s := c.slots[p.ID]
+	if s == nil || s.snap == nil || !s.discoverable || c.background.Err() != nil {
+		return false
+	}
+	now := c.now()
+	return now.Sub(s.snap.fetchedAt) >= time.Minute && (s.call != nil || (!now.Before(s.nextRetry) && now.Sub(s.lastMiss) >= time.Minute))
+}
