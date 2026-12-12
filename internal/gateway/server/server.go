@@ -318,44 +318,7 @@ func (s *Server) handleInference(
 	}
 	ci.Session = sessionID(r, irReq)
 
-	// Client key allowlists: the model alias is checked before routing, providers are filtered from the resolved plan before any upstream call.
-	caller := clientkey.FromContext(r.Context())
-	var plan *router.Plan
-	var shadow *shadowCheck
-	routeStart := time.Now()
-	scope := s.routingScope(r, caller)
-	if r.Context().Value(textChatKey{}) == true {
-		if view, err := s.chatCatalogView(r.Context()); err != nil {
-			ge = chatCatalogUnavailable()
-		} else {
-			today := time.Now().UTC().Format(time.DateOnly)
-			shadow = s.beginShadow(r, provider.Chat, irReq.Model, irReq, view, today)
-			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), today, view, scope)
-		}
-	} else {
-		shadow = s.beginShadow(r, provider.Chat, irReq.Model, irReq, nil, "")
-		ge = checkCallerModel(caller, irReq.Model)
-		if ge == nil {
-			plan, ge = resolveRequestPlan(r, irReq.Model, scope, s.Router.ResolveScoped)
-		}
-		if ge == nil {
-			ge = applyCallerPolicy(caller, plan)
-		}
-	}
-	noteRoute(r, routeStart, ge)
-	if ge == nil {
-		ge = s.checkCallerCap(w, r)
-	}
-	if ge == nil {
-		ge = filterWebSearchCandidates(plan, irReq, clientProto, firstPartyChat(r))
-	}
-	if ge == nil {
-		s.orderPlan(plan, irReq, ci.Session)
-	}
-	// A spend cap short-circuits ordering and is outside the routing comparison.
-	if ge == nil || ge.Code != "gateway_key_limit" {
-		shadow.finish(r, plan, ge)
-	}
+	plan, ge := s.planExecution(w, r, provider.Chat, irReq.Model, irReq)
 	if ge != nil {
 		s.recordError(r, "", irReq.Model, ge.HTTPStatus, time.Since(startTime), ge.Message)
 		s.logMonitorError(r, clientProto, irReq.Model, "", rawBody, ge.HTTPStatus, startTime, ge.Message)

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -39,23 +38,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	caller := clientkey.FromContext(r.Context())
-	var plan *router.Plan
-	routeStart := time.Now()
-	scope := s.routingScope(r, caller)
-	shadow := s.beginShadow(r, provider.Rerank, req.Model, nil, nil, "")
-	ge := checkCallerModel(caller, req.Model)
-	if ge == nil {
-		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveRerankScoped)
-	}
-	if ge == nil {
-		ge = applyCallerPolicy(caller, plan)
-	}
-	noteRoute(r, routeStart, ge)
-	shadow.finish(r, plan, ge)
-	if ge == nil {
-		ge = s.checkCallerCap(w, r)
-	}
+	plan, ge := s.planExecution(w, r, provider.Rerank, req.Model, nil)
 	if ge != nil {
 		s.recordError(r, "", req.Model, ge.HTTPStatus, time.Since(start), ge.Message)
 		s.writeError(w, errCodec, ge)

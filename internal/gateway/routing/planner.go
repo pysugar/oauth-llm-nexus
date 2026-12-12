@@ -27,6 +27,9 @@ type Request struct {
 	Input                           *ir.Request
 	FirstParty, DryRun              bool
 	Wait                            time.Duration
+	OnWait                          func(provider.WaitEvent)
+	BeforeSearch                    func() *ir.GatewayError
+	Forced                          *Candidate
 }
 type Decision struct {
 	Target                  Target
@@ -53,7 +56,7 @@ func (p *Planner) Plan(ctx context.Context, r Request) (*Plan, *ir.GatewayError)
 		r.Kind = provider.Chat
 	}
 	out := &Plan{ClientModel: strings.TrimSpace(r.Name), Strategy: models.StrategyFailover}
-	q := query{p, r, ctx, p.Compiler.Load(), time.Now().Add(r.Wait), out}
+	q := query{p, r, ctx, p.Compiler.Latest(), time.Now().Add(r.Wait), out}
 	ge := q.run()
 	if ge != nil {
 		out.Candidates = nil
@@ -76,7 +79,10 @@ func (q *query) run() *ir.GatewayError {
 	if q.Name == "" {
 		return ir.NewError(400, "missing_model", "model is required")
 	}
-	if q.Kind == provider.Chat {
+	if q.Forced != nil {
+		q.out.Forced = true
+		q.out.Candidates = []Candidate{*q.Forced}
+	} else if q.Kind == provider.Chat {
 		if q.Mode == Published {
 			q.ProviderOverride = ""
 		}
@@ -117,6 +123,11 @@ func (q *query) run() *ir.GatewayError {
 				return ir.NewError(400, "chat_catalog_hidden", "a Nexus chat catalog rule hides every text-chat route of this model")
 			}
 			return ir.NewError(400, "text_chat_not_supported", "the published model has no permitted text-chat route")
+		}
+	}
+	if q.BeforeSearch != nil {
+		if ge := q.BeforeSearch(); ge != nil {
+			return ge
 		}
 	}
 	if q.Input != nil && q.Input.WebSearch != nil && !q.keep(6, func(c Candidate) string {

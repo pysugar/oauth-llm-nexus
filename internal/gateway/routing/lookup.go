@@ -24,7 +24,10 @@ func (q *query) await(ps []*provider.Provider, reason string) {
 		}
 		return
 	}
-	cat.Await(q.ctx, ps, reason, time.Until(q.deadline))
+	event := cat.Await(q.ctx, ps, reason, time.Until(q.deadline))
+	if event.Reason != "" && q.OnWait != nil {
+		q.OnWait(event)
+	}
 	if !q.Compiler.Current(q.Compiler.Load()) {
 		q.Compiler.Rebuild()
 	}
@@ -55,6 +58,18 @@ func canceled() *ir.GatewayError {
 }
 
 func (q *query) discover(kind provider.ModelKind, find func(bool) *ir.GatewayError) *ir.GatewayError {
+	q.out.Path = "catalog"
+	if kind != provider.Chat {
+		q.out.Path = "aux"
+	}
+	if q.Wait > 0 {
+		cat := q.Compiler.reg.Catalog()
+		for _, v := range q.table.providers {
+			if q.allowed(v.P.ID) && supports(v.P, kind) && cat.State(v.P) == provider.CatalogStale {
+				cat.RefreshStale(v.P)
+			}
+		}
+	}
 	if ge := find(true); ge != nil || len(q.out.Candidates) > 0 {
 		return ge
 	}
@@ -147,6 +162,7 @@ func (q *query) resolve() *ir.GatewayError {
 	if id != "" && q.Mode != Published {
 		prefix, decided := q.prefixEvidence(id, rest)
 		if !decided {
+			q.out.Path = "catalog"
 			cold, _ := q.eligible(provider.Chat)
 			q.await(cold, "cold")
 			if len(cold) > 0 && q.ctx.Err() == context.Canceled {
@@ -165,6 +181,7 @@ func (q *query) resolve() *ir.GatewayError {
 	if e != nil {
 		q.out.Strategy = e.Strategy
 		if e.Origin == Alias {
+			q.out.Path = "db"
 			ts := e.Targets
 			pinned := e.Strategy == models.StrategyPinned
 			if pinned {
@@ -193,6 +210,7 @@ func noBackend() *ir.GatewayError {
 }
 
 func (q *query) explicit(id, bare, source string) *ir.GatewayError {
+	q.out.Path = "explicit"
 	v := q.table.byID[id]
 	if v.P == nil {
 		return ir.NewError(404, "unknown_provider", "unknown provider")

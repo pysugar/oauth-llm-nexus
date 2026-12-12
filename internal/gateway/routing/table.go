@@ -129,9 +129,26 @@ func (c *Compiler) Current(t *Table) bool {
 	return t != nil && t.stamp.Routes == db.RoutingVersion() && t.stamp.Catalog == c.reg.Catalog().Generation()
 }
 
+// Latest also covers a publication during the background coalescing window.
+func (c *Compiler) Latest() *Table {
+	t := c.Load()
+	if c.Current(t) {
+		return t
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.Current(c.Load()) {
+		c.rebuildLocked()
+	}
+	return c.Load()
+}
+
 func (c *Compiler) Rebuild() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.rebuildLocked()
+}
+func (c *Compiler) rebuildLocked() {
 	routes, rv := db.RoutingSnapshot()
 	views, gen := c.reg.RoutingViews()
 	t := compile(views, routes, InputStamp{Routes: rv, Catalog: gen})

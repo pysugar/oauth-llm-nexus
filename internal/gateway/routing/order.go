@@ -41,6 +41,7 @@ type Candidate struct {
 
 // Plan holds ordered gateway candidates for a model.
 type Plan struct {
+	Path           string
 	ClientModel    string
 	Strategy       string
 	Forced         bool

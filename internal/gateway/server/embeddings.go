@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -95,23 +94,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Client key allowlists apply before routing (model) and to the resolved plan (providers).
-	caller := clientkey.FromContext(r.Context())
-	var plan *router.Plan
-	routeStart := time.Now()
-	scope := s.routingScope(r, caller)
-	shadow := s.beginShadow(r, provider.Embedding, req.Model, nil, nil, "")
-	ge := checkCallerModel(caller, req.Model)
-	if ge == nil {
-		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveEmbeddingScoped)
-	}
-	if ge == nil {
-		ge = applyCallerPolicy(caller, plan)
-	}
-	noteRoute(r, routeStart, ge)
-	shadow.finish(r, plan, ge)
-	if ge == nil {
-		ge = s.checkCallerCap(w, r)
-	}
+	plan, ge := s.planExecution(w, r, provider.Embedding, req.Model, nil)
 	if ge != nil {
 		s.recordError(r, "", req.Model, ge.HTTPStatus, time.Since(start), ge.Message)
 		s.logMonitorError(r, ir.ProtoOpenAIChat, req.Model, "", rawBody, ge.HTTPStatus, start, ge.Message)
