@@ -127,6 +127,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       route.creating = false;
       route.selected = config || notice ? name : "";
       if (res.ok && config) load(res);
+      else pane.replaceChildren(small(notice || tr("加载中…","Loading…")));
       search.value = "";
       setView("routing");
       await syncAll();
@@ -186,11 +187,14 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     const kind = select(["chat","embedding","rerank"]);
     const backend = select([["",tr("默认","Default")],...state.providers.map(p => p.id)]);
     const flags = {};
-    const output = el("div",{class:"rn-trace"});
+    const output = el("div",{class:"rn-trace","aria-live":"polite"});
     const stages = ["模型权限","名字查询","后端","操作类型","聊天目录","后端权限","联网搜索","健康分组","路由策略","能力","联网分层","亲和"];
+    let sequence = 0;
     const run = safe(async () => {
+      const current = ++sequence;
       const body = {name:detail.entry.name,key_id:Number(key.value)||null,protocol:protocol.value,kind:kind.value,provider:backend.value,...flags};
       const result = await read(root+"preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      if (current !== sequence) return;
       output.replaceChildren(...result.plan.candidates.map((x,i) => el("b",{text:"#"+(i+1)+" "+label(x)})),
         ...(result.error ? [alert(errorText(result.error))] : []),
         ...result.trace.map(d => line(small(d.stage+" · "+tr(stages[d.stage],d.stage_name.replaceAll("_"," "))),

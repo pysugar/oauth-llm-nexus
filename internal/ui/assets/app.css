@@ -1043,81 +1043,6 @@ input:focus, select:focus {
   max-width: 100%;
 }
 
-.routes-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.route-card {
-  background: var(--card-2);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 12px;
-  min-width: 0;
-}
-
-.route-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.route-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.route-candidates {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.cand-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--card);
-  border: 1px solid var(--line-2);
-  min-width: 0;
-}
-
-.cand-row.active {
-  border-color: var(--accent);
-}
-
-.cand-left, .cand-right {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.cand-reasoning {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cand-reasoning select {
-  width: auto;
-  min-width: 0;
-  padding: 3px 24px 3px 7px;
-}
-
 /* Tester */
 .tester-controls {
   display: flex;
@@ -1649,58 +1574,9 @@ input:focus, select:focus {
   overflow-wrap: anywhere;
 }
 
-.strategy-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.strategy-row select {
-  width: auto;
-}
-
-.route-health ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-
-.cand-move {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.cand-move .btn {
-  padding: 0 7px;
-}
-
-.cand-others {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.add-cand-title {
-  margin: 16px 0 6px;
-  font-size: 13px;
-}
-
-.add-cand {
-  display: grid;
-  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: end;
-}
-
 @media (max-width: 860px) {
   .route-rail .rail-list {
     max-height: none;
-  }
-  .add-cand {
-    grid-template-columns: 1fr;
   }
 }
 
