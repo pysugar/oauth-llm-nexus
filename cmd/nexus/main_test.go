@@ -288,26 +288,34 @@ func TestRoutingInputsAdminBoundary(t *testing.T) {
 	conn, _ := database.DB()
 	defer conn.Close()
 	srv := server.New(provider.NewRegistryWithProviders(nil, p), database, nil)
-	for _, password := range []string{"", "admin-test"} {
-		t.Setenv("NEXUS_ADMIN_PASSWORD", password)
-		h := newHTTPHandler(srv)
-		for _, auth := range []bool{false, true} {
-			r := httptest.NewRequest("GET", "http://127.0.0.1/api/gateway/routing/inputs", nil)
-			if auth {
-				r.SetBasicAuth("admin", password)
-			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			if !auth || password == "" {
-				if w.Code != 401 && w.Code != 404 {
-					t.Fatal(w.Code)
-				}
-				continue
-			}
-			body := w.Body.String()
-			if w.Code != 200 || !strings.Contains(body, "example-model") || strings.Contains(body, "private") || strings.Contains(body, "sensitive") || strings.Contains(body, "https:") {
-				t.Fatal("unexpected diagnostic fields or status")
-			}
+	t.Setenv("HOST", "127.0.0.1")
+	t.Setenv("NEXUS_ADMIN_HOSTS", "")
+	for _, tc := range []struct {
+		password, host string
+		auth           bool
+		want           int
+	}{
+		{"", "127.0.0.1", false, http.StatusOK},
+		{"", "untrusted.invalid", false, http.StatusForbidden},
+		{"admin-test", "127.0.0.1", false, http.StatusUnauthorized},
+		{"admin-test", "127.0.0.1", true, http.StatusOK},
+	} {
+		t.Setenv("NEXUS_ADMIN_PASSWORD", tc.password)
+		r := httptest.NewRequest("GET", "http://"+tc.host+"/api/gateway/routing/inputs", nil)
+		if tc.auth {
+			r.SetBasicAuth("admin", tc.password)
+		}
+		w := httptest.NewRecorder()
+		newHTTPHandler(srv).ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("host=%s protected=%t auth=%t: got %d, want %d", tc.host, tc.password != "", tc.auth, w.Code, tc.want)
+		}
+		if tc.want != http.StatusOK {
+			continue
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "example-model") || strings.Contains(body, "private") || strings.Contains(body, "sensitive") || strings.Contains(body, "://") {
+			t.Fatal("unexpected diagnostic fields")
 		}
 	}
 }
