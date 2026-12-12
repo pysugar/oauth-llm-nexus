@@ -110,7 +110,7 @@ docker-compose up -d
 
 服务器默认在 `127.0.0.1:8080` 启动。访问 `http://localhost:8080` 打开仪表盘。
 
-在 Gateway 的「路由与矩阵 → OpenAI 默认推理强度」可以分别设置 Luna、Terra、Sol 和 Astra。初始值依次为 `xhigh`、`medium`、`high`、`xhigh`。设置按实际绑定的 OpenAI 模型家族匹配，别名和原生模型名共用，保存后即刻生效并在重启后保留。客户端明确指定的强度优先。选择「上游默认」可交给 OpenAI 决定。管理员也可读取 `GET /api/gateway/reasoning-defaults`，或向 `PUT /api/gateway/reasoning-defaults/terra` 提交 `{"effort":"high"}`。
+在 Gateway 的「后端与模型 → OpenAI → 模型默认参数」可以分别设置 Luna、Terra、Sol 和 Astra。初始值依次为 `xhigh`、`medium`、`high`、`xhigh`。设置按实际绑定的 OpenAI 模型家族匹配，别名和原生模型名共用，保存后即刻生效并在重启后保留。客户端明确指定的强度优先。选择「上游默认」可交给 OpenAI 决定。管理员也可读取 `GET /api/gateway/reasoning-defaults`，或向 `PUT /api/gateway/reasoning-defaults/terra` 提交 `{"effort":"high"}`。
 
 ### 环境变量
 
@@ -221,6 +221,8 @@ export GEMINI_API_KEY="sk-your-nexus-key"
 
 ## 模型路由
 
+在 `/ui#routing` 按名字查看别名、已调整的自动发现名、多后端和问题名。输入至少两个字符可搜索全部目录，最多返回 50 个名字。拖动、固定、排除和推理强度修改先进入草稿，一次保存。预演使用已保存的配置，可选择客户端密钥检查权限和实际顺序。目录页可以加入路由或设为首选，测试台显示 `route_us` 和 `catalog_wait_ms`。
+
 路由把客户端别名绑定到上游模型。可在 `/ui` 创建绑定，或用 `config/model_routes.yaml` 初始化新库。将示例中的目标替换为当前后端实际提供的模型 ID。
 
 ```yaml
@@ -273,7 +275,7 @@ brew services restart oauth-llm-nexus
 
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway 控制台 UI（后端与模型、路由与矩阵、模型测试台、用量与成本、客户端接入、调用日志、模型目录） |
+| `GET /ui` | - | Gateway 控制台 UI（后端与模型、名字路由与预演、模型测试台、用量与成本、客户端接入、调用日志、模型目录） |
 | `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
 | `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
 | `GET /api/gateway/chat-catalog` | 管理 | 聊天目录规则，以及每个已发布文本对话模型是否列出、各后端路由被哪条规则剔除 |
@@ -300,21 +302,18 @@ brew services restart oauth-llm-nexus
 | `POST /v1beta/models/{model}:embedContent` | Gemini API | 单条向量嵌入 |
 | `POST /v1beta/models/{model}:batchEmbedContents` | Gemini API | 批量向量嵌入 |
 | `POST /v1beta/openai/chat/completions` | Gemini API | `/v1beta` 下 OpenAI Chat 兼容入口 |
-| `GET /api/model-routes` | 内部 | 列出模型路由 |
 | `GET /api/gateway/providers` | 内部 | 列出聚合网关后端、每把 Key 健康状态、冷却、实时统计及缓存模型 |
 | `PATCH /api/gateway/providers/{id}` | 内部 | 热更新后端开关（`enabled`/`free_only`/`include_non_chat`/`prefer`/`key_strategy`）与密钥池 |
 | `POST /api/gateway/providers/{id}/refresh` | 内部 | 刷新指定后端的线上模型目录 |
-| `GET /api/gateway/routing/names` | 内部 | 按 `view` 和 `q` 查询别名、已配置的自动发现名、多目标名或问题名。 |
+| `GET /api/gateway/routing/names` | 内部 | 按 `view` 和 `q` 查询别名、已配置的自动发现名、多目标名或问题名。`view=all&q=…` 搜索全部名字（至少 2 个字符，最多 50 条）。 |
 | `GET/PUT/DELETE /api/gateway/routing/names/{name}` | 内部 | 读取、替换或删除名字文档。写入时用 GET 返回的 ETag 作为 If-Match，新建时取 404 响应的 ETag。 |
 | `POST /api/gateway/routing/preview` | 内部 | 按可选客户端权限预演候选顺序与决策轨迹，不消耗探测配额。 |
 | `GET /api/gateway/routing/catalog` | 内部 | 查看目录新鲜度、刷新失败和下次重试时间。 |
+| `POST /api/gateway/routing/cleanup` | 内部 | 清理已删除后端的成员与排除项，返回总行数和每个名字的删除行数。 |
 | `GET /api/gateway/routing/inputs` | 内部 | 导出路由输入（后端顺序、目录模型 ID 与类型、绑定、策略），不含 Key、URL 和请求头，用于路由等价测试 |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | 内部 | 查询或重置常驻多维度请求 / 延迟 / Token 统计 |
 | `GET /api/gateway/models` | 内部 | 列出统一模型、当前主后端与 `failover`/`pinned` 策略 |
 | `GET /api/gateway/models/matrix` | 内部 | 按归一化模型 ID 聚合列出所有支持的后端矩阵 |
-| `POST /api/gateway/models/{client}/failover` | 内部 | 将指定模型支持的所有后端一键同步为多后端 Failover 链 |
-| `POST /api/gateway/select` | 内部 | 运行时将客户端模型切换到指定后端 |
-| `PUT /api/gateway/policy` | 内部 | 更新模型路由策略（`failover` \| `pinned`） |
 | `POST /api/gateway/cooldown/clear` | 内部 | 清除后端及每把 Key 的冷却状态 |
 | `GET /api/gateway/test/plan?model=…&provider=…` | 内部 | 解析可用后端与原始模型 ID，返回类型和适用测试 |
 | `POST /api/gateway/test` | 内部 | 按模型选择对话、向量或重排测试。可用 `protocol` 指定其中一项 |

@@ -110,7 +110,7 @@ Just run the binary - no configuration needed for most users:
 
 The server will start on `127.0.0.1:8080` by default (or `:8086` in release mode). Visit `http://localhost:8080` (or `http://localhost:8086`) to access the dashboard.
 
-Open **Routing → OpenAI default reasoning effort** to set Luna, Terra, Sol, and Astra individually. Their initial values are `xhigh`, `medium`, `high`, and `xhigh`. Settings apply to the resolved OpenAI model family for both aliases and native IDs, take effect immediately, and survive restarts. Explicit request effort takes precedence. Select **Upstream default** to delegate the choice to OpenAI. The admin API exposes `GET /api/gateway/reasoning-defaults` and accepts, for example, `{"effort":"high"}` at `PUT /api/gateway/reasoning-defaults/terra`.
+Open **Providers → OpenAI → Model defaults** to set Luna, Terra, Sol, and Astra individually. Their initial values are `xhigh`, `medium`, `high`, and `xhigh`. Settings apply to the resolved OpenAI model family for both aliases and native IDs, take effect immediately, and survive restarts. Explicit request effort takes precedence. Select **Upstream default** to delegate the choice to OpenAI. The admin API exposes `GET /api/gateway/reasoning-defaults` and accepts, for example, `{"effort":"high"}` at `PUT /api/gateway/reasoning-defaults/terra`.
 
 ### Environment Variables
 
@@ -221,6 +221,8 @@ See full SOP: [docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.m
 
 ## Model routing
 
+Open `/ui#routing` to inspect aliases, adjusted auto names, multiple backends and problems. Search the full catalog with at least two characters for up to 50 names. Reorder, pin, exclude and edit reasoning effort in a draft, then save once. Preview the saved plan with an optional client key. The catalog can add a member or prefer a backend. Tester cards show `route_us` and `catalog_wait_ms`.
+
 A route binds a client-facing alias to an upstream model. Create it in `/ui`, or seed a fresh database with `config/model_routes.yaml`. Use a model ID available to your provider account.
 
 ```yaml
@@ -273,7 +275,7 @@ If you're running in an air-gapped or firewall-restricted environment:
 
 | Endpoint | Protocol | Description |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway Console UI (Providers, Model Matrix, Model Test Bench, Connect) |
+| `GET /ui` | - | Gateway Console UI (Providers, Routing and Preview, Tester, Usage, Connect, Logs, Catalog) |
 | `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags |
 | `PATCH /api/gateway/model-catalog/tags` | Admin | Apply `add` and `remove` tag lists to `models: [{provider_id, id}]` atomically |
 | `GET /api/gateway/chat-catalog` | Admin | Chat catalog rules, and for each published text-chat model whether it is listed and which rule drops each route |
@@ -300,21 +302,18 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `POST /v1beta/models/{model}:embedContent` | Gemini API | Single embedding |
 | `POST /v1beta/models/{model}:batchEmbedContents` | Gemini API | Batch embeddings |
 | `POST /v1beta/openai/chat/completions` | Gemini API | OpenAI Chat compat route under `/v1beta` |
-| `GET /api/model-routes` | Internal | List model routes |
 | `GET /api/gateway/providers` | Internal | List gateway backends, per-key statuses, cooldowns, live stats, and models |
 | `PATCH /api/gateway/providers/{id}` | Internal | Update runtime flags (`enabled`, `free_only`, `include_non_chat`, `prefer`, `key_strategy`), add/remove keys |
 | `POST /api/gateway/providers/{id}/refresh` | Internal | Refresh cached upstream model catalog for a backend |
-| `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. Filter by `view` and `q`. |
+| `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. Use `view=all&q=…` to search all names (2+ characters, 50 results max). |
 | `GET/PUT/DELETE /api/gateway/routing/names/{name}` | Internal | Read, replace or delete a routing document. Use the GET ETag (also returned on 404) as If-Match for writes. |
 | `POST /api/gateway/routing/preview` | Internal | Preview candidate order and decision trace with optional client key policy, without spending probes. |
 | `GET /api/gateway/routing/catalog` | Internal | Inspect catalog freshness, refresh failures and retry times. |
+| `POST /api/gateway/routing/cleanup` | Internal | Remove members and exclusions for deleted backends. Returns total and per-name row counts. |
 | `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset always-on per-provider / per-model usage & latency counters |
 | `GET /api/gateway/models` | Internal | List unified models with active backend & `failover`/`pinned` policy |
 | `GET /api/gateway/models/matrix` | Internal | List supporting backends grouped by canonical model ID |
-| `POST /api/gateway/models/{client}/failover` | Internal | Sync all supporting backends for a model into an ordered failover chain |
-| `POST /api/gateway/select` | Internal | Switch active backend for a client model at runtime |
-| `PUT /api/gateway/policy` | Internal | Update per-model routing strategy (`failover` \| `pinned`) |
 | `POST /api/gateway/cooldown/clear` | Internal | Clear backend and per-key cooldown timers |
 | `GET /api/gateway/test/plan?model=…&provider=…` | Internal | Resolve a backend, native model, model kind and available tests |
 | `POST /api/gateway/test` | Internal | Run an applicable chat, embedding or reranking probe, optionally selected with `protocol` |
