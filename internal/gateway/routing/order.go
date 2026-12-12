@@ -219,6 +219,9 @@ func IsMidToolTurn(req *ir.Request) bool {
 
 // estimateTokens approximates the prompt size: text bytes/4 plus ~1200 per image.
 func estimateTokens(req *ir.Request) int {
+	if req.InputTokenHint > 0 {
+		return req.InputTokenHint
+	}
 	n := 0
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {

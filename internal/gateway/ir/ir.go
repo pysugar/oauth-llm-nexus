@@ -162,6 +162,8 @@ type URLCitation struct {
 
 // Request is the protocol-neutral representation of an inference request.
 type Request struct {
+	// InputTokenHint supplies an estimated prompt size without allocating synthetic text.
+	InputTokenHint     int `json:"-"`
 	Source             Protocol
 	Model              string
 	System             []Part

@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 )
 
 const DefaultCatalogWait = 3 * time.Second
@@ -33,6 +36,8 @@ type providerCatalog struct {
 	stale               bool
 	failures            int
 	lastErr             string
+	lastRefresh         time.Time
+	publicError         string
 	nextRetry, lastMiss time.Time
 	periodicDelay       time.Duration
 	call                *refreshCall
@@ -57,11 +62,17 @@ type WaitEvent struct {
 }
 
 type CatalogStats struct {
-	Provider   string
-	State      CatalogState
-	FetchedAt  time.Time
-	Models     int
-	Refreshing bool
+	Enabled                bool
+	LastRefresh, NextRetry time.Time
+	LastError              string
+	Failures               int
+	SnapshotAgeSeconds     int64
+	Discoverable           bool
+	Provider               string
+	State                  CatalogState
+	FetchedAt              time.Time
+	Models                 int
+	Refreshing             bool
 }
 
 func (c *Catalog) SetObservers(refresh func(RefreshEvent), wait func(WaitEvent)) {
@@ -109,6 +120,7 @@ func (c *Catalog) SetStaticModels(providers []*Provider) {
 				slot.snap = makeCatalogSnapshot(p, slot.snap.discovered, slot.snap.fetchedAt)
 			}
 			slot.lastErr, slot.failures, slot.nextRetry = previous.lastErr, previous.failures, previous.nextRetry
+			slot.lastRefresh, slot.publicError = previous.lastRefresh, previous.publicError
 			slot.lastMiss, slot.periodicDelay = previous.lastMiss, previous.periodicDelay
 		}
 		updated[p.ID] = slot
@@ -205,7 +217,11 @@ func (c *Catalog) Stats() []CatalogStats {
 	stats := make([]CatalogStats, 0, len(c.slots))
 	for id, slot := range c.slots {
 		stat := CatalogStats{Provider: id, State: c.stateLocked(slot), Refreshing: slot.call != nil}
+		stat.Enabled, stat.Discoverable = slot.provider.IsEnabled(), slot.discoverable
+		stat.LastRefresh, stat.NextRetry = slot.lastRefresh, slot.nextRetry
+		stat.LastError, stat.Failures = slot.publicError, slot.failures
 		if slot.snap != nil {
+			stat.SnapshotAgeSeconds = max(0, int64(c.now().Sub(slot.snap.fetchedAt).Seconds()))
 			stat.FetchedAt, stat.Models = slot.snap.fetchedAt, len(slot.snap.inventory)
 		} else {
 			stat.Models = len(slot.static.inventory)
@@ -316,24 +332,28 @@ func (c *Catalog) runRefresh(ctx context.Context, p *Provider, slot *providerCat
 		slot.periodicDelay = time.Duration(rand.Int64N(int64(30 * time.Second)))
 	}
 	if result != "discarded" {
+		slot.lastRefresh = c.now()
+		slot.publicError = ""
+		if err != nil {
+			// Do not expose upstream messages: even an HTTP error body can echo credentials.
+			slot.publicError = "catalog refresh " + result
+			var ge *ir.GatewayError
+			if errors.As(p.SafeError(err), &ge) {
+				slot.publicError = fmt.Sprintf("catalog refresh failed (HTTP %d)", ge.HTTPStatus)
+			}
+		}
 		c.publishLocked(slot)
 	}
 	if slot.call == call {
 		slot.call, call.err = nil, err
 		close(call.done)
 	}
+	message := slot.publicError
 	observer := c.onRefresh
 	c.mu.Unlock()
 	duration := time.Since(started)
 	if observer != nil {
 		observer(RefreshEvent{p.ID, trigger, result, duration})
-	}
-	message := ""
-	if err != nil {
-		message = p.SafeError(err).Error()
-		if len(message) > 256 {
-			message = message[:256]
-		}
 	}
 	log.Printf("[Catalog] provider=%s trigger=%s result=%s duration=%s models=%d error=%q", p.ID, trigger, result, duration.Round(time.Millisecond), len(inventory), message)
 }

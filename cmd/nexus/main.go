@@ -199,6 +199,8 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Get("/providers/allowed", handlers.AllowedProvidersHandler())
 
 		// API Aggregation Gateway Admin API
+		r.Post("/gateway/routing/preview", gatewayServer.HandleRoutingPreview)
+		r.Get("/gateway/routing/catalog", gatewayServer.HandleRoutingCatalog)
 		r.Get("/gateway/routing/inputs", gatewayServer.HandleRoutingInputs)
 		r.Get("/gateway/routing/names", gatewayServer.HandleRoutingNames)
 		r.Get("/gateway/routing/names/*", gatewayServer.HandleRoutingName)
