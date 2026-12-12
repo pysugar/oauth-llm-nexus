@@ -902,3 +902,26 @@ func TestGeminiRelayAndMatrix(t *testing.T) {
 		t.Fatalf("expected deepseek-r1 matrix entry with 3 backends, code=%d body=%s", mRec.Code, mRec.Body.String())
 	}
 }
+
+func TestTargetMetricsGroupByUpstreamAndReset(t *testing.T) {
+	m := NewMetrics()
+	for _, ms := range []int{30, 10, 20} {
+		m.recordTarget(&callInfo{UpstreamModel: "one"}, "backend", time.Duration(ms)*time.Millisecond, ms != 10)
+	}
+	m.recordTarget(&callInfo{UpstreamModel: "one"}, "other", time.Second, true)
+	m.recordTarget(&callInfo{UpstreamModel: "two"}, "backend", time.Second, true)
+	m.recordTarget(nil, "backend", time.Second, false)
+	rows := m.Snapshot().Targets
+	if len(rows) != 3 {
+		t.Fatalf("targets: %+v", rows)
+	}
+	for _, row := range rows {
+		if row.Provider == "backend" && row.Model == "one" && (row.P50 != 20 || row.Success != 2 || row.Calls != 3) {
+			t.Fatalf("target: %+v", row)
+		}
+	}
+	m.Reset()
+	if len(m.Snapshot().Targets) != 0 {
+		t.Fatal("target stats survived reset")
+	}
+}

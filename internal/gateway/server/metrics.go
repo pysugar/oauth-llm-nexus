@@ -56,7 +56,7 @@ type KeyMetricSnapshot struct {
 	LastUsedAt      string `json:"last_used_at,omitempty"`
 }
 
-// MetricsSnapshot summarizes always-on gateway request, latency, and token metrics.
+// TargetSnapshot groups completed calls by backend and actual upstream model.
 type TargetSnapshot struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
@@ -72,7 +72,7 @@ type targetState struct {
 }
 
 func (m *Metrics) recordTarget(ci *callInfo, provider string, duration time.Duration, success bool) {
-	if ci == nil || provider == "" || ci.UpstreamModel == "" {
+	if m == nil || ci == nil || provider == "" || ci.UpstreamModel == "" {
 		return
 	}
 	m.mu.Lock()
@@ -90,6 +90,7 @@ func (m *Metrics) recordTarget(ci *callInfo, provider string, duration time.Dura
 	st.histogram[int(min(duration.Milliseconds(), 600000))]++
 }
 
+// MetricsSnapshot summarizes always-on gateway request, latency, and token metrics.
 type MetricsSnapshot struct {
 	Targets         []TargetSnapshot         `json:"targets"`
 	StartedAt       string                   `json:"started_at"`
