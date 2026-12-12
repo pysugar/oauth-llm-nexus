@@ -378,7 +378,7 @@ func (s *Server) HandleListGatewayModels(w http.ResponseWriter, r *http.Request)
 	var names []string
 	for _, name := range table.Names() {
 		e, _ := table.Lookup(name)
-		if len(table.Bindings(name).Candidates) > 0 || slices.ContainsFunc(e.Targets, func(t routing.Target) bool { p, ok := s.Registry.Get(t.Provider); return ok && p.Available() }) {
+		if len(table.Bindings(name).Members) > 0 || slices.ContainsFunc(e.Targets, func(t routing.Target) bool { p, ok := s.Registry.Get(t.Provider); return ok && p.Available() }) {
 			names = append(names, name)
 		}
 	}
@@ -672,7 +672,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(dbModelNames)
 	for _, clientName := range dbModelNames {
-		for _, rt := range groupedRoutes[clientName].Candidates {
+		for _, rt := range groupedRoutes[clientName].Members {
 			provID := db.NormalizeProvider(rt.TargetProvider)
 			p, ok := s.Registry.Get(provID)
 			if !ok || !p.Available() {
@@ -894,7 +894,7 @@ func (s *Server) describeModel(ctx context.Context, client string, table *routin
 
 	availableProviders := make(map[string]bool)
 	seenProv := make(map[string]bool)
-	for _, rt := range cfg.Candidates {
+	for _, rt := range cfg.Members {
 		seenProv[rt.TargetProvider] = true
 		dto := s.makeRouteCandidateDTO(rt, cooldowns)
 		if dto.Available {
@@ -922,7 +922,7 @@ func (s *Server) describeModel(ctx context.Context, client string, table *routin
 	}
 
 	view.MultiBackend = len(availableProviders) >= 2
-	view.Explicit = len(cfg.Candidates) > 0
+	view.Explicit = len(cfg.Members) > 0
 	view.ServingIndex, view.Health = -1, healthDown
 	plan, ge := s.planner().Plan(ctx, routing.Request{Name: client, DryRun: true})
 	if ge != nil {

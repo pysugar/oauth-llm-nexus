@@ -103,7 +103,7 @@ func (q *query) split() (string, string) {
 }
 
 func (q *query) binding(name, id string) models.ModelRoute {
-	for _, r := range q.table.routes[name].Candidates {
+	for _, r := range q.table.routes[name].Members {
 		if r.TargetProvider == id {
 			return r
 		}
@@ -126,7 +126,7 @@ func (q *query) exact(v provider.RoutingView, name string) bool {
 }
 
 func (q *query) prefixEvidence(id, rest string) (bool, bool) {
-	if len(q.table.routes[q.Name].Candidates) > 0 {
+	if len(q.table.routes[q.Name].Members) > 0 {
 		return false, true
 	}
 	if q.binding(rest, id).TargetModel != "" {
@@ -187,7 +187,7 @@ func (q *query) resolve() *ir.GatewayError {
 			return noBackend()
 		}
 		if e.Origin == StaleFallback {
-			for _, r := range q.table.routes[q.Name].Candidates {
+			for _, r := range q.table.routes[q.Name].Members {
 				q.out.Trace = append(q.out.Trace, Decision{Target: Target{Provider: r.TargetProvider, Upstream: r.TargetModel, RouteID: r.ID, Source: "db"}, Stage: 2, Outcome: "skipped", Reason: "not_registered"})
 			}
 		}

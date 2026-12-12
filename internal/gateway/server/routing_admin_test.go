@@ -159,3 +159,39 @@ func TestReorderDeleteAliasAndCleanupRoutes(t *testing.T) {
 		t.Fatalf("alias should be gone with its policy: %+v", v)
 	}
 }
+
+func TestLegacyRoutesIgnoreExclusions(t *testing.T) {
+	s, g := setupTestServer(t, &mockUpstreamBehavior{})
+	h := routingAdminRouter(s)
+	x := models.ModelRoute{ClientModel: "sample", TargetProvider: "amd", Role: "exclude"}
+	if err := g.Create(&x).Error; err != nil {
+		t.Fatal(err)
+	}
+	a := models.ModelRoute{ClientModel: "sample", TargetProvider: "deepseek", TargetModel: "one"}
+	if err := db.CreateModelRoute(g, &a); err != nil {
+		t.Fatal(err)
+	}
+	if v := viewOf(t, h, "sample"); len(v.Candidates) != 1 || v.Candidates[0].Provider != "deepseek" {
+		t.Fatal(v)
+	}
+	for _, r := range db.GetAllModelRoutes(g) {
+		if r.ID == x.ID {
+			t.Fatal("exclude listed as member")
+		}
+	}
+	order := func(ids string) int {
+		return callJSON(t, h, "PUT", "/api/gateway/candidates/order", fmt.Sprintf(`{"client_model":"sample","ids":[%s]}`, ids), nil)
+	}
+	if order(fmt.Sprint(a.ID)) != 200 || order(fmt.Sprintf("%d,%d", x.ID, a.ID)) != 409 {
+		t.Fatal("wrong member order check")
+	}
+	if err := db.DeleteModelRoute(g, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Compiler.Latest().Bindings("sample").Excludes["amd"] {
+		t.Fatal("lost exclusion")
+	}
+	if n, err := db.DeleteModelAlias(g, "sample"); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}

@@ -21,6 +21,7 @@ func ValidStrategy(s string) bool {
 
 // ModelPolicy stores the per-model routing strategy ("failover" or "pinned").
 type ModelPolicy struct {
+	Discovery   *string   `gorm:"type:text" json:"discovery"`
 	ID          uint      `gorm:"primaryKey" json:"id"`
 	ClientModel string    `gorm:"uniqueIndex;not null" json:"client_model"`
 	Strategy    string    `gorm:"not null;default:'failover'" json:"strategy"`

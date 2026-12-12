@@ -135,7 +135,7 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.Migrator().HasTable(&models.Account{}) || len(cfg["retired-seed"].Candidates) > 0 || len(cfg["seeded"].Candidates) != 1 {
+	if fresh.Migrator().HasTable(&models.Account{}) || len(cfg["retired-seed"].Members) > 0 || len(cfg["seeded"].Members) != 1 {
 		t.Fatal("fresh installation seeded an account table or incorrect bindings")
 	}
 
@@ -266,7 +266,7 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	call("POST", "/v1/chat/completions", `{"model":"mixed","messages":[{"role":"user","content":"hello"}]}`, "", 503)
 	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"gemini","strategy":"pinned","target_model":"sample"}`, "", 200)
 	checkLists(true)
-	if rows := gw.Compiler.Latest().Bindings("mixed").Candidates; len(rows) != 2 || rows[0].TargetProvider != "gemini" || rows[1].TargetProvider != "codex" {
+	if rows := gw.Compiler.Latest().Bindings("mixed").Members; len(rows) != 2 || rows[0].TargetProvider != "gemini" || rows[1].TargetProvider != "codex" {
 		t.Fatalf("unexpected persisted bindings: %+v", rows)
 	}
 	call("POST", "/v1beta/models/sample:countTokens", "{}", "", 200)

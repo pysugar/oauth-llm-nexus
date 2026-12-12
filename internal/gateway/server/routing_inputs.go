@@ -54,7 +54,7 @@ func (s *Server) HandleRoutingInputs(w http.ResponseWriter, r *http.Request) {
 	routes := s.Compiler.Latest().Config()
 	for name, cfg := range routes {
 		out.Policies[name] = cfg.Strategy
-		for _, b := range cfg.Candidates {
+		for _, b := range cfg.Members {
 			out.Bindings = append(out.Bindings, inputBinding{b.ID, name, b.TargetProvider, b.TargetModel, b.ReasoningEffort, b.Priority})
 		}
 	}

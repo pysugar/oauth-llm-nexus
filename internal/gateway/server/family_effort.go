@@ -141,7 +141,7 @@ func (s *Server) HandleSetCandidateReasoning(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var route models.ModelRoute
-	if err := s.DB.First(&route, uint(id)).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := s.DB.Where("role = ?", "member").First(&route, uint(id)).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "candidate does not exist"})
 		return
 	} else if err != nil {

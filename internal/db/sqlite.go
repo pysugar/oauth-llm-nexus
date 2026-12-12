@@ -171,7 +171,7 @@ type YAMLConfig struct {
 // ensureModelRoutes seeds model routes from YAML if table is empty
 func ensureModelRoutes(db *gorm.DB) {
 	var count int64
-	db.Model(&models.ModelRoute{}).Count(&count)
+	db.Model(&models.ModelRoute{}).Where("role = ?", "member").Count(&count)
 
 	if count > 0 {
 		return
@@ -241,7 +241,14 @@ func LoadRoutingConfig(tx *gorm.DB) (map[string]ModelRouting, error) {
 		row.TargetProvider = NormalizeProvider(row.TargetProvider)
 		cfg := out[row.ClientModel]
 		cfg.Strategy = models.StrategyFailover
-		cfg.Candidates = append(cfg.Candidates, row)
+		if row.Role == "exclude" {
+			if cfg.Excludes == nil {
+				cfg.Excludes = make(map[string]bool)
+			}
+			cfg.Excludes[row.TargetProvider] = true
+		} else {
+			cfg.Members = append(cfg.Members, row)
+		}
 		out[row.ClientModel] = cfg
 	}
 	var policies []models.ModelPolicy
@@ -251,6 +258,7 @@ func LoadRoutingConfig(tx *gorm.DB) (map[string]ModelRouting, error) {
 	for _, row := range policies {
 		cfg := out[row.ClientModel]
 		cfg.Strategy = normalizePolicyStrategy(row.Strategy)
+		cfg.Discovery = row.Discovery
 		out[row.ClientModel] = cfg
 	}
 	return out, nil
@@ -284,13 +292,15 @@ func normalizePolicyStrategy(s string) string {
 // GetAllModelRoutes returns all routes from database ordered by client_model and priority.
 func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
 	var routes []models.ModelRoute
-	db.Order("client_model, priority asc, id asc").Find(&routes)
+	db.Where("role = ?", "member").Order("client_model, priority asc, id asc").Find(&routes)
 	return routes
 }
 
 type ModelRouting struct {
-	Candidates []models.ModelRoute
-	Strategy   string
+	Members   []models.ModelRoute
+	Excludes  map[string]bool
+	Discovery *string
+	Strategy  string
 }
 
 // SelectModelProvider promotes the selected provider/model pair, creating it if necessary.
@@ -305,7 +315,7 @@ func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, 
 
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var existing []models.ModelRoute
-		if err := tx.Where("client_model = ?", clientModel).Order("priority asc, id asc").Find(&existing).Error; err != nil {
+		if err := tx.Where("client_model = ? AND role = ?", clientModel, "member").Order("priority asc, id asc").Find(&existing).Error; err != nil {
 			return err
 		}
 
@@ -392,11 +402,12 @@ func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.Mod
 			return err
 		}
 		var last int
-		if err := tx.Model(&models.ModelRoute{}).Where("client_model = ?", client).
+		if err := tx.Model(&models.ModelRoute{}).Where("client_model = ? AND role = ?", client, "member").
 			Select("COALESCE(MAX(priority), 0)").Scan(&last).Error; err != nil {
 			return err
 		}
 		for _, row := range routes {
+			row.Role = "member"
 			row.Priority = last + 1
 			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "client_model"}, {Name: "target_provider"}, {Name: "target_model"}}, DoNothing: true}).Create(&row)
 			if result.Error != nil {
@@ -416,6 +427,7 @@ func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.Mod
 
 // CreateModelRoute creates a new route and publishes the change
 func CreateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
+	route.Role = "member"
 	route.TargetProvider = NormalizeProvider(route.TargetProvider)
 	if err := db.Create(route).Error; err != nil {
 		return err
@@ -426,11 +438,12 @@ func CreateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 
 // UpdateModelRoute updates a route and publishes the change
 func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
+	route.Role = "member"
 	route.TargetProvider = NormalizeProvider(route.TargetProvider)
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var current models.ModelRoute
-		err := tx.Where("id = ?", route.ID).First(&current).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		err := tx.Where("id = ? AND role = ?", route.ID, "member").First(&current).Error
+		if err != nil {
 			return err
 		}
 		route.ReasoningEffort = ""
@@ -449,8 +462,8 @@ func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
 // SetModelRouteReasoning updates only the candidate the caller inspected.
 func SetModelRouteReasoning(db *gorm.DB, route models.ModelRoute, effort string) error {
 	result := db.Model(&models.ModelRoute{}).
-		Where("id = ? AND client_model = ? AND target_provider = ? AND target_model = ?",
-			route.ID, route.ClientModel, route.TargetProvider, route.TargetModel).
+		Where("role = ?", "member").Where("id = ? AND client_model = ? AND target_provider = ? AND target_model = ?",
+		route.ID, route.ClientModel, route.TargetProvider, route.TargetModel).
 		Update("reasoning_effort", effort)
 	if result.Error != nil {
 		return result.Error
@@ -464,7 +477,7 @@ func SetModelRouteReasoning(db *gorm.DB, route models.ModelRoute, effort string)
 
 // DeleteModelRoute deletes a route and publishes the change
 func DeleteModelRoute(db *gorm.DB, id uint) error {
-	if err := db.Delete(&models.ModelRoute{}, id).Error; err != nil {
+	if err := db.Where("role = ?", "member").Delete(&models.ModelRoute{}, id).Error; err != nil {
 		return err
 	}
 	notifyRoutesChanged(db)
@@ -481,7 +494,7 @@ func ReorderModelRoutes(db *gorm.DB, clientModel string, ids []uint) error {
 	clientModel = strings.TrimSpace(clientModel)
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var rows []models.ModelRoute
-		if err := tx.Where("client_model = ?", clientModel).Order("priority asc, id asc").Find(&rows).Error; err != nil {
+		if err := tx.Where("client_model = ? AND role = ?", clientModel, "member").Order("priority asc, id asc").Find(&rows).Error; err != nil {
 			return err
 		}
 		pos := make(map[uint]int, len(ids))
@@ -584,7 +597,7 @@ func DeleteRoutesWithoutProvider(db *gorm.DB, registered func(providerID string)
 
 // ResetModelRoutes clears all routes and re-seeds from YAML
 func ResetModelRoutes(db *gorm.DB) error {
-	if err := db.Where("1 = 1").Delete(&models.ModelRoute{}).Error; err != nil {
+	if err := db.Where("role = ?", "member").Delete(&models.ModelRoute{}).Error; err != nil {
 		return err
 	}
 	ensureModelRoutes(db)

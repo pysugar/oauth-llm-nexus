@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -84,12 +85,12 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 	for name, cfg := range routes {
 		e := &Entry{Name: name, Strategy: cfg.Strategy, Origin: PolicyOnly}
 		t.names[name] = e
-		if len(cfg.Candidates) == 0 {
+		if len(cfg.Members) == 0 {
 			continue
 		}
 		t.listed = append(t.listed, name)
 		e.Origin = Alias
-		for _, r := range cfg.Candidates {
+		for _, r := range cfg.Members {
 			v, ok := t.byID[r.TargetProvider]
 			upstream := strings.TrimSpace(r.TargetModel)
 			if !ok {
@@ -236,7 +237,12 @@ func (t *Table) Bindings(name string) db.ModelRouting {
 	if cfg.Strategy == "" {
 		cfg.Strategy = models.StrategyFailover
 	}
-	cfg.Candidates = slices.Clone(cfg.Candidates)
+	cfg.Members = slices.Clone(cfg.Members)
+	cfg.Excludes = maps.Clone(cfg.Excludes)
+	if cfg.Discovery != nil {
+		mode := *cfg.Discovery
+		cfg.Discovery = &mode
+	}
 	return cfg
 }
 func (t *Table) Config() map[string]db.ModelRouting {

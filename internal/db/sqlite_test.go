@@ -40,7 +40,7 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 		IsActive:       true,
 	}).Error
 
-	cands := testRouting(t, db, "deepseek-r1").Candidates
+	cands := testRouting(t, db, "deepseek-r1").Members
 	if len(cands) != 2 || cands[0].TargetProvider != "nvidia" || cands[1].TargetProvider != "deepseek" {
 		t.Fatalf("expected nvidia (priority 1) before deepseek (priority 10), got %+v", cands)
 	}
@@ -48,7 +48,7 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 	if err := SelectModelProvider(db, "deepseek-r1", "deepseek", "", ""); err != nil {
 		t.Fatalf("SelectModelProvider failed: %v", err)
 	}
-	cands = testRouting(t, db, "deepseek-r1").Candidates
+	cands = testRouting(t, db, "deepseek-r1").Members
 	if cands[0].TargetProvider != "deepseek" || cands[0].Priority != 0 || cands[1].TargetProvider != "nvidia" {
 		t.Fatalf("expected deepseek promoted to priority 0, got %+v", cands)
 	}
@@ -56,7 +56,7 @@ func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
 	if err := SelectModelProvider(db, "deepseek-r1", "amd", "amd/deepseek-r1", ""); err != nil {
 		t.Fatalf("SelectModelProvider insert failed: %v", err)
 	}
-	cands = testRouting(t, db, "deepseek-r1").Candidates
+	cands = testRouting(t, db, "deepseek-r1").Members
 	if len(cands) != 3 || cands[0].TargetProvider != "amd" || cands[0].TargetModel != "amd/deepseek-r1" {
 		t.Fatalf("expected amd inserted at priority 0, got %+v", cands)
 	}
@@ -107,11 +107,11 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 		t.Fatal("legacy provider-only unique index is still present")
 	}
 	routing := testRouting(t, database, client)
-	if routing.Strategy != models.StrategyPinned || len(routing.Candidates) != 2 {
+	if routing.Strategy != models.StrategyPinned || len(routing.Members) != 2 {
 		t.Fatalf("migration changed the existing bindings or strategy: %+v", routing)
 	}
 	for i, want := range []models.ModelRoute{terra, gemma} {
-		got := routing.Candidates[i]
+		got := routing.Members[i]
 		if got.ID != want.ID || got.TargetProvider != want.TargetProvider || got.TargetModel != want.TargetModel || got.Priority != want.Priority {
 			t.Fatalf("migration changed route %+v to %+v", want, got)
 		}
@@ -121,12 +121,12 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	if err := SelectModelProvider(database, client, "openai", luna, ""); err != nil {
 		t.Fatal(err)
 	}
-	lunaID := testRouting(t, database, client).Candidates[0].ID
+	lunaID := testRouting(t, database, client).Members[0].ID
 	for _, target := range []string{terra.TargetModel, "", luna, luna} {
 		if err := SelectModelProvider(database, client, "openai", target, ""); err != nil {
 			t.Fatal(err)
 		}
-		routes := testRouting(t, database, client).Candidates
+		routes := testRouting(t, database, client).Members
 		want := target
 		if want == "" {
 			want = terra.TargetModel
@@ -139,7 +139,7 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	if err := CreateModelRoute(database, &duplicate); err == nil {
 		t.Fatal("duplicate provider/model candidate was accepted")
 	}
-	if err := SetModelRouteReasoning(database, testRouting(t, database, client).Candidates[0], "none"); err != nil {
+	if err := SetModelRouteReasoning(database, testRouting(t, database, client).Members[0], "none"); err != nil {
 		t.Fatal(err)
 	}
 	database, err = InitDB(path)
@@ -147,12 +147,12 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 		t.Fatalf("reopening a migrated database with multiple provider candidates failed: %v", err)
 	}
 	routing = testRouting(t, database, client)
-	if routing.Strategy != models.StrategyPinned || len(routing.Candidates) != 3 ||
-		routing.Candidates[0].ID != lunaID || routing.Candidates[1].ID != terra.ID || routing.Candidates[2].ID != gemma.ID {
+	if routing.Strategy != models.StrategyPinned || len(routing.Members) != 3 ||
+		routing.Members[0].ID != lunaID || routing.Members[1].ID != terra.ID || routing.Members[2].ID != gemma.ID {
 		t.Fatalf("candidate identities or policy changed after reopening: %+v", routing)
 	}
-	lunaRoute := routing.Candidates[0]
-	if lunaRoute.ReasoningEffort != "none" || routing.Candidates[1].ReasoningEffort != "" {
+	lunaRoute := routing.Members[0]
+	if lunaRoute.ReasoningEffort != "none" || routing.Members[1].ReasoningEffort != "" {
 		t.Fatalf("candidate reasoning did not survive reopening or leaked to Terra: %+v", routing)
 	}
 	edit := lunaRoute

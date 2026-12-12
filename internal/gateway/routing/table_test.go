@@ -17,8 +17,8 @@ func TestCompileOrigins(t *testing.T) {
 	views, _ := provider.NewRegistryWithProviders(nil, p).RoutingViews()
 	stale := []models.ModelRoute{{ID: 1, TargetProvider: "gone"}}
 	table := compile(views, map[string]db.ModelRouting{
-		"stale": {Candidates: stale}, "pinned": {Candidates: stale, Strategy: models.StrategyPinned},
-		"policy": {Strategy: models.StrategyRotate}, "alias": {Candidates: []models.ModelRoute{{TargetProvider: "a", TargetModel: "manual"}}},
+		"stale": {Members: stale}, "pinned": {Members: stale, Strategy: models.StrategyPinned},
+		"policy": {Strategy: models.StrategyRotate}, "alias": {Members: []models.ModelRoute{{TargetProvider: "a", TargetModel: "manual"}}},
 	}, InputStamp{})
 	for name, want := range map[string]Origin{"x": Discovered, "stale": StaleFallback, "policy": PolicyOnly, "pinned": Alias, "alias": Alias} {
 		e, ok := table.Lookup(name)

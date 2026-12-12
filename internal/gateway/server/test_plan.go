@@ -34,7 +34,7 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		if native || pin == "" {
 			return nil, ir.NewError(400, "invalid_candidate", "a route candidate requires its backend and client model")
 		}
-		candidates := s.Compiler.Latest().Bindings(model).Candidates
+		candidates := s.Compiler.Latest().Bindings(model).Members
 		i := slices.IndexFunc(candidates, func(route models.ModelRoute) bool {
 			return route.ID == candidateID && route.TargetProvider == db.NormalizeProvider(pin)
 		})
