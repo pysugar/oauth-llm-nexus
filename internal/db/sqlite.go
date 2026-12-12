@@ -319,69 +319,6 @@ func GetProviderModelRoute(clientModel, targetProvider string) models.ModelRoute
 	return models.ModelRoute{}
 }
 
-// ResolveModel returns the target model for a given client model and target provider
-// If no mapping exists, returns the client model as-is (passthrough)
-func ResolveModel(clientModel, targetProvider string) string {
-	target := GetModelRoute(clientModel, targetProvider)
-	if target != "" {
-		log.Printf("🗺️ Model mapping: %s -> %s (provider: %s)", clientModel, target, targetProvider)
-		return target
-	}
-	// Passthrough: no mapping found, use client model directly
-	return clientModel
-}
-
-// ResolveModelWithProvider returns (targetModel, provider) for a given client model.
-// Deprecated: prefer ResolveModelWithProviderForProtocol to enforce protocol/provider compatibility.
-// This helper is retained for compatibility with tests and probe endpoints.
-// An invalid binding has no target provider.
-func ResolveModelWithProvider(clientModel string) (targetModel, provider string) {
-	targetModel, provider, err := ResolveModelWithProviderForProtocol(clientModel, "")
-	if err != nil {
-		log.Printf("⚠️ Model routing invalid for %s: %v", clientModel, err)
-		return clientModel, ""
-	}
-	return targetModel, provider
-}
-
-// ResolveModelWithProviderForProtocol resolves the first active route by priority and ID,
-// then validates model-prefix policy and protocol/provider compatibility.
-func ResolveModelWithProviderForProtocol(clientModel string, protocol string) (targetModel, provider string, err error) {
-	clientModel = strings.TrimSpace(clientModel)
-	if clientModel == "" {
-		return "", "", fmt.Errorf("client model is required")
-	}
-
-	modelRouteCacheLock.RLock()
-	defer modelRouteCacheLock.RUnlock()
-
-	targetModel = clientModel
-
-	if routes := orderedRoutesCache[clientModel]; len(routes) > 0 {
-		provider, targetModel = routes[0].TargetProvider, routes[0].TargetModel
-	}
-
-	if err := ValidateRouteProvider(clientModel, provider); err != nil {
-		return "", "", err
-	}
-	if strings.TrimSpace(protocol) != "" {
-		if err := ValidateProviderForProtocol(provider, protocol); err != nil {
-			return "", "", err
-		}
-	}
-
-	log.Printf("🗺️ Model routing: %s -> %s (provider: %s, protocol: %s)", clientModel, targetModel, provider, normalizeProtocolForLog(protocol))
-	return targetModel, provider, nil
-}
-
-func normalizeProtocolForLog(protocol string) string {
-	p := strings.TrimSpace(strings.ToLower(protocol))
-	if p == "" {
-		return "any"
-	}
-	return p
-}
-
 // GetAllModelRoutes returns all routes from database ordered by client_model and priority.
 func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
 	var routes []models.ModelRoute
