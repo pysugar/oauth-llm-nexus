@@ -18,6 +18,7 @@ import (
 // callInfo collects what attempts learn about a call (served model, key, route, timing) so the
 // single recording point can write a complete usage record.
 type callInfo struct {
+	nativeEmbedding        bool
 	Kind                   string
 	Proto                  ir.Protocol
 	UpstreamModel          string
@@ -134,6 +135,11 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 		rec.Kind, rec.Proto = ci.Kind, string(ci.Proto)
 		rec.UpstreamModel, rec.KeyFP, rec.Route, rec.SessionID = ci.UpstreamModel, ci.KeyFP, ci.Route, ci.Session
 		rec.TTFTMS = ci.TTFT.Milliseconds()
+		if (ci.Kind == "embeddings" || ci.nativeEmbedding) && status >= 200 && status < 300 {
+			if cost, ok := s.priceUsage(providerID, rec.UpstreamModel, ir.Usage{InputTokens: u.InputTokens}); ok {
+				rec.CostUSD = &cost
+			}
+		}
 		if rec.CacheWrite == 0 {
 			rec.CacheWrite = ci.CacheWrite
 		}

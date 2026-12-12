@@ -219,6 +219,7 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 	}
 	start := time.Now()
 	r, ci := withCall(r, "gemini_action", ir.ProtoGemini)
+	ci.nativeEmbedding = action == "embedContent" || action == "batchEmbedContents"
 	p, ok := s.Registry.Get("gemini")
 	if !ok || !p.Available() {
 		return false

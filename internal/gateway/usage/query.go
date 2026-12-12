@@ -54,6 +54,8 @@ var groupCols = map[string]string{
 }
 
 type aggRow struct {
+	Stored     bool
+	CostUSD    float64 `gorm:"column:cost_usd"`
 	G          string
 	Provider   string
 	Model      string
@@ -81,6 +83,7 @@ func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 	}
 	tx := db.Model(&models.UsageRecord{}).
 		Select(col+` AS g, provider, COALESCE(NULLIF(upstream_model, ''), client_model) AS model,
+ cost_usd IS NOT NULL AS stored, COALESCE(SUM(cost_usd),0) AS cost_usd,
 			COUNT(*) AS requests, SUM(CASE WHEN status >= 400 OR error != '' THEN 1 ELSE 0 END) AS errors,
 			SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read,
 			SUM(cache_write) AS cache_write, SUM(reasoning) AS reasoning, SUM(latency_ms) AS latency`).
@@ -92,7 +95,7 @@ func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 		tx = tx.Where("provider = ?", q.Provider)
 	}
 	var aggs []aggRow
-	if err := tx.Group("g, provider, model").Scan(&aggs).Error; err != nil {
+	if err := tx.Group("g, provider, model, stored").Scan(&aggs).Error; err != nil {
 		return Summary{}, err
 	}
 
@@ -105,8 +108,8 @@ func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 			byKey[a.G] = row
 		}
 		u := ir.Usage{InputTokens: int(a.Input), OutputTokens: int(a.Output), CacheReadTokens: int(a.CacheRead), CacheWriteTokens: int(a.CacheWrite)}
-		cost, priced := 0.0, false
-		if price != nil && a.Provider != "" {
+		cost, priced := a.CostUSD, a.Stored
+		if !priced && price != nil && a.Provider != "" {
 			cost, priced = price(a.Provider, a.Model, u)
 		}
 		for _, r := range []*Row{row, &total} {
@@ -154,19 +157,22 @@ func SpendSince(db *gorm.DB, from time.Time, price Pricer, where string, args ..
 	var aggs []aggRow
 	tx := db.Model(&models.UsageRecord{}).
 		Select(`provider, COALESCE(NULLIF(upstream_model, ''), client_model) AS model,
+ cost_usd IS NOT NULL AS stored, COALESCE(SUM(cost_usd),0) AS cost_usd,
 			SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write`).
 		Where("ts >= ?", from.UnixMilli())
 	if where != "" {
 		tx = tx.Where(where, args...)
 	}
-	if err := tx.Group("provider, model").Scan(&aggs).Error; err != nil {
+	if err := tx.Group("provider, model, stored").Scan(&aggs).Error; err != nil {
 		return 0, 0, err
 	}
 	var usd float64
 	var tokens int64
 	for _, a := range aggs {
 		tokens += a.Input + a.Output
-		if price != nil {
+		if a.Stored {
+			usd += a.CostUSD
+		} else if price != nil {
 			if c, ok := price(a.Provider, a.Model, ir.Usage{InputTokens: int(a.Input), OutputTokens: int(a.Output),
 				CacheReadTokens: int(a.CacheRead), CacheWriteTokens: int(a.CacheWrite)}); ok {
 				usd += c

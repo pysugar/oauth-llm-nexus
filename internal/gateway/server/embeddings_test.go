@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -8,16 +9,20 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
 	"gorm.io/gorm"
 )
 
@@ -286,5 +291,50 @@ func TestEmbeddingsFailoverAcrossRoutesAndErrors(t *testing.T) {
 	}
 	if rec := postEmbeddings(t, srv, `{"model":"gemini-embedding-001","input":[[1,2,3]]}`, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for token-array input on gemini, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEmbeddingLedgerCost(t *testing.T) {
+	srv, db := setupEmbeddingServer(t, &embedCapture{})
+	if err := db.AutoMigrate(&models.UsageRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := routingtest.Member(db, &models.ModelRoute{ClientModel: "pkm-embed", TargetProvider: "openai", TargetModel: "text-embedding-3-small", IsActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir() + "/prices"
+	if err := os.WriteFile(cache, []byte(`{"openai":{"models":{"text-embedding-3-small":{"cost":{"input":0.02}}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.Meta = modelmeta.New(modelmeta.Options{Disabled: true, CachePath: cache})
+	srv.EnableUsageLedger(0)
+	defer srv.Ledger.Close(context.Background())
+	rec := postEmbeddings(t, srv, `{"model":"pkm-embed","input":["hello"]}`, nil)
+	if rec.Code != 200 {
+		t.Fatal(rec.Body.String())
+	}
+	srv.Ledger.Flush()
+	var row models.UsageRecord
+	if err := db.Last(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	const want = 0.0000001
+	if row.CostUSD == nil || math.Abs(*row.CostUSD-want) > 1e-15 || row.InputTokens != 5 {
+		t.Fatalf("ledger: %+v", row)
+	}
+	// Simulate an older unpriced row in the same bucket and a new price.
+	row.ID = 0
+	row.CostUSD = nil
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	price := func(_, _ string, u ir.Usage) (float64, bool) { return float64(u.InputTokens) * 0.04 / 1e6, true }
+	summary, err := usage.Summarize(db, usage.Query{GroupBy: "model"}, price)
+	if err != nil || math.Abs(summary.Total.CostUSD-3*want) > 1e-15 {
+		t.Fatalf("summary: %+v %v", summary, err)
+	}
+	spend, _, err := usage.SpendSince(db, time.Now().Add(-time.Hour), price, "")
+	if err != nil || math.Abs(spend-3*want) > 1e-15 {
+		t.Fatalf("spend: %v %v", spend, err)
 	}
 }

@@ -81,3 +81,52 @@ func m0(r *Registry) Meta {
 	m, _ := r.Lookup("openai", "openai", "gpt-5")
 	return m
 }
+
+func TestEmbeddingPriceMergeAndCache(t *testing.T) {
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if fail.Load() {
+			if req.URL.Path == "/v1" {
+				w.WriteHeader(503)
+			} else {
+				w.Write([]byte(`{}`))
+			}
+			return
+		}
+		if req.URL.Path == "/v1" {
+			w.Write([]byte(`{"openai":{"models":{"v1":{"cost":{"input":0.02}},"v2":{"limit":{"context":8192}},"free":{"cost":{"input":0}}}}}`))
+			return
+		}
+		w.Write([]byte(`{"openai":{"models":{
+ "v1":{"type":"embedding","cost":{"text":{"input":{"price":3}}}},
+ "v2":{"type":"embedding","cost":{"text":{"input":{"price":0.1,"unit":"token"}}}},
+ "only":{"type":"embedding","cost":{"text":{"input":{"price":0.2}}}},
+ "free":{"type":"embedding","cost":{"text":{"input":{"price":4}}}},
+ "chars":{"type":"embedding","cost":{"text":{"input":{"price":1,"unit":"character"}}}}
+ }}}`))
+	}))
+	defer srv.Close()
+	opts := Options{URL: srv.URL + "/v1", EmbeddingURL: srv.URL + "/v2", CachePath: filepath.Join(t.TempDir(), "prices")}
+	r := New(opts)
+	if err := r.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(r *Registry) {
+		for name, want := range map[string]float64{"v1": 0.02, "v2": 0.1, "only": 0.2, "free": 0} {
+			m, ok := r.Lookup("openai", "openai", name)
+			if !ok || !m.HasPrice || m.Input != want || name == "v2" && m.Context != 8192 {
+				t.Fatalf("%s: %+v", name, m)
+			}
+		}
+		if m, _ := r.Lookup("openai", "openai", "chars"); m.HasPrice {
+			t.Fatal("character price billed as tokens")
+		}
+	}
+	check(r)
+	fail.Store(true)
+	if err := r.Refresh(context.Background()); err == nil {
+		t.Fatal("expected refresh failure")
+	}
+	check(r)
+	check(New(opts))
+}

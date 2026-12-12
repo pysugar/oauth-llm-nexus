@@ -63,22 +63,25 @@ type PriceOverride func(providerID, model string) (Meta, bool)
 
 // Options configures a Registry.
 type Options struct {
-	CachePath string
-	URL       string
-	Disabled  bool // never touch the network (NEXUS_MODELS_DEV=off)
-	HTTP      *http.Client
-	Now       func() time.Time
-	Overrides PriceOverride
+	CachePath    string
+	URL          string
+	EmbeddingURL string
+	Disabled     bool // never touch the network (NEXUS_MODELS_DEV=off)
+	HTTP         *http.Client
+	Now          func() time.Time
+	Overrides    PriceOverride
 }
 
 // Registry indexes models.dev and answers lookups. Safe for concurrent use.
 type Registry struct {
-	opts      Options
-	mu        sync.RWMutex
-	byProv    map[string]map[string]Meta
-	canonical map[string]Meta
-	fetchedAt time.Time
-	lastErr   string
+	opts            Options
+	mu              sync.RWMutex
+	embeddingPrices map[string]map[string]*float64
+	embeddingsAt    time.Time
+	byProv          map[string]map[string]Meta
+	canonical       map[string]Meta
+	fetchedAt       time.Time
+	lastErr         string
 }
 
 // OptionsFromEnv applies NEXUS_MODELS_DEV (off) and NEXUS_MODELS_DEV_URL.
@@ -99,6 +102,9 @@ func New(opts Options) *Registry {
 	if opts.URL == "" {
 		opts.URL = DefaultURL
 	}
+	if opts.URL == DefaultURL && opts.EmbeddingURL == "" {
+		opts.EmbeddingURL = "https://models.dev/experimental/v2.0/api.json?type=embedding"
+	}
 	if opts.HTTP == nil {
 		opts.HTTP = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -107,6 +113,14 @@ func New(opts Options) *Registry {
 	}
 	r := &Registry{opts: opts}
 	if opts.CachePath != "" {
+		if opts.EmbeddingURL != "" {
+			path := opts.CachePath + ".embeddings"
+			if raw, err := os.ReadFile(path); err == nil && r.loadEmbeddings(raw) == nil {
+				if st, err := os.Stat(path); err == nil {
+					r.embeddingsAt = st.ModTime()
+				}
+			}
+		}
 		if raw, err := os.ReadFile(opts.CachePath); err == nil {
 			if err := r.load(raw); err == nil {
 				if st, err := os.Stat(opts.CachePath); err == nil {
@@ -151,7 +165,8 @@ func (r *Registry) Start(ctx context.Context) {
 func (r *Registry) stale() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.byProv == nil || r.opts.Now().Sub(r.fetchedAt) > 24*time.Hour
+	now := r.opts.Now()
+	return r.byProv == nil || now.Sub(r.fetchedAt) > 24*time.Hour || (r.opts.EmbeddingURL != "" && (r.embeddingPrices == nil || now.Sub(r.embeddingsAt) > 24*time.Hour))
 }
 
 // Refresh fetches the catalogue now and writes the cache file atomically.
@@ -159,47 +174,105 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	if r.opts.Disabled {
 		return errors.New("models.dev disabled")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.opts.URL, nil)
+	primary := r.fetch(ctx, r.opts.URL, "", r.load)
+	var extra error
+	if r.opts.EmbeddingURL != "" {
+		extra = r.fetch(ctx, r.opts.EmbeddingURL, ".embeddings", r.loadEmbeddings)
+	}
+	err := errors.Join(primary, extra)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if primary == nil {
+		r.fetchedAt = r.opts.Now()
+	}
+	if extra == nil && r.opts.EmbeddingURL != "" {
+		r.embeddingsAt = r.opts.Now()
+	}
+	r.lastErr = ""
+	if err != nil {
+		r.lastErr = err.Error()
+	}
+	return err
+}
+
+func (r *Registry) fetch(ctx context.Context, url, suffix string, load func([]byte) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	resp, err := r.opts.HTTP.Do(req)
 	if err != nil {
-		r.setErr(err)
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("models.dev returned %d", resp.StatusCode)
-		r.setErr(err)
-		return err
+		return fmt.Errorf("models.dev%s returned %d", suffix, resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		r.setErr(err)
 		return err
 	}
-	if err := r.load(raw); err != nil {
-		r.setErr(err)
+	if err := load(raw); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	r.fetchedAt = r.opts.Now()
-	r.lastErr = ""
-	r.mu.Unlock()
 	if r.opts.CachePath != "" {
-		tmp := r.opts.CachePath + ".tmp"
-		if err := os.WriteFile(tmp, raw, 0o644); err == nil {
-			_ = os.Rename(tmp, r.opts.CachePath)
+		path := r.opts.CachePath + suffix
+		tmp, err := os.CreateTemp(filepath.Dir(path), ".models-dev-*")
+		if err != nil {
+			return err
 		}
+		defer os.Remove(tmp.Name())
+		_, err = tmp.Write(raw)
+		if err = errors.Join(err, tmp.Close()); err != nil {
+			return err
+		}
+		return os.Rename(tmp.Name(), path)
 	}
 	return nil
 }
 
-func (r *Registry) setErr(err error) {
+// Keep v2 prices separate from the capability index. A nil rate blocks
+// canonical fallback for listings billed in characters or unknown units.
+func (r *Registry) loadEmbeddings(raw []byte) error {
+	var doc map[string]struct {
+		Models map[string]struct {
+			Type string
+			Cost struct {
+				Text struct {
+					Input struct {
+						Price *float64
+						Unit  string
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	prices := make(map[string]map[string]*float64)
+	for pid, p := range doc {
+		for mid, m := range p.Models {
+			if m.Type != "embedding" {
+				continue
+			}
+			if prices[pid] == nil {
+				prices[pid] = make(map[string]*float64)
+			}
+			rate := m.Cost.Text.Input
+			if rate.Unit != "" && rate.Unit != "token" {
+				rate.Price = nil
+			}
+			prices[pid][mid] = rate.Price
+		}
+	}
+	if len(prices) == 0 {
+		return errors.New("empty models.dev embedding catalog")
+	}
 	r.mu.Lock()
-	r.lastErr = err.Error()
+	r.embeddingPrices = prices
 	r.mu.Unlock()
+	return nil
 }
 
 // Status reports catalogue freshness for the admin API.
@@ -273,6 +346,9 @@ func (r *Registry) load(raw []byte) error {
 	for pid := range byProv {
 		add(pid)
 	}
+	if len(canonical) == 0 {
+		return errors.New("empty models.dev catalog")
+	}
 	r.mu.Lock()
 	r.byProv, r.canonical = byProv, canonical
 	r.mu.Unlock()
@@ -340,11 +416,23 @@ func (r *Registry) Lookup(preset, providerID, model string) (Meta, bool) {
 	if src == "" {
 		src = presetSource[providerID]
 	}
-	if ms := r.byProv[src]; ms != nil {
-		bare := strings.TrimPrefix(model, "models/")
-		if m, ok := ms[bare]; ok {
-			return m, true
+	if src == "" {
+		src = providerID
+	}
+	bare := strings.TrimPrefix(model, "models/")
+	m, listed := r.byProv[src][bare]
+	if m.HasPrice {
+		return m, true
+	}
+	if rate, ok := r.embeddingPrices[src][bare]; ok {
+		if rate != nil {
+			m.Input, m.HasPrice = *rate, true
 		}
+		m.Source = "models.dev:v2:" + src
+		return m, true
+	}
+	if listed {
+		return m, true
 	}
 	if m, ok := r.canonical[provider.CanonicalModelID(model)]; ok {
 		return m, true
