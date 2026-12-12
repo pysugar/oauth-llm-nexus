@@ -177,7 +177,7 @@ func geminiActionUsage(action string, body, response []byte) ir.Usage {
 	}
 	if json.Unmarshal(response, &result) == nil && result.Usage != nil {
 		u := result.Usage
-		return ir.Usage{InputTokens: u.Prompt, OutputTokens: u.Candidates, CacheReadTokens: u.Cached, ReasoningTokens: u.Thoughts}
+		return ir.Usage{InputTokens: u.Prompt, OutputTokens: u.Candidates + u.Thoughts, CacheReadTokens: u.Cached, ReasoningTokens: u.Thoughts}
 	}
 	if action != "embedContent" && action != "batchEmbedContents" {
 		return ir.Usage{}

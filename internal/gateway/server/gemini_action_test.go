@@ -45,7 +45,7 @@ func TestGeminiNativeActionUsageAndCap(t *testing.T) {
 	}
 	response = metadata
 	row := call("embedContent", content, 200)
-	if row.InputTokens != 10 || row.OutputTokens != 8 || row.Reasoning != 2 || row.CacheRead != 3 {
+	if row.InputTokens != 10 || row.OutputTokens != 10 || row.Reasoning != 2 || row.CacheRead != 3 {
 		t.Fatal(row)
 	}
 	response = `{"embedding":{"values":[1]}}`
