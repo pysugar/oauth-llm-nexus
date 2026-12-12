@@ -484,9 +484,9 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 
 func (s *Server) logMonitorRequest(r *http.Request, entry models.RequestLog) {
 	if ci := callFrom(r); ci != nil && ci.routeDuration != nil {
-		routeUS, routeMS := ci.routeDuration.Microseconds(), ci.routeDuration.Milliseconds()
+		routeUS := ci.routeDuration.Microseconds()
 		waitMS := ci.catalogWait.Milliseconds()
-		entry.RouteUS, entry.RouteMS = &routeUS, &routeMS
+		entry.RouteUS = &routeUS
 		entry.CatalogWaitMS, entry.CatalogWaitReason = &waitMS, ci.catalogWaitReason
 	}
 	if _, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {

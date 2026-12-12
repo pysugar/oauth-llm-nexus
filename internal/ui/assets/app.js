@@ -114,6 +114,7 @@
       logs_body_ms: "首字节到读完响应体",
       logs_body_partial_ms: "首字节到停止读取",
       logs_upstream_total: "上游总耗时",
+      logs_routing: "路由 {us} µs · 目录等待 {ms} ms",
       logs_cancel_stage: "取消于 {stage}",
       logs_stage_before_upstream: "发起上游请求前",
       logs_stage_connection: "获取连接",
@@ -424,6 +425,7 @@
       logs_body_ms: "First byte to body read",
       logs_body_partial_ms: "First byte to read stop",
       logs_upstream_total: "Upstream total",
+      logs_routing: "Routing {us} µs · Catalog wait {ms} ms",
       logs_cancel_stage: "Canceled during {stage}",
       logs_stage_before_upstream: "upstream setup",
       logs_stage_connection: "connection acquisition",
@@ -2859,6 +2861,7 @@
         ),
         expanded ? el("div", { class: "call-body" },
           row.user_agent ? el("div", { class: "sub call-user-agent", text: "User-Agent: " + row.user_agent }) : null,
+          row.route_us != null ? el("div", { class: "sub", text: t("logs_routing", { us: row.route_us, ms: row.catalog_wait_ms ?? "—" }) }) : null,
           renderUpstreamTimings(row.upstream_timings),
           el("pre", { class: "code-block", text: "REQUEST:\n" + prettyJSON(row.request_body || "(not captured)") }),
           el("pre", { class: "code-block", text: row.error ? ("ERROR:\n" + row.error) : ("RESPONSE:\n" + prettyJSON(row.response_body || "(not captured)")) })

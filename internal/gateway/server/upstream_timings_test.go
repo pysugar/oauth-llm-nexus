@@ -89,8 +89,8 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 		t.Fatalf("expected 3 request logs, got %d", len(rows))
 	}
 	for _, row := range rows {
-		if row.RouteUS == nil || row.RouteMS == nil || *row.RouteUS < 0 || *row.RouteUS/1000 != *row.RouteMS {
-			t.Fatalf("expected compatible microsecond and millisecond route timings for log %s", row.ID)
+		if row.RouteUS == nil || *row.RouteUS < 0 {
+			t.Fatalf("expected microsecond route timing for log %s", row.ID)
 		}
 		if row.CatalogWaitMS == nil || *row.CatalogWaitMS != 0 {
 			t.Fatalf("expected no catalog wait for a database alias, got %v", row.CatalogWaitMS)
