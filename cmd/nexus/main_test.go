@@ -278,3 +278,36 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 		t.Fatal("unavailable routes contacted the upstream")
 	}
 }
+
+func TestRoutingInputsAdminBoundary(t *testing.T) {
+	p := &provider.Provider{ID: "sample", Enabled: true, Keys: provider.NewKeyRing(false, "private-value"), StaticHeaders: map[string]string{"sensitive": "private-value"}, Endpoints: provider.Endpoints{OpenAIChat: "https://private.invalid"}, StaticModels: []string{"example-model"}}
+	database, err := db.InitDB(t.TempDir() + "/test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := database.DB()
+	defer conn.Close()
+	srv := server.New(provider.NewRegistryWithProviders(nil, p), database, nil)
+	for _, password := range []string{"", "admin-test"} {
+		t.Setenv("NEXUS_ADMIN_PASSWORD", password)
+		h := newHTTPHandler(srv)
+		for _, auth := range []bool{false, true} {
+			r := httptest.NewRequest("GET", "http://127.0.0.1/api/gateway/routing/inputs", nil)
+			if auth {
+				r.SetBasicAuth("admin", password)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if !auth || password == "" {
+				if w.Code != 401 && w.Code != 404 {
+					t.Fatal(w.Code)
+				}
+				continue
+			}
+			body := w.Body.String()
+			if w.Code != 200 || !strings.Contains(body, "example-model") || strings.Contains(body, "private") || strings.Contains(body, "sensitive") || strings.Contains(body, "https:") {
+				t.Fatal("unexpected diagnostic fields or status")
+			}
+		}
+	}
+}

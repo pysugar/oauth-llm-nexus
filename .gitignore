@@ -23,3 +23,5 @@ nexus.db
 
 # Local Magpie research documents
 /docs/**/*magpie*.md
+
+/internal/gateway/routing/testdata/local/

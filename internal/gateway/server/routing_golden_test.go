@@ -1,0 +1,193 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/glebarez/sqlite"
+	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
+	"gorm.io/gorm"
+)
+
+func TestRoutingGoldenSynthetic(t *testing.T) {
+	mk := func(id string, names ...string) inputProvider {
+		v := inputProvider{ID: id, Available: true, Embedding: true, Rerank: true, State: provider.CatalogFresh}
+		for _, n := range names {
+			v.Models = append(v.Models, inputModel{ID: n})
+		}
+		return v
+	}
+	a := mk("nvidia", "shared", "x", "nvidia/full", "nvidia/nv-embed-v1", "embed-a", "rerank-x", "stale", "policy", "pinned", "mapped")
+	a.Aliases = map[string]string{"mapped": "upstream-mapped"}
+	b := mk("openrouter", "shared", "nvidia/nemotron-x", "deepseek-ai/DeepSeek-R1:free", "google/X", "policy", "openai/embed-a", "openai/rerank-x")
+	c := mk("third", "shared", "DEEPSEEK-R1", "other")
+	c.Embedding, c.Rerank = false, false
+	d := mk("disabled", "deepseek-r1")
+	d.Available = false
+	checkGolden(t, routingInputs{Providers: []inputProvider{a, b, c, d},
+		Policies: map[string]string{"policy": "rotate", "pinned": "pinned", "dead-pin": "pinned", "alias": "fastest", "stale": "usage"},
+		Bindings: []inputBinding{
+			{1, "alias", "third", "unlisted", "low", 1}, {2, "alias", "nvidia", "x", "high", 0},
+			{3, "pinned", "third", "other", "", 0}, {4, "pinned", "nvidia", "x", "", 1},
+			{5, "dead-pin", "gone", "x", "", 0}, {6, "stale", "gone", "stale", "", 0}, {7, "orphan", "gone", "orphan", "", 0},
+			{8, "nvidia/override", "third", "other", "", 0}, {9, "off", "disabled", "x", "", 0},
+		}})
+}
+
+func TestRoutingGoldenLocal(t *testing.T) {
+	data, err := os.ReadFile("../routing/testdata/local/pn51.json")
+	if os.IsNotExist(err) {
+		t.Skip("no local pn51 export")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in routingInputs
+	if err = json.Unmarshal(data, &in); err != nil {
+		t.Fatal(err)
+	}
+	checkGolden(t, in)
+}
+
+func checkGolden(t *testing.T, in routingInputs) {
+	if len(in.Providers) < 2 {
+		t.Fatal("expected multiple providers")
+	}
+	g, err := gorm.Open(sqlite.Open(t.TempDir() + "/golden.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, _ := g.DB()
+	defer sql.Close()
+	if err = g.AutoMigrate(&models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{"unknown-golden-model": true}
+	for _, b := range in.Bindings {
+		names[b.Name] = true
+		if err = g.Create(&models.ModelRoute{ID: b.ID, ClientModel: b.Name, TargetProvider: b.Provider, TargetModel: b.Upstream, Priority: b.Priority, ReasoningEffort: b.Effort, IsActive: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, strategy := range in.Policies {
+		names[name] = true
+		if err = g.Create(&models.ModelPolicy{ClientModel: name, Strategy: strategy}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.RefreshModelRouteCache(g)
+	var ps []*provider.Provider
+	for _, v := range in.Providers {
+		p := &provider.Provider{ID: v.ID, Enabled: v.Available, NoKey: true, NoChat: v.NoChat, IncludeNonChat: v.IncludeNonChat, ModelAliases: v.Aliases, ModelCapabilities: map[string][]string{}}
+		switch {
+		case v.Rerank:
+			p.Endpoints.OpenAIChat = "https://fixture.invalid"
+		case v.Embedding:
+			p.Endpoints.Gemini = "https://fixture.invalid"
+		default:
+			p.Endpoints.Anthropic = "https://fixture.invalid"
+		}
+		for _, m := range v.Models {
+			p.StaticModels = append(p.StaticModels, m.ID)
+			names[m.ID] = true
+			names[p.ID+"/"+m.ID] = true
+			for _, op := range m.Operations {
+				p.ModelCapabilities[m.ID] = append(p.ModelCapabilities[m.ID], string(op))
+			}
+		}
+		ps = append(ps, p)
+	}
+	// No real endpoints or keys are needed to replay catalog eligibility.
+	reg := provider.NewRegistryWithProviders(&http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		fmt.Fprint(w, `{"data":[],"models":[]}`)
+		return w.Result(), nil
+	})}, ps...)
+	for i, p := range ps {
+		if in.Providers[i].State != provider.CatalogCold && p.Available() {
+			if _, err = reg.Catalog().Refresh(t.Context(), p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s := New(reg, g, nil)
+	for _, n := range slices.Sorted(maps.Keys(names)) {
+		names[strings.ToUpper(n)] = true
+		names[provider.CanonicalModelID(n)] = true
+		names[n+":free"] = true
+	}
+	count := 0
+	for _, allowed := range [][]string{nil, {ps[0].ID, ps[1].ID}, {ps[1].ID}} {
+		caller := &clientkey.Caller{AllowedProviders: allowed}
+		for _, cool := range []int{0, 1, len(ps)} {
+			cd := router.NewCooldown()
+			for _, p := range ps[:cool] {
+				cd.MarkFailure(p.ID, 403, "fixture")
+			}
+			old := router.New(reg, cd)
+			deps := s.orderDependencies()
+			deps.Cooldown = cd
+			planner := routing.Planner{Compiler: s.Compiler, Dependencies: deps}
+			for _, proto := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp, ir.ProtoAnthropic, ir.ProtoGemini} {
+				for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank} {
+					for _, mode := range []routing.LookupMode{routing.Full, routing.Published} {
+						for _, header := range []string{"", ps[0].ID} {
+							for _, name := range slices.Sorted(maps.Keys(names)) {
+								req := routing.Request{Name: name, Kind: kind, Protocol: proto, Mode: mode, ProviderOverride: header, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider, DryRun: true, Input: &ir.Request{Model: name}}
+								next, ne := planner.Plan(t.Context(), req)
+								prev, pe := legacyGolden(t, s, old, caller, req)
+								if !routing.Equivalent(prev, pe, next, ne) {
+									t.Errorf("name=%q allowed=%v cool=%d proto=%s kind=%s mode=%d header=%s old=%+v %v new=%+v %v", name, allowed, cool, proto, kind, mode, header, prev, pe, next, ne)
+								}
+								count++
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d names x %d combinations = %d comparisons", len(names), count/len(names), count)
+}
+
+func legacyGolden(t *testing.T, s *Server, old *router.Router, caller *clientkey.Caller, r routing.Request) (*router.Plan, *ir.GatewayError) {
+	scope := router.Scope{AllowProvider: caller.AllowsProvider, DryRun: true}
+	if ge := checkCallerModel(caller, r.Name); ge != nil {
+		return nil, ge
+	}
+	var p *router.Plan
+	var ge *ir.GatewayError
+	switch {
+	case r.Kind == provider.Embedding:
+		p, ge = old.ResolveEmbeddingScoped(t.Context(), r.Name, r.ProviderOverride, scope)
+	case r.Kind == provider.Rerank:
+		p, ge = old.ResolveRerankScoped(t.Context(), r.Name, r.ProviderOverride, scope)
+	case r.Mode == routing.Published:
+		p, ge = old.ResolvePublishedScoped(t.Context(), r.Name, scope)
+	default:
+		p, ge = old.ResolveScoped(t.Context(), r.Name, r.ProviderOverride, scope)
+	}
+	if ge == nil {
+		ge = applyCallerPolicy(caller, p)
+	}
+	if ge == nil && r.Kind == provider.Chat {
+		ge = filterWebSearchCandidates(p, r.Input, r.Protocol, false)
+		if ge == nil {
+			s.orderPlan(p, r.Input, "")
+		}
+	}
+	return p, ge
+}
