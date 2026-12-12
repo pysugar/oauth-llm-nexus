@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,16 +33,18 @@ const maxRequestBodyBytes = 32 * 1024 * 1024
 
 // Server coordinates incoming inference requests across 4 frontend protocols and N backends.
 type Server struct {
-	Compiler    *routing.Compiler
-	Registry    *provider.Registry
-	Router      *router.Router
-	Cooldown    *router.Cooldown
-	RespStore   *ir.ResponseStore
-	Metrics     *Metrics
-	DB          *gorm.DB
-	Monitor     *monitor.ProxyMonitor
-	exporter    *prometheusMetrics
-	catalogWait time.Duration
+	shadowEnabled bool
+	shadowLogs    shadowLimiter
+	Compiler      *routing.Compiler
+	Registry      *provider.Registry
+	Router        *router.Router
+	Cooldown      *router.Cooldown
+	RespStore     *ir.ResponseStore
+	Metrics       *Metrics
+	DB            *gorm.DB
+	Monitor       *monitor.ProxyMonitor
+	exporter      *prometheusMetrics
+	catalogWait   time.Duration
 
 	// Stream overrides DefaultStreamPolicy (tests shrink the timers).
 	Stream *StreamPolicy
@@ -71,15 +74,16 @@ func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *S
 	cd := router.NewCooldown()
 	rtr := router.New(reg, cd)
 	s := &Server{
-		Registry:    reg,
-		Router:      rtr,
-		Cooldown:    cd,
-		RespStore:   ir.NewResponseStore(0, 0),
-		Metrics:     NewMetrics(),
-		DB:          database,
-		Monitor:     pm,
-		exporter:    newPrometheusMetrics(),
-		catalogWait: catalogWaitFromEnv(),
+		shadowEnabled: os.Getenv("NEXUS_ROUTING_SHADOW") == "1",
+		Registry:      reg,
+		Router:        rtr,
+		Cooldown:      cd,
+		RespStore:     ir.NewResponseStore(0, 0),
+		Metrics:       NewMetrics(),
+		DB:            database,
+		Monitor:       pm,
+		exporter:      newPrometheusMetrics(),
+		catalogWait:   catalogWaitFromEnv(),
 	}
 	if reg != nil {
 		s.Compiler = routing.NewCompiler(reg)
@@ -317,15 +321,19 @@ func (s *Server) handleInference(
 	// Client key allowlists: the model alias is checked before routing, providers are filtered from the resolved plan before any upstream call.
 	caller := clientkey.FromContext(r.Context())
 	var plan *router.Plan
+	var shadow *shadowCheck
 	routeStart := time.Now()
 	scope := s.routingScope(r, caller)
 	if r.Context().Value(textChatKey{}) == true {
 		if view, err := s.chatCatalogView(r.Context()); err != nil {
 			ge = chatCatalogUnavailable()
 		} else {
-			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), time.Now().UTC().Format(time.DateOnly), view, scope)
+			today := time.Now().UTC().Format(time.DateOnly)
+			shadow = s.beginShadow(r, provider.Chat, irReq.Model, irReq, view, today)
+			plan, ge = s.resolveTextChat(r.Context(), irReq.Model, textChatCaller(caller), today, view, scope)
 		}
 	} else {
+		shadow = s.beginShadow(r, provider.Chat, irReq.Model, irReq, nil, "")
 		ge = checkCallerModel(caller, irReq.Model)
 		if ge == nil {
 			plan, ge = resolveRequestPlan(r, irReq.Model, scope, s.Router.ResolveScoped)
@@ -343,6 +351,10 @@ func (s *Server) handleInference(
 	}
 	if ge == nil {
 		s.orderPlan(plan, irReq, ci.Session)
+	}
+	// A spend cap short-circuits ordering and is outside the routing comparison.
+	if ge == nil || ge.Code != "gateway_key_limit" {
+		shadow.finish(r, plan, ge)
 	}
 	if ge != nil {
 		s.recordError(r, "", irReq.Model, ge.HTTPStatus, time.Since(startTime), ge.Message)

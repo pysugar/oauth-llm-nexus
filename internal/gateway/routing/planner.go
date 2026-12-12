@@ -197,7 +197,7 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 				return nil
 			}
 			nk, nc := len(keys), len(cooling)
-			healthy, keys, cooling = Bucket(q.Cooldown, q.out, c, healthy, keys, cooling)
+			healthy, keys, cooling = bucket(q.Cooldown, q.out, c, healthy, keys, cooling, q.DryRun)
 			if len(keys) > nk {
 				d.Outcome, d.Reason = "demoted", "keys_cooling"
 			}

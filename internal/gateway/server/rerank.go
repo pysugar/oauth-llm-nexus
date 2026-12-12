@@ -10,6 +10,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
@@ -42,6 +43,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	var plan *router.Plan
 	routeStart := time.Now()
 	scope := s.routingScope(r, caller)
+	shadow := s.beginShadow(r, provider.Rerank, req.Model, nil, nil, "")
 	ge := checkCallerModel(caller, req.Model)
 	if ge == nil {
 		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveRerankScoped)
@@ -50,6 +52,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 		ge = applyCallerPolicy(caller, plan)
 	}
 	noteRoute(r, routeStart, ge)
+	shadow.finish(r, plan, ge)
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)
 	}

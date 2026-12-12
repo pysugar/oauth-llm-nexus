@@ -495,7 +495,12 @@ func (kr *KeyRing) MarkSuccess(key string) {
 }
 
 // HealthyCount returns how many configured keys are not currently cooling down.
-func (kr *KeyRing) HealthyCount() int {
+func (kr *KeyRing) HealthyCount() int { return kr.healthyCount(false) }
+
+// PeekHealthyCount leaves expired entries untouched during shadow planning.
+func (kr *KeyRing) PeekHealthyCount() int { return kr.healthyCount(true) }
+
+func (kr *KeyRing) healthyCount(peek bool) int {
 	if kr == nil {
 		return 0
 	}
@@ -507,7 +512,7 @@ func (kr *KeyRing) HealthyCount() int {
 	now := kr.now()
 	count := 0
 	for _, k := range kr.keys {
-		if kr.isHealthyLocked(k, now) {
+		if peek && !now.Before(kr.coolUntil[k]) || !peek && kr.isHealthyLocked(k, now) {
 			count++
 		}
 	}

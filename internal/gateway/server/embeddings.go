@@ -99,6 +99,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	var plan *router.Plan
 	routeStart := time.Now()
 	scope := s.routingScope(r, caller)
+	shadow := s.beginShadow(r, provider.Embedding, req.Model, nil, nil, "")
 	ge := checkCallerModel(caller, req.Model)
 	if ge == nil {
 		plan, ge = resolveRequestPlan(r, req.Model, scope, s.Router.ResolveEmbeddingScoped)
@@ -107,6 +108,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 		ge = applyCallerPolicy(caller, plan)
 	}
 	noteRoute(r, routeStart, ge)
+	shadow.finish(r, plan, ge)
 	if ge == nil {
 		ge = s.checkCallerCap(w, r)
 	}

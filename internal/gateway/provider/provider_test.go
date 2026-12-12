@@ -489,3 +489,17 @@ func TestAnthropicXAIPerplexityPresetsAndURLs(t *testing.T) {
 		t.Fatalf("perplexity base override must not append /v1, got %q err=%v", pu, err)
 	}
 }
+
+func TestPeekHealthyCountPreservesExpiredKeys(t *testing.T) {
+	ring := NewKeyRing(false, "one", "two")
+	now := time.Now()
+	ring.nowFunc = func() time.Time { return now }
+	ring.coolUntil["one"] = now.Add(-time.Minute)
+	ring.coolUntil["two"] = now.Add(time.Minute)
+	if ring.PeekHealthyCount() != 1 || len(ring.coolUntil) != 2 {
+		t.Fatal("peek changed expiration state")
+	}
+	if ring.HealthyCount() != 1 || len(ring.coolUntil) != 1 {
+		t.Fatal("execution did not prune expired key")
+	}
+}
