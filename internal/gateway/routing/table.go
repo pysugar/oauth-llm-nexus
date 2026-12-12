@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-
-	"gorm.io/gorm"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"gorm.io/gorm"
 )
 
 type Origin string
@@ -67,7 +66,16 @@ func (t *Table) Names() []string { return slices.Clone(t.listed) }
 
 // compile consumes an immutable routing configuration ordered by priority and row ID.
 func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, stamp InputStamp) *Table {
-	t := &Table{BuiltAt: time.Now(), stamp: stamp, providers: views, byID: make(map[string]provider.RoutingView), routes: routes, names: make(map[string]*Entry)}
+	count := 0
+	for _, v := range views {
+		count += v.ModelCount()
+	}
+	size := count + len(routes)
+	t := &Table{BuiltAt: time.Now(), stamp: stamp, providers: views, byID: make(map[string]provider.RoutingView, len(views)), routes: routes, names: make(map[string]*Entry, size), listed: make([]string, 0, size)}
+	// Allocate discovered entries and their first targets together. Cap each
+	// target slice at one so shared names grow independently.
+	entries := make([]Entry, count)
+	targets := make([]Target, count)
 	t.stamp.Generations = make(map[string]uint64, len(views))
 	for _, v := range views {
 		t.byID[v.P.ID] = v
@@ -101,7 +109,10 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 		for id := range v.RangeModels {
 			e := t.names[id]
 			if e == nil {
-				e = &Entry{Name: id, Strategy: models.StrategyFailover, Origin: Discovered}
+				e = &entries[0]
+				entries = entries[1:]
+				*e = Entry{Name: id, Strategy: models.StrategyFailover, Origin: Discovered, Targets: targets[:0:1]}
+				targets = targets[1:]
 				t.names[id] = e
 			}
 			if e.Origin == Alias {

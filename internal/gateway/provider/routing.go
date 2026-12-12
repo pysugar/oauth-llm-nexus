@@ -12,6 +12,13 @@ type RoutingView struct {
 	snap       *catalogSnapshot
 }
 
+func (v RoutingView) ModelCount() int {
+	if v.snap == nil {
+		return 0
+	}
+	return len(v.snap.models)
+}
+
 func (v RoutingView) RangeModels(yield func(string) bool) {
 	if v.snap != nil {
 		for _, m := range v.snap.models {
