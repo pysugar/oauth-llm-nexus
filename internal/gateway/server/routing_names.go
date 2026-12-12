@@ -251,11 +251,14 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 	}
 	out := s.dryPlan(r, routing.Request{Name: name})
 	out["similar"], out["problem"] = table.Similar(entry), s.nameProblem(entry)
-	options := map[string][]string{}
+	options := map[string]map[string][]string{}
 	for _, target := range entry.Targets {
 		if p, ok := s.Registry.Get(target.Provider); ok {
 			if family := openAIReasoningFamily(p, target.Upstream); family != "" {
-				options[target.Upstream] = effortOptions(family)
+				if options[p.ID] == nil {
+					options[p.ID] = map[string][]string{}
+				}
+				options[p.ID][target.Upstream] = effortOptions(family)
 			}
 		}
 	}

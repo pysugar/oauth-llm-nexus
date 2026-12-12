@@ -66,12 +66,6 @@
       btn_hide: "收起详情",
       effort_title: "模型默认参数 · 推理强度",
       effort_help: "按实际命中的模型家族生效。客户端可按请求指定强度。修改后即刻保存。",
-      effort_candidate: "默认推理 {effort}",
-      effort_candidate_label: "默认推理",
-      effort_candidate_help: "仅此路由候选使用。请求显式指定档位时，以请求档位为准。",
-      effort_inherit: "继承 · {effort}",
-      effort_candidate_saved: "{model} 的候选推理档位已保存",
-      effort_unconfigured: "未配置",
       candidate_count: "{count} 个候选",
       effort_upstream: "上游默认",
       effort_saved: "{family} 已保存",
@@ -137,90 +131,12 @@
       added_route: "已添加候选：{model} → {provider}",
       removed_route: "已移除候选",
       routes_rail_title: "公开模型名",
-      new_alias_btn: "+ 新建",
-      routes_search: "搜索模型名、上游模型或后端",
-      routes_group_aliases: "我的别名",
-      routes_group_multi: "多后端同名",
-      routes_group_catalog: "目录中的模型",
-      routes_group_stale: "只剩失效路由的别名",
-      routes_catalog_more: "还有 {n} 个，请缩小搜索范围",
-      routes_no_match: "没有匹配的模型名",
-      routes_stale_banner: "{n} 条路由指向已删除的后端",
-      routes_stale_view: "查看",
-      routes_stale_hide: "收起",
-      routes_stale_cleanup: "清理",
-      routes_cleanup_confirm: "删除 {n} 条指向已删除后端的路由？删除后不能恢复。",
-      routes_cleaned: "已删除 {n} 条失效路由",
-      routes_cleanup_failed: "清理失败",
-      routes_empty: "在左侧选一个模型名，或点「+ 新建」创建别名。",
-      route_nowhere: "无处可去",
-      route_kind_alias: "别名",
-      route_kind_catalog: "目录自动匹配",
-      health_ok: "正常",
-      health_degraded: "降级",
-      health_down: "不可用",
-      route_goes: "请求会走 #{n} {provider} → {model}",
-      route_goes_now: "首选不可用，现在会走 #{n} {provider} → {model}",
-      route_rotating: "按「{how}」在 {ok} 个健康候选之间分配",
-      route_pinned_down: "固定在 {provider}，它现在不可用，请求会失败",
-      route_last_resort: "没有健康的候选；请求仍会先试 #{n} {provider}，很可能同样失败",
-      route_down: "没有可用的候选，请求会失败",
-      state_keys_cooling: "密钥全部冷却",
-      state_cooling: "冷却中",
-      state_off: "后端已停用",
-      state_no_credentials: "缺少密钥或地址",
-      state_unregistered: "后端已删除",
-      state_recover_in: "，{t} 后恢复",
       keys_cooling_label: "密钥冷却",
-      serving_here: "当前走这里",
-      latency_hint: "近期平均延迟",
-      source_route: "已保存",
-      source_catalog: "目录",
-      match_canonical: "规范名匹配",
-      cand_title: "候选",
-      cand_order_hint: "按顺序尝试，用 ↑↓ 调整。",
-      cand_others: "这些后端也提供此模型，但不在候选里：",
-      catalog_unsaved: "还没有保存路由：按后端配置顺序自动匹配。保存后可以调整顺序、增删候选。",
-      save_as_routes: "保存为路由",
-      save_routes_failed: "保存路由失败",
-      show_advanced: "高级",
-      move_up: "上移",
-      move_down: "下移",
-      reordered: "已调整顺序",
-      reorder_failed: "调整顺序失败，已重新加载",
-      set_preferred: "设为首选",
-      remove_cand: "移除",
-      remove_cand_confirm: "从 {model} 移除候选 {provider} → {target}？",
-      remove_cand_failed: "移除失败",
-      add_cand_title: "添加候选",
-      add_cand_provider: "后端",
-      add_cand_model: "上游模型",
-      add_cand_model_ph: "默认与模型名相同",
-      add_cand_btn: "添加",
-      add_cand_failed: "添加候选失败",
-      already_candidate: "已在候选中",
-      delete_alias: "删除别名",
-      delete_alias_confirm: "删除别名 {model} 的 {n} 条路由和策略？之后客户端再用这个名字，会回到按目录自动匹配，没有匹配时报错。",
-      delete_alias_failed: "删除别名失败",
-      alias_deleted: "已删除别名 {model}",
-      alias_created: "已创建别名 {model}",
-      new_alias_title: "新建别名",
-      new_alias_sub: "客户端用这个名字调用，网关按候选顺序转发。先选第一个候选，创建后可继续添加。",
-      new_alias_name: "别名",
-      new_alias_create: "创建",
-      new_alias_need: "请填写别名并选择后端",
-      cancel: "取消",
-      strategy_label: "策略",
       strategy_failover: "故障转移",
       strategy_pinned: "固定",
       strategy_rotate: "轮询",
       strategy_usage: "最少使用",
       strategy_fastest: "最快",
-      strategy_failover_desc: "按顺序用第一个健康的候选，出错依次转下一个。",
-      strategy_pinned_desc: "只用第 1 个候选，它不可用时直接报错。",
-      strategy_rotate_desc: "在健康的候选之间轮流使用。",
-      strategy_usage_desc: "优先用近一小时用量最少的候选。",
-      strategy_fastest_desc: "优先用平均延迟最低的候选。",
       switch_failed: "设为首选失败",
       policy_failed: "修改策略失败",
       refreshed: "已刷新 {id} 模型目录（{n} 个）",
@@ -377,12 +293,6 @@
       btn_hide: "Hide Details",
       effort_title: "Model defaults · reasoning effort",
       effort_help: "Applies to the resolved model family. Clients can specify effort per request. Changes save immediately.",
-      effort_candidate: "Default reasoning {effort}",
-      effort_candidate_label: "Default reasoning",
-      effort_candidate_help: "Applies only to this route candidate. An explicit request effort takes precedence.",
-      effort_inherit: "Inherit · {effort}",
-      effort_candidate_saved: "Reasoning saved for the {model} candidate",
-      effort_unconfigured: "Not configured",
       candidate_count: "{count} candidates",
       effort_upstream: "Upstream default",
       effort_saved: "{family} saved",
@@ -448,90 +358,12 @@
       added_route: "Candidate added: {model} → {provider}",
       removed_route: "Candidate removed",
       routes_rail_title: "Model names",
-      new_alias_btn: "+ New",
-      routes_search: "Search names, upstream models or backends",
-      routes_group_aliases: "My aliases",
-      routes_group_multi: "Same name, several backends",
-      routes_group_catalog: "Catalog models",
-      routes_group_stale: "Aliases with only dead routes",
-      routes_catalog_more: "{n} more; narrow the search",
-      routes_no_match: "No matching model names",
-      routes_stale_banner: "{n} routes point at deleted backends",
-      routes_stale_view: "Show",
-      routes_stale_hide: "Hide",
-      routes_stale_cleanup: "Clean up",
-      routes_cleanup_confirm: "Delete {n} routes that point at deleted backends? This cannot be undone.",
-      routes_cleaned: "Deleted {n} dead routes",
-      routes_cleanup_failed: "Cleanup failed",
-      routes_empty: "Pick a model name on the left, or create an alias with + New.",
-      route_nowhere: "nowhere to go",
-      route_kind_alias: "Alias",
-      route_kind_catalog: "Catalog match",
-      health_ok: "Healthy",
-      health_degraded: "Degraded",
-      health_down: "Down",
-      route_goes: "requests go to #{n} {provider} → {model}",
-      route_goes_now: "the first choice is unavailable; requests now go to #{n} {provider} → {model}",
-      route_rotating: "{how} across {ok} healthy candidates",
-      route_pinned_down: "pinned to {provider}, which is unavailable, so requests fail",
-      route_last_resort: "no healthy candidate; requests still try #{n} {provider} first and will likely fail the same way",
-      route_down: "no usable candidate, so requests fail",
-      state_keys_cooling: "All keys cooling",
-      state_cooling: "Cooling down",
-      state_off: "Backend disabled",
-      state_no_credentials: "Missing key or endpoint",
-      state_unregistered: "Backend deleted",
-      state_recover_in: ", back in {t}",
       keys_cooling_label: "Keys cooling",
-      serving_here: "Serving",
-      latency_hint: "Recent average latency",
-      source_route: "Saved",
-      source_catalog: "Catalog",
-      match_canonical: "canonical match",
-      cand_title: "Candidates",
-      cand_order_hint: "Tried in order; use ↑↓ to change it.",
-      cand_others: "These backends also serve this model but are not candidates:",
-      catalog_unsaved: "No saved routes: backends are matched from catalogs in configuration order. Save them as routes to reorder, add or remove.",
-      save_as_routes: "Save as routes",
-      save_routes_failed: "Saving routes failed",
-      show_advanced: "Advanced",
-      move_up: "Move up",
-      move_down: "Move down",
-      reordered: "Order saved",
-      reorder_failed: "Reordering failed; reloaded",
-      set_preferred: "Make first",
-      remove_cand: "Remove",
-      remove_cand_confirm: "Remove candidate {provider} → {target} from {model}?",
-      remove_cand_failed: "Removing failed",
-      add_cand_title: "Add a candidate",
-      add_cand_provider: "Backend",
-      add_cand_model: "Upstream model",
-      add_cand_model_ph: "Defaults to the model name",
-      add_cand_btn: "Add",
-      add_cand_failed: "Adding the candidate failed",
-      already_candidate: "already a candidate",
-      delete_alias: "Delete alias",
-      delete_alias_confirm: "Delete the {n} routes and the strategy of {model}? Clients using this name fall back to catalog matching, or get an error when nothing matches.",
-      delete_alias_failed: "Deleting the alias failed",
-      alias_deleted: "Deleted alias {model}",
-      alias_created: "Created alias {model}",
-      new_alias_title: "New alias",
-      new_alias_sub: "Clients call this name and the gateway forwards to its candidates in order. Pick the first candidate now and add more after.",
-      new_alias_name: "Alias",
-      new_alias_create: "Create",
-      new_alias_need: "Enter an alias and pick a backend",
-      cancel: "Cancel",
-      strategy_label: "Strategy",
       strategy_failover: "Failover",
       strategy_pinned: "Pinned",
       strategy_rotate: "Rotate",
       strategy_usage: "Least used",
       strategy_fastest: "Fastest",
-      strategy_failover_desc: "Use the first healthy candidate in order; on errors move to the next.",
-      strategy_pinned_desc: "Use only candidate #1; fail when it is unavailable.",
-      strategy_rotate_desc: "Take turns across healthy candidates.",
-      strategy_usage_desc: "Prefer the candidate with the least use in the last hour.",
-      strategy_fastest_desc: "Prefer the candidate with the lowest average latency.",
       switch_failed: "Making it first failed",
       policy_failed: "Changing the strategy failed",
       refreshed: "Refreshed {id} catalog ({n} models)",
@@ -652,7 +484,7 @@
     providerQueries: {},
     modelProbes: {},
     probeExpanded: {},
-    routing: { selected: "", query: "", creating: false, showStale: false, advanced: false, addProvider: "", addModel: "" },
+    routing: { selected: "", creating: false },
     familyEfforts: null,
     catalogTab: "models", // "models" or "rules" (chat catalog rules)
     tester: {
@@ -706,12 +538,12 @@
   const chatCatalog = window.createChatCatalog({
     el, apiJSON, chinese: () => state.lang === "zh", togglePill: renderTogglePill
   });
+  const routingView = window.createRoutingView({el, apiJSON, state, t, showToast, setView, syncAll, jumpToTester});
   const modelCatalog = window.createModelCatalog({
     el, apiJSON, kindLabel, modelDate, chinese: () => state.lang === "zh",
     openTester: (model, provider) => jumpToTester(model, provider, false, true),
     onTagsChanged: () => chatCatalog.load(),
-    aliasNames: () => state.models.filter((m) => m.explicit).map((m) => m.client_model).sort(),
-    addToRoute: (alias, provider, model) => jumpToRoutingEditor(alias, provider, model)
+    addToRoute: routingView.addToRoute
   });
   let toastTimer = null;
 
@@ -902,7 +734,7 @@
     } catch (_) {
       data = { error: text };
     }
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, etag: res.headers.get("ETag") };
   }
 
   // Theme & Language
@@ -954,8 +786,6 @@
     $("#providersRailFoot").textContent = t("free_only_hint");
 
     $("#routesRailTitle").textContent = t("routes_rail_title");
-    $("#newAliasBtn").textContent = t("new_alias_btn");
-    $("#routingSearchInput").placeholder = t("routes_search");
 
     $("#testerTitle").textContent = t("tester_title");
     $("#testerSub").textContent = t("tester_sub");
@@ -1018,7 +848,7 @@
     document.querySelectorAll("[data-view-panel]").forEach((sec) => {
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
-    if (viewName === "routing") renderRoutingView();
+    if (viewName === "routing") routingView.render();
     if (viewName === "catalog") { renderCatalogTabs(); modelCatalog.load(); chatCatalog.load(); }
     if (viewName === "tester") loadTesterPlan();
     if (viewName === "connect") {
@@ -1240,7 +1070,7 @@
     if (state.view === "catalog") { renderCatalogTabs(); modelCatalog.render(); chatCatalog.render(); }
     renderProvidersRail();
     renderProviderDetail();
-    renderRoutingView();
+    routingView.render();
     renderTesterResults();
     if (state.view === "connect") renderConnectView();
   }
@@ -1754,7 +1584,7 @@
               type: "button",
               class: "btn sm subtle",
               text: t("btn_bind"),
-              onClick: () => jumpToRoutingEditor(modelId, p.id, modelId)
+              onClick: () => routingView.open(modelId)
             })
           )
         ),
@@ -1833,618 +1663,8 @@
     refreshStatsOnly();
   }
 
-  // View 2: Routing — where a public model name goes, and why
-  const STRATEGIES = ["failover", "pinned", "rotate", "usage", "fastest"];
-
-  function healthDot(health) {
-    return health === "ok" ? "ok" : health === "degraded" ? "warn" : "err";
-  }
-
-  function stateDot(st) {
-    return st === "ok" ? "ok" : st === "keys_cooling" || st === "cooling" ? "warn" : "err";
-  }
-
-  function stateLabel(c) {
-    switch (c.state) {
-      case "ok": return t("health_ok");
-      case "keys_cooling": return t("state_keys_cooling");
-      case "cooling": return t("state_cooling");
-      case "disabled": return t(c.state_detail === "off" ? "state_off" : "state_no_credentials");
-      case "unregistered": return t("state_unregistered");
-      default: return c.state || "?";
-    }
-  }
-
-  // Punctuation follows the UI language.
   function colon() {
     return state.lang === "zh" ? "：" : ": ";
-  }
-
-  function stateText(c) {
-    let text = stateLabel(c);
-    if (c.state_detail && (c.state === "keys_cooling" || c.state === "cooling")) {
-      text += state.lang === "zh" ? "（" + c.state_detail + "）" : " (" + c.state_detail + ")";
-    }
-    if (c.state_seconds > 0) text += t("state_recover_in", { t: formatDurationSec(c.state_seconds) });
-    return text;
-  }
-
-  function routeCandidates(m) {
-    return (m && m.candidates) || [];
-  }
-
-  function savedRoutes(m) {
-    return routeCandidates(m).filter((c) => c.source === "db");
-  }
-
-  function routeMatches(m, q) {
-    if ((m.client_model || "").toLowerCase().includes(q)) return true;
-    if ((m.canonical_id || "").toLowerCase().includes(q)) return true;
-    return routeCandidates(m).some((c) =>
-      (c.provider || "").toLowerCase().includes(q) || (c.target_model || "").toLowerCase().includes(q));
-  }
-
-  function routeGroups() {
-    const q = state.routing.query.trim().toLowerCase();
-    const groups = { aliases: [], multi: [], catalog: [], catalogTotal: 0, stale: [], staleRoutes: 0 };
-    state.models.forEach((m) => {
-      const routes = savedRoutes(m);
-      const dead = routes.filter((c) => c.unregistered).length;
-      groups.staleRoutes += dead;
-      const hit = !q || routeMatches(m, q);
-      if (m.explicit && dead === routes.length) {
-        if (hit) groups.stale.push(m);
-      } else if (m.explicit) {
-        if (hit) groups.aliases.push(m);
-      } else if (m.multi_backend) {
-        if (hit) groups.multi.push(m);
-      } else if (q && hit) {
-        groups.catalog.push(m);
-      }
-    });
-    groups.catalogTotal = groups.catalog.length;
-    groups.catalog = groups.catalog.slice(0, 20);
-    return groups;
-  }
-
-  function currentRouteModel() {
-    return state.models.find((m) => m.client_model === state.routing.selected) || null;
-  }
-
-  function selectRoute(name) {
-    state.routing.selected = name;
-    state.routing.creating = false;
-    state.routing.addProvider = "";
-    state.routing.addModel = "";
-    const hash = "#routing/" + encodeURIComponent(name);
-    if (state.view === "routing" && window.location.hash !== hash) history.replaceState(null, "", hash);
-    renderRoutingView();
-  }
-
-  function routeRailItem(m) {
-    const cands = routeCandidates(m);
-    const serving = m.serving_index >= 0 ? cands[m.serving_index] : null;
-    const count = m.explicit ? savedRoutes(m).length : cands.length;
-    return el("button", {
-      type: "button",
-      class: "rail-item" + (m.client_model === state.routing.selected && !state.routing.creating ? " on" : ""),
-      title: m.client_model,
-      onClick: () => selectRoute(m.client_model)
-    },
-      el("div", { class: "rail-item-main" },
-        el("div", { class: "rail-item-title" },
-          el("i", { class: "dot " + healthDot(m.health) }),
-          el("span", { class: "rail-item-name mono", text: m.client_model })
-        ),
-        el("div", { class: "rail-item-sub", text: serving ? "→ " + serving.provider : t("route_nowhere") })
-      ),
-      el("div", { class: "rail-item-right" },
-        el("span", { class: "muted-count", text: t("candidate_count", { count }) }),
-        m.explicit && m.strategy !== "failover" ? el("span", { class: "muted-count", text: t("strategy_" + m.strategy) }) : null
-      )
-    );
-  }
-
-  function renderRoutesRail(groups) {
-    const list = $("#routesRailList");
-    const foot = $("#routesRailFoot");
-    if (!list) return;
-    const section = (key, items, extra) => items.length ? [
-      el("div", { class: "rail-group", text: t(key) + " (" + items.length + ")" }),
-      items.map(routeRailItem),
-      extra || null
-    ] : null;
-    const nodes = [
-      section("routes_group_aliases", groups.aliases),
-      section("routes_group_multi", groups.multi),
-      section("routes_group_catalog", groups.catalog, groups.catalogTotal > groups.catalog.length
-        ? el("div", { class: "rail-note", text: t("routes_catalog_more", { n: groups.catalogTotal - groups.catalog.length }) }) : null),
-      state.routing.showStale ? section("routes_group_stale", groups.stale) : null
-    ].flat(Infinity).filter(Boolean);
-    list.replaceChildren(...(nodes.length ? nodes : [el("div", { class: "rail-note", text: t("routes_no_match") })]));
-
-    foot.hidden = groups.staleRoutes === 0;
-    if (groups.staleRoutes > 0) {
-      foot.replaceChildren(el("div", { class: "rail-stale" },
-        el("span", { text: "⚠ " + t("routes_stale_banner", { n: groups.staleRoutes }) }),
-        groups.stale.length ? el("button", {
-          type: "button",
-          class: "btn sm subtle",
-          text: t(state.routing.showStale ? "routes_stale_hide" : "routes_stale_view"),
-          onClick: () => { state.routing.showStale = !state.routing.showStale; renderRoutingView(); }
-        }) : null,
-        el("button", { type: "button", class: "btn sm", text: t("routes_stale_cleanup"), onClick: () => cleanupStaleRoutes(groups.staleRoutes) })
-      ));
-    }
-  }
-
-  function routeHealthBanner(m) {
-    const cands = routeCandidates(m);
-    const serving = m.serving_index >= 0 ? cands[m.serving_index] : null;
-    const goes = (key) => serving ? t(key, { n: m.serving_index + 1, provider: serving.provider, model: serving.target_model }) : "";
-    const skipped = cands
-      .map((c, i) => ({ c, i }))
-      .filter(({ c }) => c.state !== "ok" && (!m.explicit || c.source === "db"))
-      .map(({ c, i }) => el("li", { text: "#" + (i + 1) + " " + c.provider + colon() + stateText(c) }));
-    let lead;
-    if (m.health === "ok") {
-      lead = t("health_ok") + colon() + goes("route_goes");
-    } else if (m.health === "degraded") {
-      const rotating = ["rotate", "usage", "fastest"].includes(m.strategy);
-      lead = t("health_degraded") + colon() + (rotating
-        ? t("route_rotating", { how: t("strategy_" + m.strategy), ok: cands.filter((c) => c.state === "ok").length })
-        : goes("route_goes_now"));
-    } else if (serving && m.strategy === "pinned") {
-      lead = t("health_down") + colon() + t("route_pinned_down", { provider: serving.provider });
-    } else if (serving) {
-      lead = t("health_down") + colon() + t("route_last_resort", { n: m.serving_index + 1, provider: serving.provider });
-    } else {
-      lead = t("health_down") + colon() + t("route_down");
-    }
-    const cls = m.health === "ok" ? "notice-banner" : m.health === "degraded" ? "notice-banner warn" : "notice-banner err";
-    return el("div", { class: cls + " route-health", role: "status" },
-      el("div", { text: lead }),
-      skipped.length ? el("ul", null, skipped) : null
-    );
-  }
-
-  function renderRouteCandidateRow(m, c, idx, routes) {
-    const isRoute = c.source === "db";
-    const pos = isRoute ? routes.indexOf(c) : -1;
-    const advanced = state.routing.advanced;
-    const serving = idx === m.serving_index;
-    const recoverable = c.state === "cooling" || c.state === "keys_cooling";
-    const first = m.explicit ? pos === 0 : idx === 0;
-    return el("div", { class: "cand-row" + (serving ? " active" : "") },
-      el("div", { class: "cand-left" },
-        m.explicit && isRoute ? el("span", { class: "cand-move" },
-          el("button", { type: "button", class: "btn sm subtle", text: "↑", title: t("move_up"), "aria-label": t("move_up") + " " + c.provider, disabled: pos <= 0, onClick: () => moveRoute(m, pos, -1) }),
-          el("button", { type: "button", class: "btn sm subtle", text: "↓", title: t("move_down"), "aria-label": t("move_down") + " " + c.provider, disabled: pos >= routes.length - 1, onClick: () => moveRoute(m, pos, 1) })
-        ) : null,
-        el("span", { class: "tag mono", text: "#" + (idx + 1) }),
-        el("i", { class: "dot " + stateDot(c.state), title: stateText(c) }),
-        el("strong", { text: c.provider }),
-        el("span", { class: "mono", text: "→ " + (c.target_model || m.client_model) }),
-        serving ? el("span", { class: "tag accent", text: t("serving_here") }) : null,
-        c.state !== "ok" ? el("span", { class: "tag " + (stateDot(c.state) === "warn" ? "warn" : "err"), text: stateLabel(c) + (c.state_seconds > 0 ? " · " + formatDurationSec(c.state_seconds) : ""), title: stateText(c) }) : null,
-        c.latency_ms > 0 ? el("span", { class: "tag", text: c.latency_ms + " ms", title: t("latency_hint") }) : null,
-        c.free_only ? el("span", { class: "tag ok", text: "free" }) : null,
-        advanced ? [
-          el("span", { class: "tag", text: isRoute ? t("source_route") : t("source_catalog") + (c.match_kind === "canonical" ? " · " + t("match_canonical") : "") }),
-          Array.isArray(c.native) && c.native.length ? el("span", { class: "tag", text: c.native.join(" / ") }) : null,
-          c.reasoning?.options?.length || c.default_reasoning_effort ? renderCandidateReasoning(c) : null
-        ] : null
-      ),
-      el("div", { class: "cand-right" },
-        recoverable ? el("button", { type: "button", class: "btn sm subtle", text: t("clear_cd"), title: t("clear_cd_hint"), onClick: () => clearCooldown(c.provider) }) : null,
-        el("button", {
-          type: "button",
-          class: "btn sm subtle",
-          text: t("btn_test"),
-          disabled: !c.available,
-          onClick: () => isRoute
-            ? jumpToTester(c.client_model || m.client_model, c.provider, true, false, c.id)
-            : jumpToTester(c.target_model || m.client_model, c.provider, true, true)
-        }),
-        !first && c.available ? el("button", {
-          type: "button",
-          class: "btn sm",
-          text: t("set_preferred"),
-          onClick: () => m.explicit
-            ? selectPrimaryBackend(m.client_model, c.provider, c.target_model || m.client_model)
-            : promoteCatalogCandidate(m, c)
-        }) : null,
-        isRoute && c.id ? el("button", {
-          type: "button",
-          class: "btn sm danger",
-          text: t("remove_cand"),
-          onClick: () => {
-            if (!window.confirm(t("remove_cand_confirm", { model: m.client_model, provider: c.provider, target: c.target_model }))) return;
-            deleteRouteCandidate(c.id);
-          }
-        }) : null
-      )
-    );
-  }
-
-  function providerModelIds(p) {
-    if (!p) return [];
-    if (Array.isArray(p.models) && p.models.length) return p.models;
-    return (p.model_entries || []).map((e) => e.id);
-  }
-
-  function renderAddCandidate(m) {
-    const taken = new Set(routeCandidates(m).filter((c) => m.explicit ? c.source === "db" : true).map((c) => c.provider));
-    const providers = state.providers.filter((p) => p.available);
-    const provSel = el("select", { "aria-label": t("add_cand_provider") },
-      providers.map((p) => el("option", { value: p.id, text: p.id + (taken.has(p.id) ? " · " + t("already_candidate") : "") })));
-    const fallback = providers.find((p) => !taken.has(p.id)) || providers[0];
-    provSel.value = state.routing.addProvider && providers.some((p) => p.id === state.routing.addProvider)
-      ? state.routing.addProvider : (fallback ? fallback.id : "");
-    const listId = "routeAddModels";
-    const datalist = el("datalist", { id: listId });
-    const modelInput = el("input", { type: "text", list: listId, placeholder: t("add_cand_model_ph"), autocomplete: "off", spellcheck: "false", "aria-label": t("add_cand_model") });
-    const fillModels = () => {
-      const p = state.providers.find((x) => x.id === provSel.value);
-      const ids = providerModelIds(p);
-      datalist.replaceChildren(...ids.slice(0, 500).map((id) => el("option", { value: id })));
-      if (!modelInput.value || modelInput.dataset.auto === "1") {
-        const guess = ids.includes(m.client_model) ? m.client_model : (ids.find((id) => id.endsWith("/" + m.client_model)) || "");
-        modelInput.value = state.routing.addModel || guess;
-        modelInput.dataset.auto = "1";
-      }
-    };
-    provSel.addEventListener("change", () => { state.routing.addProvider = provSel.value; state.routing.addModel = ""; modelInput.dataset.auto = "1"; fillModels(); });
-    modelInput.addEventListener("input", () => { modelInput.dataset.auto = ""; });
-    fillModels();
-    const addBtn = el("button", {
-      type: "button",
-      class: "btn primary",
-      text: t("add_cand_btn"),
-      onClick: async () => {
-        addBtn.disabled = true;
-        try {
-          await addRouteCandidate(m, provSel.value, modelInput.value.trim() || m.client_model);
-          state.routing.addProvider = "";
-          state.routing.addModel = "";
-        } finally {
-          addBtn.disabled = false;
-        }
-      }
-    });
-    return el("div", { class: "add-cand" },
-      el("div", { class: "field" }, el("label", { text: t("add_cand_provider") }), provSel),
-      el("div", { class: "field" }, el("label", { text: t("add_cand_model") }), modelInput, datalist),
-      el("div", { class: "field form-actions" }, addBtn)
-    );
-  }
-
-  function renderNewAliasCard() {
-    const providers = state.providers.filter((p) => p.available);
-    const nameInput = el("input", { type: "text", placeholder: "pkm-chat", autocomplete: "off", spellcheck: "false", value: state.routing.query.trim() });
-    const provSel = el("select", null, providers.map((p) => el("option", { value: p.id, text: p.id })));
-    if (state.routing.addProvider) provSel.value = state.routing.addProvider;
-    const datalist = el("datalist", { id: "newAliasModels" });
-    const modelInput = el("input", { type: "text", list: "newAliasModels", placeholder: t("add_cand_model_ph"), autocomplete: "off", spellcheck: "false", value: state.routing.addModel || "" });
-    const fill = () => {
-      const p = state.providers.find((x) => x.id === provSel.value);
-      datalist.replaceChildren(...providerModelIds(p).slice(0, 500).map((id) => el("option", { value: id })));
-    };
-    provSel.addEventListener("change", fill);
-    fill();
-    const stratSel = el("select", null, STRATEGIES.map((s) => el("option", { value: s, text: t("strategy_" + s) })));
-    const create = el("button", {
-      type: "button",
-      class: "btn primary",
-      text: t("new_alias_create"),
-      onClick: async () => {
-        const name = nameInput.value.trim();
-        if (!name || !provSel.value) {
-          showToast(t("new_alias_need"));
-          return;
-        }
-        create.disabled = true;
-        const ok = await selectPrimaryBackend(name, provSel.value, modelInput.value.trim() || name, stratSel.value);
-        create.disabled = false;
-        if (ok) {
-          state.routing.addProvider = "";
-          state.routing.addModel = "";
-          selectRoute(name);
-          showToast(t("alias_created", { model: name }));
-        }
-      }
-    });
-    const field = (label, ctl) => el("div", { class: "field" }, el("label", { text: label }), ctl);
-    return el("div", { class: "card detail-card" },
-      el("div", { class: "panel-head" },
-        el("div", null,
-          el("h2", { style: "margin:0;font-size:16px", text: t("new_alias_title") }),
-          el("p", { class: "sub", text: t("new_alias_sub") })
-        )
-      ),
-      el("div", { class: "form-grid" },
-        field(t("new_alias_name"), nameInput),
-        field(t("add_cand_provider"), provSel),
-        el("div", { class: "field" }, el("label", { text: t("add_cand_model") }), modelInput, datalist),
-        field(t("strategy_label"), stratSel),
-        el("div", { class: "field form-actions" },
-          create,
-          el("button", { type: "button", class: "btn", text: t("cancel"), onClick: () => { state.routing.creating = false; renderRoutingView(); } })
-        )
-      )
-    );
-  }
-
-  function renderRouteDetail() {
-    const pane = $("#routeDetailPane");
-    if (!pane) return;
-    if (state.routing.creating) {
-      pane.replaceChildren(renderNewAliasCard());
-      return;
-    }
-    const m = currentRouteModel();
-    if (!m) {
-      pane.replaceChildren(el("div", { class: "card empty-state", text: t("routes_empty") }));
-      return;
-    }
-    const cands = routeCandidates(m);
-    const routes = savedRoutes(m);
-    const stratSel = el("select", { "aria-label": t("strategy_label") },
-      STRATEGIES.map((s) => el("option", { value: s, text: t("strategy_" + s) })));
-    stratSel.value = m.strategy || "failover";
-    stratSel.addEventListener("change", () => {
-      stratSel.disabled = true;
-      updateModelPolicy(m.client_model, stratSel.value);
-    });
-
-    const head = el("div", { class: "card detail-card" },
-      el("div", { class: "panel-head" },
-        el("div", { class: "route-head-row" },
-          el("h2", { class: "mono", style: "margin:0;font-size:16px", text: m.client_model }),
-          el("span", { class: "tag " + healthDot(m.health), text: t("health_" + (m.health || "down")) }),
-          el("span", { class: "tag", text: m.explicit ? t("route_kind_alias") : t("route_kind_catalog") })
-        ),
-        el("div", { class: "top-actions" },
-          el("button", { type: "button", class: "btn sm primary", text: t("btn_test"), disabled: m.serving_index < 0, onClick: () => jumpToTester(m.client_model, "", true) }),
-          m.explicit ? el("button", { type: "button", class: "btn sm danger", text: t("delete_alias"), onClick: () => deleteAlias(m) }) : null
-        )
-      ),
-      el("div", { class: "strategy-row" },
-        el("label", { class: "prefer-ctl" }, el("span", { text: t("strategy_label") }), stratSel),
-        el("span", { class: "sub", text: t("strategy_" + (m.strategy || "failover") + "_desc") })
-      ),
-      routeHealthBanner(m)
-    );
-
-    const advBtn = el("button", {
-      type: "button",
-      class: "toggle-pill" + (state.routing.advanced ? " on" : ""),
-      "aria-pressed": String(!!state.routing.advanced),
-      onClick: () => { state.routing.advanced = !state.routing.advanced; renderRouteDetail(); }
-    }, el("i", { class: "toggle-dot" }), el("span", { text: t("show_advanced") }));
-
-    // Saved routes come first in the view; catalog matches beside them are not used, so they are only offered.
-    const shown = m.explicit ? routes : cands;
-    const unused = m.explicit ? cands.filter((c) => c.source !== "db" && c.available) : [];
-    const list = el("div", { class: "route-candidates" },
-      shown.length ? shown.map((c, idx) => renderRouteCandidateRow(m, c, idx, routes)) : el("div", { class: "empty-state", text: t("route_down") }));
-
-    const candCard = el("div", { class: "card detail-card" },
-      el("div", { class: "panel-head" },
-        el("div", null,
-          el("h2", { style: "margin:0;font-size:14px", text: t("cand_title") + " (" + shown.length + ")" }),
-          el("p", { class: "sub", text: m.explicit ? t("cand_order_hint") : t("catalog_unsaved") })
-        ),
-        el("div", { class: "top-actions" },
-          !m.explicit && cands.some((c) => c.available) ? el("button", { type: "button", class: "btn sm", text: t("save_as_routes"), onClick: () => syncModelFailover(m.client_model) }) : null,
-          advBtn
-        )
-      ),
-      list,
-      unused.length ? el("div", { class: "cand-others" },
-        el("span", { class: "sub", text: t("cand_others") }),
-        unused.map((c) => el("button", {
-          type: "button",
-          class: "btn sm subtle",
-          text: "+ " + c.provider + " → " + c.target_model,
-          onClick: () => addRouteCandidate(m, c.provider, c.target_model)
-        }))
-      ) : null,
-      el("h3", { class: "add-cand-title", text: t("add_cand_title") }),
-      renderAddCandidate(m)
-    );
-
-    pane.replaceChildren(head, candCard);
-  }
-
-  function renderRoutingView() {
-    if (!$("#routesRailList")) return;
-    const groups = routeGroups();
-    if (!state.routing.creating && !currentRouteModel() && state.models.length) {
-      const first = groups.aliases[0] || groups.multi[0] || groups.catalog[0];
-      state.routing.selected = first ? first.client_model : "";
-    }
-    $("#routesRailCount").textContent = String(groups.aliases.length);
-    renderRoutesRail(groups);
-    renderRouteDetail();
-  }
-
-  function jumpToRoutingEditor(clientModel, providerId, targetModel) {
-    state.routing.addProvider = providerId || "";
-    state.routing.addModel = targetModel || "";
-    if (state.models.some((m) => m.client_model === clientModel)) {
-      state.routing.selected = clientModel;
-      state.routing.creating = false;
-    } else {
-      state.routing.creating = true;
-    }
-    setView("routing");
-  }
-
-  async function moveRoute(m, pos, dir) {
-    const ids = savedRoutes(m).map((c) => c.id);
-    const to = pos + dir;
-    if (to < 0 || to >= ids.length) return;
-    [ids[pos], ids[to]] = [ids[to], ids[pos]];
-    const r = await apiJSON("/api/gateway/candidates/order", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_model: m.client_model, ids })
-    });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("reorder_failed"));
-      await syncAll();
-      return;
-    }
-    const i = state.models.findIndex((x) => x.client_model === m.client_model);
-    if (i >= 0) state.models[i] = r.data;
-    renderRoutingView();
-    showToast(t("reordered"));
-  }
-
-  async function addRouteCandidate(m, provider, targetModel) {
-    if (!provider) return;
-    if (!m.explicit && routeCandidates(m).some((c) => c.available)) {
-      if (!(await syncModelFailover(m.client_model, true))) return;
-    }
-    const r = await apiJSON("/api/model-routes", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_model: m.client_model, target_provider: provider, target_model: targetModel, priority: 50 })
-    });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("add_cand_failed"));
-      return;
-    }
-    showToast(t("added_route", { model: m.client_model, provider }));
-    await syncAll();
-  }
-
-  async function promoteCatalogCandidate(m, c) {
-    if (!(await syncModelFailover(m.client_model, true))) return;
-    await selectPrimaryBackend(m.client_model, c.provider, c.target_model || m.client_model);
-  }
-
-  async function deleteAlias(m) {
-    if (!window.confirm(t("delete_alias_confirm", { model: m.client_model, n: savedRoutes(m).length }))) return;
-    const r = await apiJSON("/api/gateway/alias?model=" + encodeURIComponent(m.client_model), { method: "DELETE" });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("delete_alias_failed"));
-      return;
-    }
-    showToast(t("alias_deleted", { model: m.client_model }));
-    state.routing.selected = "";
-    if (state.view === "routing") history.replaceState(null, "", "#routing");
-    await syncAll();
-  }
-
-  async function cleanupStaleRoutes(n) {
-    if (!window.confirm(t("routes_cleanup_confirm", { n }))) return;
-    const r = await apiJSON("/api/gateway/routing/cleanup", { method: "POST" });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("routes_cleanup_failed"));
-      return;
-    }
-    state.routing.showStale = false;
-    showToast(t("routes_cleaned", { n: r.data.deleted || 0 }));
-    await syncAll();
-  }
-
-  async function syncModelFailover(clientModel, quiet) {
-    const r = await apiJSON("/api/gateway/models/" + encodeURIComponent(clientModel) + "/failover", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_model: clientModel, strategy: "failover" })
-    });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("save_routes_failed"));
-      return false;
-    }
-    if (!quiet) {
-      showToast(t("synced_failover", { model: clientModel }));
-      await syncAll();
-    }
-    return true;
-  }
-
-  async function selectPrimaryBackend(clientModel, provider, targetModel, strategy) {
-    const r = await apiJSON("/api/gateway/select", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_model: clientModel,
-        provider: provider,
-        target_model: targetModel || clientModel,
-        clear_cooldown: false,
-        strategy
-      })
-    });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("switch_failed"));
-      return false;
-    }
-    showToast(t("switched", { model: clientModel, provider }));
-    await syncAll();
-    return true;
-  }
-
-  async function deleteRouteCandidate(id) {
-    const r = await apiJSON("/api/model-routes/" + encodeURIComponent(id), { method: "DELETE" });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("remove_cand_failed"));
-      return;
-    }
-    showToast(t("removed_route"));
-    await syncAll();
-  }
-
-  async function updateModelPolicy(clientModel, strategy) {
-    const r = await apiJSON("/api/gateway/policy", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_model: clientModel, strategy })
-    });
-    if (!r.ok) {
-      showToast((r.data && r.data.error) || t("policy_failed"));
-    }
-    await syncAll();
-  }
-
-  function effortText(effort) {
-    return effort === "upstream" ? t("effort_upstream") : effort || t("effort_unconfigured");
-  }
-
-  function renderCandidateReasoning(candidate) {
-    const settings = candidate.reasoning;
-    if (!candidate.id || !settings?.options?.length) {
-      return el("span", { class: "tag", text: t("effort_candidate", { effort: effortText(candidate.default_reasoning_effort) }) });
-    }
-    const select = el("select", { "aria-label": t("effort_candidate_label") + " · " + candidate.target_model },
-      el("option", { value: "", text: t("effort_inherit", { effort: effortText(settings.inherited_effort) }) }),
-      settings.options.map((effort) => el("option", { value: effort, text: effortText(effort) }))
-    );
-    select.value = settings.effort;
-    select.addEventListener("change", async () => {
-      select.disabled = true;
-      try {
-        const result = await apiJSON("/api/gateway/candidates/" + encodeURIComponent(candidate.id) + "/reasoning", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ effort: select.value })
-        });
-        if (!result.ok) throw new Error(result.data.error || t("effort_error"));
-        settings.effort = result.data.reasoning.effort;
-        showToast(t("effort_candidate_saved", { model: candidate.target_model }));
-        syncAll().catch((err) => showToast(err.message));
-      } catch (err) {
-        select.value = settings.effort;
-        showToast(err.message);
-      } finally {
-        select.disabled = false;
-      }
-    });
-    return el("label", { class: "cand-reasoning", title: t("effort_candidate_help") },
-      el("span", { text: t("effort_candidate_label") }), select);
   }
 
   async function clearCooldown(providerId) {
@@ -2695,6 +1915,7 @@
           el("div", null, el("div", { class: "proto-meta-label", text: "Latency" }), el("div", { class: "mono", text: latencyTxt })),
           el("div", null, el("div", { class: "proto-meta-label", text: "Finish / Usage" }), el("div", { class: "mono", text: finishTxt }))
         ),
+        st && !st.busy ? el("div", {class:"sub mono", text:"route_us "+(st.route_us ?? "—")+" · catalog_wait_ms "+(st.catalog_wait_ms ?? "—")}) : null,
         outputNode,
         footBar
       ));
@@ -3771,24 +2992,6 @@
     $("#clearAllCooldownsBtn").addEventListener("click", () => clearCooldown(""));
     $("#langToggleBtn").addEventListener("click", toggleLang);
     $("#themeToggleBtn").addEventListener("click", cycleTheme);
-
-    // Routing bindings
-    $("#routingSearchInput").addEventListener("input", (ev) => {
-      state.routing.query = ev.target.value || "";
-      renderRoutingView();
-    });
-    $("#routingSearchInput").addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && ev.target.value) {
-        ev.target.value = "";
-        state.routing.query = "";
-        renderRoutingView();
-      }
-    });
-    $("#newAliasBtn").addEventListener("click", () => {
-      state.routing.creating = true;
-      if (state.view === "routing") history.replaceState(null, "", "#routing");
-      renderRoutingView();
-    });
 
     // Tester bindings
     $("#testerModelInput").addEventListener("input", (ev) => {

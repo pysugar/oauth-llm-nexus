@@ -2,7 +2,7 @@
 
 // Model catalog: facet filters on the left; one row per model (merged across backends by default)
 // with context, price, capabilities and lifecycle; a row opens a per-backend comparison.
-window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester, onTagsChanged, aliasNames, addToRoute}) {
+window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDate, openTester, onTagsChanged, addToRoute}) {
   const node = (id) => document.getElementById("catalog-" + id);
   const tr = (zh, en) => chinese() ? zh : en;
   const unique = (items) => [...new Set(items.filter(Boolean))];
@@ -303,12 +303,13 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
     return values.length ? el("div", {class: "catalog-detail-line"}, el("b", {text: title}), el("span", {text: values.join(" · ")})) : null;
   }
 
+  let configured = [];
   function routePicker(g) {
     const usable = g.rows.filter((r) => r.backend_state !== "disabled");
     if (!usable.length) return null;
     const backendSel = el("select", {"aria-label": tr("后端", "Backend")},
       usable.map((r) => el("option", {value: key(r), text: r.provider_id + (r.id !== g.name ? " · " + r.id : "")})));
-    const names = aliasNames();
+    const names = configured;
     const aliasSel = el("select", {"aria-label": tr("别名", "Alias")},
       el("option", {value: "", text: tr("新建别名…", "New alias…")}),
       names.map((a) => el("option", {value: a, text: a})));
@@ -324,6 +325,12 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
         onClick: () => {
           const r = usable.find((x) => key(x) === backendSel.value) || usable[0];
           addToRoute(aliasSel.value, r.provider_id, r.id);
+        }
+      }), el("button", {
+        type:"button", class:"btn sm", text:tr("设为首选","Prefer backend"),
+        onClick:() => {
+          const r = usable.find(x => key(x) === backendSel.value) || usable[0];
+          addToRoute(r.id,r.provider_id,r.id,true);
         }
       }));
   }
@@ -519,9 +526,10 @@ window.createModelCatalog = function ({el, apiJSON, chinese, kindLabel, modelDat
   async function load() {
     const seq = ++request;
     try {
-      const res = await apiJSON("/api/gateway/model-catalog");
+      const [res, routes] = await Promise.all([apiJSON("/api/gateway/model-catalog"),apiJSON("/api/gateway/routing/names")]);
       if (!res.ok || !Array.isArray(res.data.models)) throw Error(res.data.error || "HTTP " + res.status);
       if (seq !== request) return;
+      configured = (routes.data.names || []).map(x => x.name);
       rows = res.data.models;
       stale = res.data.stale_providers || [];
       const current = new Set(rows.map(key));
