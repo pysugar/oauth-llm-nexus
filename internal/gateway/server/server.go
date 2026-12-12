@@ -137,6 +137,15 @@ func (s *Server) HandleGeminiModels(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 			return
 		}
+		// List/get metadata returned above. Only countTokens is a free POST.
+		if action != "countTokens" {
+			if ge := s.checkCallerCap(w, r); ge != nil {
+				r, _ = withCall(r, "gemini_action", ir.ProtoGemini)
+				s.recordError(r, "", modelID, ge.HTTPStatus, 0, ge.Message)
+				s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
+				return
+			}
+		}
 		if s.forwardGeminiProviderAction(w, r, modelID, action) {
 			return
 		}
@@ -152,6 +161,56 @@ func sanitizeUpstreamQuery(rawQuery string) string {
 	q, _ := url.ParseQuery(rawQuery)
 	q.Del("key")
 	return q.Encode()
+}
+
+func geminiActionUsage(action string, body, response []byte) ir.Usage {
+	if action == "countTokens" {
+		return ir.Usage{}
+	}
+	var result struct {
+		Usage *struct {
+			Prompt     int `json:"promptTokenCount"`
+			Candidates int `json:"candidatesTokenCount"`
+			Cached     int `json:"cachedContentTokenCount"`
+			Thoughts   int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if json.Unmarshal(response, &result) == nil && result.Usage != nil {
+		u := result.Usage
+		return ir.Usage{InputTokens: u.Prompt, OutputTokens: u.Candidates, CacheReadTokens: u.Cached, ReasoningTokens: u.Thoughts}
+	}
+	if action != "embedContent" && action != "batchEmbedContents" {
+		return ir.Usage{}
+	}
+	// Older embedding responses omit usage. Approximate text as in routing.estimateTokens,
+	// rounding up per input. Binary parts have no reliable local token estimate.
+	type embedding struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"content"`
+	}
+	var req struct {
+		embedding
+		Requests []embedding `json:"requests"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return ir.Usage{}
+	}
+	inputs := req.Requests
+	if action == "embedContent" {
+		inputs = []embedding{req.embedding}
+	}
+	tokens := 0
+	for _, input := range inputs {
+		size := 0
+		for _, part := range input.Content.Parts {
+			size += len(part.Text)
+		}
+		tokens += (size + 3) / 4
+	}
+	return ir.Usage{InputTokens: tokens}
 }
 
 func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Request, modelID, action string) bool {
@@ -251,9 +310,11 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		if upstreamError != nil {
 			recordFailure(resp.StatusCode, upstreamError.Message)
 		} else {
-			s.recordSuccess(r, p.ID, modelID, resp.StatusCode, time.Since(start), ir.Usage{})
+			usage := geminiActionUsage(action, body, respBody)
+			s.recordSuccess(r, p.ID, modelID, resp.StatusCode, time.Since(start), usage)
 			s.logMonitorSuccess(r, modelID, attemptOutcome{
 				ProviderID: p.ID, UpstreamModel: modelID, Status: resp.StatusCode, ResponseBody: string(respBody),
+				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedTokens: usage.CacheReadTokens, ReasoningTokens: usage.ReasoningTokens,
 			}, body, start)
 		}
 		return true
