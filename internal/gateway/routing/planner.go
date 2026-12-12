@@ -160,7 +160,12 @@ func (p *Plan) mark(c Candidate, stage int, outcome, reason string) {
 	for i := range p.Trace {
 		d := &p.Trace[i]
 		if d.Target.Provider == c.Provider.ID && d.Target.Upstream == c.UpstreamModel && d.Outcome != "skipped" {
-			d.Stage, d.Outcome, d.Reason = stage, outcome, reason
+			// Ordering decisions supplement rather than replace eligibility and health.
+			if stage > 7 {
+				p.Trace = append(p.Trace, Decision{Target: d.Target, Stage: stage, Outcome: outcome, Reason: reason})
+			} else {
+				d.Stage, d.Outcome, d.Reason = stage, outcome, reason
+			}
 			return
 		}
 	}

@@ -49,7 +49,7 @@ func TestPlannerDryRunState(t *testing.T) {
 				t.Fatal("probe consumed")
 			}
 		}
-		if !cool && plan.Trace[0].Reason != "affinity" {
+		if !cool && (plan.Trace[0].Reason != "healthy" || plan.Trace[len(plan.Trace)-1].Reason != "affinity") {
 			t.Fatal(plan.Trace)
 		}
 	}

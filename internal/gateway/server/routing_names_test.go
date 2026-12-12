@@ -61,7 +61,7 @@ func TestRoutingNameRevisionAndSlashes(t *testing.T) {
 			Candidates []struct{ Provider, Effort string }
 		}
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Config.Members) != 2 || len(got.Config.Excludes) != 1 || len(got.Trace) != 2 || got.Trace[0].StageName == "" || got.Rev != rev[1:17] || len(got.Plan.Candidates) != 2 || got.Plan.Candidates[0].Effort != "low" {
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Config.Members) != 2 || len(got.Config.Excludes) != 1 || len(got.Trace) != 4 || got.Trace[0].StageName != "health" || got.Trace[2].StageName != "strategy" || got.Rev != rev[1:17] || len(got.Plan.Candidates) != 2 || got.Plan.Candidates[0].Effort != "low" {
 		t.Fatal(w.Body.String())
 	}
 	if raw := nameCall(t, h, "GET", "/alias/y", "", "", 200); raw.Header().Get("ETag") != rev {

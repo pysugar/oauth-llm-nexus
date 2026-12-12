@@ -235,7 +235,11 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     function row(x,i) {
       const m = draft.members.find(y => pair(y) === pair(x));
       const model = x.model || x.upstream;
-      const trace = detail.trace.find(d => pair(d.target) === pair(x));
+      const decisions = detail.trace.filter(d => pair(d.target) === pair(x));
+      const health = decisions.filter(d => d.stage >= 2 && d.stage <= 7);
+      const trace = health.find(d => d.outcome === "skipped") || health.at(-1);
+      const adjustments = decisions.filter(d => d.stage >= 9 && d.stage <= 11 &&
+        ["demoted", "promoted"].includes(d.outcome));
       const stat = state.stats?.targets?.find(y => pair(y) === pair(x));
       const opts = detail.effort_options[x.provider]?.[model];
       const cell = (...items) => el("td",null,items);
@@ -264,7 +268,10 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
         const from = e.dataTransfer.getData("application/x-nexus-row");
         if (from && rows[from]) move(Number(from),i);
       }},cell(grip),cell(el("b",{text:x.provider})),cell(el("span",{class:"mono",text:model})),
-      cell(m ? tr("固定","Member"):tr("自动","Catalog")),cell(el("span",{class:"tag"+(trace?.reason === "healthy"?" ok":""),text:trace?.reason || "—",title:trace?.detail})),
+      cell(m ? tr("固定","Member"):tr("自动","Catalog")),
+      cell(line(el("span",{class:"tag"+(trace?.reason === "healthy"?" ok":""),text:trace?.reason || "—",title:trace?.detail}),
+        adjustments.map(d => el("span",{class:"tag",title:d.detail,
+          text:(d.outcome === "demoted" ? tr("降级：","Demoted: ") : tr("提升：","Promoted: "))+d.reason})))),
       cell(stat ? stat.calls+" · "+Math.round(100*stat.success/stat.calls)+"% · "+stat.p50_ms+" ms":"—"),
       cell(m && opts ? select([["",tr("默认","Default")],...opts.filter(Boolean)],m.reasoning_effort,value => {m.reasoning_effort=value;draw();}) : m?.reasoning_effort || "—"),
       cell(line(button(tr("固定在前","Pin first"),pin),m ? button(tr("移除成员","Remove"),remove) :
