@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
@@ -154,97 +154,50 @@ func filterWebSearchCandidates(plan *router.Plan, req *ir.Request, clientProto i
 	return nil
 }
 
-// orderPlan reorders a non-pinned plan's candidates: the model's strategy first, then capability
-// filters (too-small context windows and non-vision models for image requests go to the back),
-// then the conversation's sticky backend to the front, with cooling candidates always last.
 func (s *Server) orderPlan(plan *router.Plan, req *ir.Request, session string) {
-	if plan == nil || plan.Forced || plan.Strategy == models.StrategyPinned || len(plan.Candidates) < 2 {
-		return
-	}
-	var avail, cooling []router.Candidate
-	for _, c := range plan.Candidates {
-		if c.Cooling {
-			cooling = append(cooling, c)
-		} else {
-			avail = append(avail, c)
-		}
-	}
-
-	switch plan.Strategy {
-	case models.StrategyRotate:
-		if len(avail) > 1 {
-			v, _ := s.routing.rot.LoadOrStore(plan.ClientModel, new(atomic.Uint64))
-			n := int(v.(*atomic.Uint64).Add(1)-1) % len(avail)
-			avail = append(avail[n:], avail[:n]...)
-		}
-	case models.StrategyUsage:
-		sort.SliceStable(avail, func(i, j int) bool {
-			return s.routing.usage.score(avail[i].Provider.ID) < s.routing.usage.score(avail[j].Provider.ID)
-		})
-	case models.StrategyFastest:
-		lat := func(c router.Candidate) int64 {
-			if snap := s.Metrics.ProviderSnapshot(c.Provider.ID); snap != nil && snap.EWMALatencyMS > 0 {
-				return snap.EWMALatencyMS
-			}
-			return math.MaxInt64 // unmeasured after measured
-		}
-		sort.SliceStable(avail, func(i, j int) bool { return lat(avail[i]) < lat(avail[j]) })
-	}
-
-	if req != nil && s.Meta != nil {
-		est := estimateTokens(req)
-		images := hasImages(req)
-		rank := func(c router.Candidate) int {
-			meta, ok := s.lookupMeta(c.Provider.ID, c.UpstreamModel)
-			if !ok {
-				return 1
-			}
-			r := 0
-			if meta.Context > 0 && meta.Context < est {
-				r += 4 // too small for this conversation: last resort
-			}
-			if images && meta.Vision != nil {
-				if !*meta.Vision {
-					r += 2
-				}
-			} else if images {
-				r++
-			}
-			return r
-		}
-		sort.SliceStable(avail, func(i, j int) bool { return rank(avail[i]) < rank(avail[j]) })
-	}
-
-	if req != nil && req.WebSearch != nil && req.WebSearch.Engine == "native" {
-		sort.SliceStable(avail, func(i, j int) bool {
-			return websearch.TierOf(avail[i].Provider.Quirks.WebSearchMode) <
-				websearch.TierOf(avail[j].Provider.Quirks.WebSearchMode)
-		})
-	}
-
-	if session != "" {
-		if st, ok := s.routing.affinity.get(session + "|" + plan.ClientModel); ok && s.shouldStick(st, req) {
-			for i, c := range avail {
-				if c.Provider.ID == st.provider && i > 0 {
-					if !isMidToolTurn(req) && req != nil && req.WebSearch != nil && req.WebSearch.Engine == "native" &&
-						websearch.TierOf(c.Provider.Quirks.WebSearchMode) > websearch.TierOf(avail[0].Provider.Quirks.WebSearchMode) {
-						break
-					}
-					avail = append([]router.Candidate{c}, append(avail[:i:i], avail[i+1:]...)...)
-					break
-				}
-			}
-		}
-	}
-	plan.Candidates = append(avail, cooling...)
+	routing.Order(plan, req, session, s.orderDependencies(), false)
 }
 
-func isMidToolTurn(req *ir.Request) bool {
-	return req != nil && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == ir.RoleTool
+func (s *Server) orderDependencies() routing.Dependencies {
+	d := routing.Dependencies{
+		Usage: s.routing.usage.score,
+		Rotate: func(name string, dry bool) uint64 {
+			if dry {
+				v, ok := s.routing.rot.Load(name)
+				if !ok {
+					return 0
+				}
+				return v.(*atomic.Uint64).Load()
+			}
+			v, _ := s.routing.rot.LoadOrStore(name, new(atomic.Uint64))
+			return v.(*atomic.Uint64).Add(1) - 1
+		},
+		Latency: func(id string) int64 {
+			if snap := s.Metrics.ProviderSnapshot(id); snap != nil {
+				return snap.EWMALatencyMS
+			}
+			return 0
+		},
+		Affinity: func(key string, req *ir.Request, dry bool) (string, bool) {
+			a := &s.routing.affinity
+			if dry {
+				a.mu.Lock()
+				st, ok := a.entries[key]
+				a.mu.Unlock()
+				return st.provider, ok && time.Since(st.at) <= affinityKeep && s.shouldStick(st, req)
+			}
+			st, ok := a.get(key)
+			return st.provider, ok && s.shouldStick(st, req)
+		},
+	}
+	if s.Meta != nil {
+		d.Meta = s.lookupMeta
+	}
+	return d
 }
 
 func (s *Server) shouldStick(st stick, req *ir.Request) bool {
-	if isMidToolTurn(req) {
+	if routing.IsMidToolTurn(req) {
 		return true // mid-turn (answering tool calls): always the same backend
 	}
 	if st.cacheTokens < affinityMinCacheTokens {
@@ -270,43 +223,4 @@ func (s *Server) observeRouting(session, clientModel, providerID string, u ir.Us
 			at:          time.Now(),
 		})
 	}
-}
-
-// estimateTokens approximates the prompt size: text bytes/4 plus ~1200 per image.
-func estimateTokens(req *ir.Request) int {
-	n := 0
-	for _, m := range req.Messages {
-		for _, p := range m.Parts {
-			n += len(p.Text) + len(p.Args) + len(p.Result)
-			for _, rp := range p.ResultParts {
-				n += len(rp.Text)
-				if rp.Kind == ir.KindImage {
-					n += 4800
-				}
-			}
-			if p.Kind == ir.KindImage {
-				n += 4800
-			}
-		}
-	}
-	for _, t := range req.Tools {
-		n += len(t.Description) + len(t.Schema)
-	}
-	return n / 4
-}
-
-func hasImages(req *ir.Request) bool {
-	for _, m := range req.Messages {
-		for _, p := range m.Parts {
-			if p.Kind == ir.KindImage {
-				return true
-			}
-			for _, rp := range p.ResultParts {
-				if rp.Kind == ir.KindImage {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
