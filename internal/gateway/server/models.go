@@ -144,46 +144,31 @@ type chatDirectoryModel struct {
 	Strategy    string `json:"strategy"`
 }
 
-// HandleChatModelsList lists caller-visible models that can serve streamed text chat.
-// The default provider is resolved by the same router and caller policy as inference.
-func (s *Server) HandleChatModelsList(w http.ResponseWriter, r *http.Request) {
-	s.writeChatModelDirectory(w, r, false)
-}
-
 // HandleTextChatModelsList lists the exact published IDs accepted by the text-chat policy.
 func (s *Server) HandleTextChatModelsList(w http.ResponseWriter, r *http.Request) {
-	s.writeChatModelDirectory(w, r, true)
-}
-
-func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request, policy bool) {
 	ctx := r.Context()
 	caller := clientkey.FromContext(ctx)
 	selected := strings.TrimSpace(r.URL.Query().Get("id"))
 	today := time.Now().UTC().Format(time.DateOnly)
 	data := make([]chatDirectoryModel, 0)
 	response := map[string]any{"object": "list", "capability": "text-chat"}
-	var view *chatCatalogView
 	hidden := 0
-	if policy {
-		var err error
-		if view, err = s.chatCatalogView(ctx); err != nil {
-			ge := chatCatalogUnavailable()
-			writeJSON(w, ge.HTTPStatus, map[string]any{"error": map[string]string{"type": ge.Type, "code": ge.Code, "message": ge.Message}})
-			return
-		}
-		caller = textChatCaller(caller)
-		response["policy"] = "text-chat"
-		response["scope"] = "all"
-		if caller.Restricted() {
-			response["scope"] = "restricted"
-		}
+	view, err := s.chatCatalogView(ctx)
+	if err != nil {
+		ge := chatCatalogUnavailable()
+		writeJSON(w, ge.HTTPStatus, map[string]any{"error": map[string]string{"type": ge.Type, "code": ge.Code, "message": ge.Message}})
+		return
+	}
+	caller = textChatCaller(caller)
+	response["policy"] = "text-chat"
+	response["scope"] = "all"
+	if caller.Restricted() {
+		response["scope"] = "restricted"
 	}
 	add := func(id string) {
 		req := routing.Request{Name: id, DryRun: true, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider}
-		if policy {
-			req.Mode = routing.Published
-			req.TextChat = s.textFilter(id, today, view)
-		}
+		req.Mode = routing.Published
+		req.TextChat = s.textFilter(id, today, view)
 		plan, ge := s.planner().Plan(ctx, req)
 		if ge != nil {
 			if ge.Code == "chat_catalog_hidden" {
@@ -191,37 +176,22 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 			}
 			return
 		}
-		if policy {
-			data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
-			return
-		}
-		// Legacy clients use ordinary inference, which may use any eligible failover candidate.
-		if slices.ContainsFunc(plan.Candidates, func(candidate routing.Candidate) bool {
-			return !s.supportsTextChat(candidate, today)
-		}) {
-			return
-		}
 		data = append(data, chatDirectoryModel{
 			ID: id, DisplayName: db.InferDisplayName(id),
 			Provider: plan.Candidates[0].Provider.ID, Strategy: plan.Strategy,
 		})
 	}
-	if policy && selected != "" {
+	if selected != "" {
 		add(selected)
 	} else {
 		models, _, _ := s.collectModelsForCaller(ctx, false, caller)
 		for _, model := range models {
-			if selected == "" || model.ID == selected {
-				add(model.ID)
-			}
+			add(model.ID)
 		}
 	}
 	sort.Slice(data, func(i, j int) bool { return data[i].ID < data[j].ID })
 	response["data"] = data
-	if policy {
-		// Published models that a chat catalog rule removes; the ordinary chat directory has no rules.
-		response["hidden"] = hidden
-	}
+	response["hidden"] = hidden
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 }

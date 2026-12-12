@@ -258,7 +258,7 @@ func TestReadOnlyViewsDoNotWarmColdCatalogs(t *testing.T) {
 	})}
 	p := catalogResponsesProvider("cold", "https://fixture.invalid")
 	s := New(provider.NewRegistryWithProviders(client, p), nil, nil)
-	for _, handle := range []http.HandlerFunc{s.HandleOpenAIModelsList, s.HandleAnthropicModelsList, s.HandleGeminiModelsList, s.HandleChatModelsList, s.HandleTextChatModelsList, s.HandleListGatewayModels, s.HandleGatewayTestPlan} {
+	for _, handle := range []http.HandlerFunc{s.HandleOpenAIModelsList, s.HandleAnthropicModelsList, s.HandleGeminiModelsList, s.HandleTextChatModelsList, s.HandleRoutingNames, s.HandleGatewayTestPlan} {
 		w := httptest.NewRecorder()
 		handle(w, httptest.NewRequest("GET", "/?model=unknown", nil))
 	}

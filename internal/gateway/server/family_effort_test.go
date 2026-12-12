@@ -155,13 +155,6 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 	if err := routingtest.Policy(database, client, models.StrategyPinned); err != nil {
 		t.Fatal(err)
 	}
-	view := viewOf(t, routingAdminRouter(srv), client)
-	if view.ActiveProvider != "openai" || view.ActiveModel != luna || len(view.Candidates) != 3 ||
-		view.Candidates[0].DefaultReasoningEffort != "xhigh" ||
-		view.Candidates[1].ID != terra.ID || view.Candidates[1].DefaultReasoningEffort != "medium" ||
-		view.Candidates[2].ID != gemini.ID || view.Candidates[2].DefaultReasoningEffort != "" {
-		t.Fatalf("unexpected routing candidates: %+v", view)
-	}
 	var matrix struct{ Models []adminMatrixEntryDTO }
 	rec := call(http.MethodGet, "/api/gateway/models/matrix?q="+client, "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &matrix); err != nil {
@@ -253,7 +246,7 @@ func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing
 		translate = srv.Compiler.Latest().Bindings(translate.ClientModel).Members[0]
 	}
 	update("none")
-	candidate := viewOf(t, routingAdminRouter(srv), translate.ClientModel).Candidates[0]
+	candidate := srv.makeRouteCandidateDTO(translate, srv.Cooldown.Snapshot())
 	if candidate.Reasoning == nil || candidate.DefaultReasoningEffort != "none" || candidate.Reasoning.InheritedEffort != "xhigh" {
 		t.Fatalf("unexpected defaults: %+v", candidate)
 	}

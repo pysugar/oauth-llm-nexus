@@ -476,7 +476,7 @@
     lang: readPref("nexus.ui.lang", "zh"),
     theme: readPref("nexus.ui.theme", "auto"),
     providers: [],
-    models: [],
+    routingNames: [],
     matrix: [],
     matrixMultiCount: 0,
     stats: null,
@@ -928,9 +928,9 @@
     const syncBtn = $("#syncAllBtn");
     if (syncBtn) syncBtn.disabled = true;
     try {
-      const [provRes, modRes, matrixRes, statsRes, keyRes] = await Promise.all([
+      const [provRes, namesRes, matrixRes, statsRes, keyRes] = await Promise.all([
         apiJSON("/api/gateway/providers"),
-        apiJSON("/api/gateway/models"),
+        apiJSON("/api/gateway/routing/names"),
         apiJSON("/api/gateway/models/matrix"),
         apiJSON("/api/gateway/stats"),
         state.connect.apiKey ? Promise.resolve({ ok: false }) : apiJSON("/api/config/apikey")
@@ -946,8 +946,8 @@
           state.selectedProviderId = firstAvail ? firstAvail.id : "";
         }
       }
-      if (modRes.ok) {
-        state.models = modRes.data.models || [];
+      if (namesRes.ok) {
+        state.routingNames = namesRes.data.names || [];
       }
       if (matrixRes && matrixRes.ok) {
         state.matrix = matrixRes.data.models || [];
@@ -1049,8 +1049,8 @@
   // Model names a client can request right now: routed aliases and served catalog models.
   function routableModelIds() {
     const ids = new Set();
-    state.models.forEach((model) => {
-      if (model.active_provider) ids.add(model.client_model);
+    state.routingNames.forEach(row => {
+      if (row.targets && (!row.problem || row.problem === "stale_bindings")) ids.add(row.name);
     });
     state.matrix.forEach((model) => {
       if (model.active_provider) ids.add(model.primary_model || model.canonical_id);
@@ -2773,8 +2773,7 @@
   }
 
   function defaultGuideModel(row) {
-    const routed = (state.models || []).filter((m) => m.active_provider && m.client_model);
-    const ordered = routed.filter((m) => m.explicit).concat(routed.filter((m) => !m.explicit)).map((m) => m.client_model);
+    const ordered = routableModelIds();
     const pats = (row && row.allowed_models) || [];
     const allowed = pats.length ? ordered.filter((id) => pats.some((p) => patternMatches(p, id))) : ordered;
     return ["pkm-chat"].find((id) => allowed.includes(id)) || allowed[0] ||

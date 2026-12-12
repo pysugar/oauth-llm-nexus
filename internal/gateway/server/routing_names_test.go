@@ -181,7 +181,9 @@ func TestRoutingCleanupRemovesStaleRoles(t *testing.T) {
 		Deleted int
 		Names   map[string]int
 	}
-	if code := callJSON(t, routingAdminRouter(s), "POST", "/api/gateway/routing/cleanup", "", &result); code != 200 || result.Deleted != 2 || result.Names["a"] != 2 || !s.Compiler.Latest().Bindings("a").Excludes["amd"] {
+	w := httptest.NewRecorder()
+	s.HandleCleanupRoutes(w, httptest.NewRequest("POST", "/api/gateway/routing/cleanup", nil))
+	if code := w.Code; code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Deleted != 2 || result.Names["a"] != 2 || !s.Compiler.Latest().Bindings("a").Excludes["amd"] {
 		t.Fatal(code, result)
 	}
 }

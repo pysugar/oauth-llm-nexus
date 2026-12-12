@@ -9,77 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
-
-func TestChatModelDirectoryUsesCallerPolicyAndPinnedTarget(t *testing.T) {
-	client := &http.Client{Transport: rtFunc(func(_ *http.Request) (*http.Response, error) {
-		w := httptest.NewRecorder()
-		_, _ = w.WriteString(`{"data":[
-			{"id":"shared","type":"chat","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},
-			{"id":"vector","type":"embedding"},
-			{"id":"image-only","type":"chat","architecture":{"input_modalities":["image"],"output_modalities":["text"]}},
-			{"id":"opaque"}
-		]}`)
-		return w.Result(), nil
-	})}
-	first := &provider.Provider{ID: "first", Enabled: true, NoKey: true, IncludeNonChat: true, Endpoints: provider.Endpoints{OpenAIChat: "http://first/v1"}}
-	second := &provider.Provider{ID: "second", Enabled: true, NoKey: true, IncludeNonChat: true, Endpoints: provider.Endpoints{OpenAIChat: "http://second/v1"}}
-	reg := provider.NewRegistryWithProviders(client, first, second)
-	db.SetProviderRegistry(reg)
-	t.Cleanup(func() { db.SetProviderRegistry(nil) })
-	database, err := db.InitDB(filepath.Join(t.TempDir(), "chat-models.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range []models.ModelRoute{
-		{ClientModel: "shared", TargetProvider: "second", TargetModel: "shared", Priority: 0, IsActive: true},
-		{ClientModel: "shared", TargetProvider: "first", TargetModel: "shared", Priority: 1, IsActive: true},
-		{ClientModel: "wrong-target", TargetProvider: "first", TargetModel: "vector", Priority: 0, IsActive: true},
-		{ClientModel: "wrong-target", TargetProvider: "second", TargetModel: "shared", Priority: 1, IsActive: true},
-	} {
-		if err := routingtest.Member(database, &row); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, alias := range []string{"shared", "wrong-target"} {
-		if err := routingtest.Policy(database, alias, models.StrategyPinned); err != nil {
-			t.Fatal(err)
-		}
-	}
-	srv := New(reg, database, nil)
-	warmCatalog(t, srv)
-	list := func(query string, caller *clientkey.Caller) []chatDirectoryModel {
-		t.Helper()
-		w := httptest.NewRecorder()
-		r := withCaller(httptest.NewRequest(http.MethodGet, "/v1/models/chat"+query, nil), caller)
-		r.Header.Set("X-Nexus-Provider", "first")
-		srv.HandleChatModelsList(w, r)
-		var response struct {
-			Capability string
-			Data       []chatDirectoryModel
-		}
-		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Capability != "text-chat" {
-			t.Fatal(w.Code, w.Body.String())
-		}
-		return response.Data
-	}
-	rows := list("", nil)
-	if len(rows) != 1 || rows[0].ID != "shared" || rows[0].Provider != "second" || rows[0].Strategy != models.StrategyPinned {
-		t.Fatalf("expected the sole, pinned text-chat row, got %+v", rows)
-	}
-	if rows := list("?id=shared", &clientkey.Caller{AllowedProviders: []string{"first"}}); len(rows) != 0 {
-		t.Fatalf("a pinned alias is unavailable when the caller cannot use its primary: %+v", rows)
-	}
-	if rows := list("?id=shared", &clientkey.Caller{AllowedModels: []string{"some-other-model"}}); len(rows) != 0 {
-		t.Fatalf("model allowlist was ignored: %+v", rows)
-	}
-}
 
 func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 	requests := 0

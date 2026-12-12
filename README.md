@@ -286,7 +286,6 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | Resolve the public model with normal key and budget checks. Dispatch only to OpenAI's official Chat Completions URL, enforce `store:false` and reject redirects. |
 | `POST /v1/responses` | OpenAI | Responses API (with cross-backend `previous_response_id` bridge) |
 | `GET /v1/models` | OpenAI | List models |
-| `GET /v1/models/chat` | Nexus | List caller-authorized models for streamed text chat, with the default Provider and routing strategy. Use `?id=` to check one public model ID. |
 | `GET /v1/policies/text-chat/models` | Nexus | List published text-chat models visible to the key, with the primary Provider and routing strategy. Supports the Full Chat Catalog grant and `?id=` lookup. `hidden` counts models removed by chat catalog rules. |
 | `POST /v1/policies/text-chat/chat/completions` | OpenAI | Run chat completions on an eligible published model ID using its configured route, with chat catalog rules applied. |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API (also available at `POST /v1/messages`) |
@@ -312,7 +311,6 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `POST /api/gateway/routing/cleanup` | Internal | Remove members and exclusions for deleted backends. Returns total and per-name row counts. |
 | `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset always-on per-provider / per-model usage & latency counters |
-| `GET /api/gateway/models` | Internal | List unified models with active backend & `failover`/`pinned` policy |
 | `GET /api/gateway/models/matrix` | Internal | List supporting backends grouped by canonical model ID |
 | `POST /api/gateway/cooldown/clear` | Internal | Clear backend and per-key cooldown timers |
 | `GET /api/gateway/test/plan?model=…&provider=…` | Internal | Resolve a backend, native model, model kind and available tests |

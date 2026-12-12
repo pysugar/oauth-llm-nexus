@@ -1,13 +1,11 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"log"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,29 +77,6 @@ const (
 	stateDisabled     = "disabled"
 	stateUnregistered = "unregistered"
 )
-
-// Model health: ok (the first choice serves), degraded (a fallback serves, or some backends are
-// unhealthy) or down (no healthy backend).
-const (
-	healthOK       = "ok"
-	healthDegraded = "degraded"
-	healthDown     = "down"
-)
-
-type adminModelViewDTO struct {
-	ClientModel    string              `json:"client_model"`
-	CanonicalID    string              `json:"canonical_id,omitempty"`
-	Strategy       string              `json:"strategy"`
-	ActiveProvider string              `json:"active_provider,omitempty"`
-	ActiveModel    string              `json:"active_model,omitempty"`
-	MultiBackend   bool                `json:"multi_backend,omitempty"`
-	Candidates     []adminCandidateDTO `json:"candidates"`
-	// Explicit is true when the model has saved routes rather than only catalog matches.
-	Explicit bool `json:"explicit,omitempty"`
-	// ServingIndex points into Candidates at the backend a request goes to first, or -1.
-	ServingIndex int    `json:"serving_index"`
-	Health       string `json:"health"`
-}
 
 type adminMatrixEntryDTO struct {
 	CanonicalID    string              `json:"canonical_id"`
@@ -360,32 +335,6 @@ func (s *Server) HandleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 		"models":        ids,
 		"model_entries": catModels,
 	})
-}
-
-// HandleListGatewayModels serves GET /api/gateway/models.
-func (s *Server) HandleListGatewayModels(w http.ResponseWriter, r *http.Request) {
-	if qModel := strings.TrimSpace(r.URL.Query().Get("model")); qModel != "" {
-		view := s.buildModelView(r, qModel)
-		writeJSON(w, http.StatusOK, view)
-		return
-	}
-
-	table := s.Compiler.Latest()
-	cooldowns := s.Cooldown.Snapshot()
-	var names []string
-	for _, name := range table.Names() {
-		e, _ := table.Lookup(name)
-		if len(table.Bindings(name).Members) > 0 || slices.ContainsFunc(e.Targets, func(t routing.Target) bool { p, ok := s.Registry.Get(t.Provider); return ok && p.Available() }) {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-
-	views := make([]adminModelViewDTO, 0, len(names))
-	for _, name := range names {
-		views = append(views, s.describeModel(r.Context(), name, table, cooldowns))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": views})
 }
 
 // HandleCleanupRoutes serves POST /api/gateway/routing/cleanup: deletes saved routes that point at
@@ -679,92 +628,6 @@ func (s *Server) makeRouteCandidateDTO(rt models.ModelRoute, cooldowns map[strin
 	candidate := s.makeCandidateDTO(rt.ID, rt.TargetProvider, rt.TargetModel, rt.Priority, "db", "db", rt.ReasoningEffort, cooldowns)
 	candidate.ClientModel = rt.ClientModel
 	return candidate
-}
-
-func (s *Server) buildModelView(r *http.Request, client string) adminModelViewDTO {
-	return s.describeModel(r.Context(), client, s.Compiler.Latest(), s.Cooldown.Snapshot())
-}
-
-func (s *Server) describeModel(ctx context.Context, client string, table *routing.Table, cooldowns map[string]router.CooldownInfo) adminModelViewDTO {
-	entry, _ := table.Lookup(client)
-	cfg := table.Bindings(client)
-	strategy := entry.Strategy
-	if strategy == "" {
-		strategy = models.StrategyFailover
-	}
-	view := adminModelViewDTO{
-		ClientModel: client,
-		CanonicalID: provider.CanonicalModelID(client),
-		Strategy:    strategy,
-		Candidates:  make([]adminCandidateDTO, 0),
-	}
-
-	availableProviders := make(map[string]bool)
-	seenProv := make(map[string]bool)
-	for _, rt := range cfg.Members {
-		seenProv[rt.TargetProvider] = true
-		dto := s.makeRouteCandidateDTO(rt, cooldowns)
-		if dto.Available {
-			availableProviders[dto.Provider] = true
-		}
-		view.Candidates = append(view.Candidates, dto)
-	}
-
-	// Surface exact and canonical catalog-discovered providers not already explicitly configured in DB routes.
-	for _, p := range s.Registry.Available() {
-		if (entry.Mode == routing.Auto && entry.Excludes[p.ID]) || seenProv[p.ID] || s.Registry.Catalog() == nil {
-			continue
-		}
-		upstreamID, ok := s.Registry.Catalog().SnapshotCanonicalMatch(p.ID, client)
-		if !ok {
-			continue
-		}
-		matchKind := "canonical"
-		if upstreamID == client {
-			matchKind = "exact"
-		}
-		dto := s.makeCandidateDTO(0, p.ID, p.MapModel(upstreamID), 100, "catalog", matchKind, "", cooldowns)
-		availableProviders[dto.Provider] = true
-		view.Candidates = append(view.Candidates, dto)
-	}
-
-	view.MultiBackend = len(availableProviders) >= 2
-	view.Explicit = len(cfg.Members) > 0
-	view.ServingIndex, view.Health = -1, healthDown
-	plan, ge := s.planner().Plan(ctx, routing.Request{Name: client, DryRun: true})
-	if ge != nil {
-		return view
-	}
-	first := plan.Candidates[0]
-	view.ActiveProvider, view.ActiveModel = first.Provider.ID, first.UpstreamModel
-	for i, c := range view.Candidates {
-		if c.Provider != first.Provider.ID || c.TargetModel != first.UpstreamModel {
-			continue
-		}
-		view.ServingIndex = i
-		if c.State != stateOK {
-			return view
-		}
-		view.Health = healthOK
-		// Failover tolerates a broken spare. Balancing strategies expect every
-		// member to be healthy, while pinned routes only use their primary.
-		if !plan.Forced {
-			if strategy == models.StrategyFailover {
-				if len(plan.Trace) > 0 && plan.Trace[0].Target.Provider != first.Provider.ID {
-					view.Health = healthDegraded
-				}
-			} else {
-				for _, decision := range plan.Trace {
-					if decision.Outcome == "skipped" || decision.Reason == "cooling" || decision.Reason == "keys_cooling" {
-						view.Health = healthDegraded
-						break
-					}
-				}
-			}
-		}
-		break
-	}
-	return view
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

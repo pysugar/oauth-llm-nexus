@@ -286,7 +286,6 @@ brew services restart oauth-llm-nexus
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | 用普通密钥、预算和公开模型名发起私有问答。仅调用 OpenAI 官方 Chat Completions 端点，强制 `store:false` 并拒绝重定向。 |
 | `POST /v1/responses` | OpenAI | Responses API（支持跨后端 `previous_response_id` 会话桥接） |
 | `GET /v1/models` | OpenAI | 列出模型 |
-| `GET /v1/models/chat` | Nexus | 列出调用方有权使用的流式文本对话模型，附默认 Provider 和路由策略。`?id=` 查询单个公开模型 ID。 |
 | `GET /v1/policies/text-chat/models` | Nexus | 列出该密钥可见的已发布文本对话模型，附首选 Provider 和路由策略。支持「完整聊天目录」授权和 `?id=` 查询，`hidden` 为聊天目录规则隐藏的数量。 |
 | `POST /v1/policies/text-chat/chat/completions` | OpenAI | 按配置的路由，对合格的已发布模型 ID 执行聊天补全，并执行聊天目录规则。 |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API（亦支持 `POST /v1/messages`） |
@@ -312,7 +311,6 @@ brew services restart oauth-llm-nexus
 | `POST /api/gateway/routing/cleanup` | 内部 | 清理已删除后端的成员与排除项，返回总行数和每个名字的删除行数。 |
 | `GET /api/gateway/routing/inputs` | 内部 | 导出路由输入（后端顺序、目录模型 ID 与类型、绑定、策略），不含 Key、URL 和请求头，用于路由等价测试 |
 | `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | 内部 | 查询或重置常驻多维度请求 / 延迟 / Token 统计 |
-| `GET /api/gateway/models` | 内部 | 列出统一模型、当前主后端与 `failover`/`pinned` 策略 |
 | `GET /api/gateway/models/matrix` | 内部 | 按归一化模型 ID 聚合列出所有支持的后端矩阵 |
 | `POST /api/gateway/cooldown/clear` | 内部 | 清除后端及每把 Key 的冷却状态 |
 | `GET /api/gateway/test/plan?model=…&provider=…` | 内部 | 解析可用后端与原始模型 ID，返回类型和适用测试 |

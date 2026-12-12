@@ -218,8 +218,8 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 		t.Fatal("switch target differs from registry")
 	}
 	checkLists(true)
-	view := call("GET", "/api/gateway/models?model=orphan", "", "", 200).Body.String()
-	if !strings.Contains(view, `"unregistered":true`) || !strings.Contains(view, `"provider":"google"`) {
+	view := call("GET", "/api/gateway/routing/names/orphan", "", "", 200).Body.String()
+	if !strings.Contains(view, `"problem":"stale_bindings"`) || !strings.Contains(view, `"provider":"google"`) {
 		t.Fatal("orphan binding missing from admin view")
 	}
 	call("GET", "/v1beta/models/orphan", "", "", 404)

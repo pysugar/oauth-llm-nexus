@@ -87,10 +87,6 @@ func TestFullChatCatalogOnlyExtendsPublishedTextChat(t *testing.T) {
 		rows[1].Provider != "second" || rows[2].ID != "shared" || rows[2].Provider != "second" || rows[2].Strategy != "pinned" {
 		t.Fatalf("full directory: %s %+v", scope, rows)
 	}
-	_, rows = directory(srv.HandleChatModelsList, "/v1/models/chat", &full)
-	if len(rows) != 1 || rows[0].ID != "limited" {
-		t.Fatalf("legacy directory should keep its allowlists: %+v", rows)
-	}
 	_, rows = directory(srv.HandleTextChatModelsList, "/v1/policies/text-chat/models?id=first%2Fshared", &full)
 	if len(rows) != 0 {
 		t.Fatalf("a provider-qualified shorthand must not be published: %+v", rows)
