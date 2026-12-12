@@ -37,7 +37,7 @@ func TestRoutingGoldenSynthetic(t *testing.T) {
 	c.Embedding, c.Rerank = false, false
 	d := mk("disabled", "deepseek-r1")
 	d.Available = false
-	checkGolden(t, routingInputs{Providers: []inputProvider{a, b, c, d},
+	checkGolden(t, "synthetic", routingInputs{Providers: []inputProvider{a, b, c, d},
 		Policies: map[string]string{"policy": "rotate", "pinned": "pinned", "dead-pin": "pinned", "alias": "fastest", "stale": "usage"},
 		Bindings: []inputBinding{
 			{1, "alias", "third", "unlisted", "low", 1}, {2, "alias", "nvidia", "x", "high", 0},
@@ -59,10 +59,29 @@ func TestRoutingGoldenLocal(t *testing.T) {
 	if err = json.Unmarshal(data, &in); err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, in)
+	checkGolden(t, "local/pn51", in)
 }
 
-func checkGolden(t *testing.T, in routingInputs) {
+// Store a dictionary of ordered results and an index per matrix cell.
+// Replay execution so rotate advances as it did when recording the legacy plans.
+// Rows follow the loop order below. Columns follow sorted model names.
+type goldenSnapshot struct {
+	Names   []string
+	Results []string
+	Rows    [][]int
+}
+
+func outcome(p *routing.Plan, ge *ir.GatewayError) string {
+	if ge != nil {
+		return fmt.Sprintf("%d/%s", ge.HTTPStatus, ge.Code)
+	}
+	out := fmt.Sprintf("%s/%t", p.Strategy, p.Forced)
+	for _, c := range p.Candidates {
+		out += fmt.Sprintf(" %q/%q/%q/%q", c.Provider.ID, c.UpstreamModel, c.Source, c.ReasoningEffort)
+	}
+	return out
+}
+func checkGolden(t *testing.T, path string, in routingInputs) {
 	if len(in.Providers) < 2 {
 		t.Fatal("expected multiple providers")
 	}
@@ -130,6 +149,19 @@ func checkGolden(t *testing.T, in routingInputs) {
 		names[n+":free"] = true
 	}
 	count := 0
+	file := "../routing/testdata/" + path + ".golden.json"
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap goldenSnapshot
+	if err = json.Unmarshal(data, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.Names, slices.Sorted(maps.Keys(names))) {
+		t.Fatal("golden input names changed")
+	}
+	rowID := 0
 	for _, allowed := range [][]string{nil, {ps[0].ID, ps[1].ID}, {ps[1].ID}} {
 		caller := &clientkey.Caller{AllowedProviders: allowed}
 		for _, cool := range []int{0, 1, len(ps)} {
@@ -137,7 +169,6 @@ func checkGolden(t *testing.T, in routingInputs) {
 			for _, p := range ps[:cool] {
 				cd.MarkFailure(p.ID, 403, "fixture")
 			}
-			old := router.New(reg, cd)
 			deps := s.orderDependencies()
 			deps.Cooldown = cd
 			planner := routing.Planner{Compiler: s.Compiler, Dependencies: deps}
@@ -145,12 +176,15 @@ func checkGolden(t *testing.T, in routingInputs) {
 				for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank} {
 					for _, mode := range []routing.LookupMode{routing.Full, routing.Published} {
 						for _, header := range []string{"", ps[0].ID} {
-							for _, name := range slices.Sorted(maps.Keys(names)) {
-								req := routing.Request{Name: name, Kind: kind, Protocol: proto, Mode: mode, ProviderOverride: header, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider, DryRun: true, Input: &ir.Request{Model: name}}
-								next, ne := planner.Plan(t.Context(), req)
-								prev, pe := legacyGolden(t, s, old, caller, req)
-								if !routing.Equivalent(prev, pe, next, ne) {
-									t.Errorf("name=%q allowed=%v cool=%d proto=%s kind=%s mode=%d header=%s old=%+v %v new=%+v %v", name, allowed, cool, proto, kind, mode, header, prev, pe, next, ne)
+							row := snap.Rows[rowID]
+							rowID++
+
+							for col, name := range snap.Names {
+								req := routing.Request{Name: name, Kind: kind, Protocol: proto, Mode: mode, ProviderOverride: header, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider, DryRun: false, Input: &ir.Request{Model: name}}
+								plan, ge := planner.Plan(t.Context(), req)
+								want := snap.Results[row[col]]
+								if got := outcome(plan, ge); got != want {
+									t.Fatalf("name=%q allowed=%v cool=%d proto=%s kind=%s mode=%d header=%s old=%s new=%s", name, allowed, cool, proto, kind, mode, header, want, got)
 								}
 								count++
 							}
@@ -160,34 +194,8 @@ func checkGolden(t *testing.T, in routingInputs) {
 			}
 		}
 	}
+	if rowID != len(snap.Rows) {
+		t.Fatal("unused golden rows")
+	}
 	t.Logf("%d names x %d combinations = %d comparisons", len(names), count/len(names), count)
-}
-
-func legacyGolden(t *testing.T, s *Server, old *router.Router, caller *clientkey.Caller, r routing.Request) (*router.Plan, *ir.GatewayError) {
-	scope := router.Scope{AllowProvider: caller.AllowsProvider, DryRun: true}
-	if ge := checkCallerModel(caller, r.Name); ge != nil {
-		return nil, ge
-	}
-	var p *router.Plan
-	var ge *ir.GatewayError
-	switch {
-	case r.Kind == provider.Embedding:
-		p, ge = old.ResolveEmbeddingScoped(t.Context(), r.Name, r.ProviderOverride, scope)
-	case r.Kind == provider.Rerank:
-		p, ge = old.ResolveRerankScoped(t.Context(), r.Name, r.ProviderOverride, scope)
-	case r.Mode == routing.Published:
-		p, ge = old.ResolvePublishedScoped(t.Context(), r.Name, scope)
-	default:
-		p, ge = old.ResolveScoped(t.Context(), r.Name, r.ProviderOverride, scope)
-	}
-	if ge == nil {
-		ge = applyCallerPolicy(caller, p)
-	}
-	if ge == nil && r.Kind == provider.Chat {
-		ge = filterWebSearchCandidates(p, r.Input, r.Protocol, false)
-		if ge == nil {
-			s.orderPlan(p, r.Input, "")
-		}
-	}
-	return p, ge
 }
