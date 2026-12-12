@@ -12,8 +12,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/middleware"
 )
 
@@ -24,10 +24,10 @@ func withCaller(req *http.Request, c *clientkey.Caller) *http.Request {
 func TestClientKeyProviderAllowlistAcrossProtocols(t *testing.T) {
 	beh := &mockUpstreamBehavior{}
 	srv, gdb := setupTestServer(t, beh)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "deepseek", TargetModel: "deepseek-reasoner", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 1, IsActive: true,
 	})
 
@@ -106,10 +106,10 @@ func TestClientKeyProviderAllowlistAcrossProtocols(t *testing.T) {
 func TestClientKeyModelAllowlist(t *testing.T) {
 	beh := &mockUpstreamBehavior{}
 	srv, gdb := setupTestServer(t, beh)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "gpt-4o", TargetProvider: "openai", TargetModel: "gpt-4o", IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", IsActive: true,
 	})
 	agent := &clientkey.Caller{Name: "agent", AllowedModels: []string{"gpt-*"}}
@@ -133,13 +133,13 @@ func TestClientKeyModelAllowlist(t *testing.T) {
 func TestClientKeyCannotRestoreUnregisteredProvider(t *testing.T) {
 	beh := &mockUpstreamBehavior{}
 	srv, gdb := setupTestServer(t, beh)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "oauth-only", TargetProvider: "google", TargetModel: "gemini-3-pro", IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "mixed", TargetProvider: "google", TargetModel: "gemini-3-pro", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "mixed", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 1, IsActive: true,
 	})
 
@@ -177,10 +177,10 @@ func TestClientKeyCannotRestoreUnregisteredProvider(t *testing.T) {
 func TestClientKeyEmbeddingsAllowlist(t *testing.T) {
 	capt := &embedCapture{}
 	srv, gdb := setupEmbeddingServer(t, capt)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "kb-embed", TargetProvider: "openai", TargetModel: "text-embedding-3-small", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "kb-embed", TargetProvider: "nvidia", TargetModel: "nvidia/nv-embedqa-e5-v5", Priority: 1, IsActive: true,
 	})
 
@@ -210,10 +210,10 @@ func TestClientKeysAdminAPIEndToEnd(t *testing.T) {
 	if err := gdb.AutoMigrate(&models.ClientKey{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "deepseek", TargetModel: "deepseek-reasoner", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 1, IsActive: true,
 	})
 
@@ -336,7 +336,7 @@ func TestRotateClientKeyAndLedgerUsage(t *testing.T) {
 	if err := gdb.AutoMigrate(&models.ClientKey{}, &models.UsageRecord{}, &models.SpendCap{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 0, IsActive: true,
 	})
 	rtr := chi.NewRouter()

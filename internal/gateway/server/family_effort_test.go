@@ -14,13 +14,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
 func TestFamilyEffortOnUpstreamWire(t *testing.T) {
 	srv, database := setupTestServer(t, &mockUpstreamBehavior{})
-	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "notes", TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}); err != nil {
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "notes", TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
 	var sent map[string]any
@@ -127,13 +128,12 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 	terra := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true}
 	gemini := models.ModelRoute{ClientModel: client, TargetProvider: "gemini", TargetModel: "gemini-2.5-flash", Priority: 1, IsActive: true}
 	for _, route := range []*models.ModelRoute{&terra, &gemini} {
-		if err := db.CreateModelRoute(database, route); err != nil {
+		if err := routingtest.Member(database, route); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	r := chi.NewRouter()
-	r.Post("/api/gateway/models/{client}/select", srv.HandleSelectModelBackend)
 	r.Get("/api/gateway/models/matrix", srv.HandleModelsMatrix)
 	r.Get("/api/gateway/test/plan", srv.HandleGatewayTestPlan)
 	r.Post("/api/gateway/test", srv.HandleGatewayTest)
@@ -149,12 +149,13 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 	}
 
 	const luna = "gpt-6-luna"
-	selectPath := "/api/gateway/models/" + client + "/select"
-	rec := call(http.MethodPost, selectPath, `{"provider":"openai","target_model":"gpt-6-luna","strategy":"pinned"}`)
-	var view adminModelViewDTO
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: luna, Priority: -1, IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
+	if err := routingtest.Policy(database, client, models.StrategyPinned); err != nil {
+		t.Fatal(err)
+	}
+	view := viewOf(t, routingAdminRouter(srv), client)
 	if view.ActiveProvider != "openai" || view.ActiveModel != luna || len(view.Candidates) != 3 ||
 		view.Candidates[0].DefaultReasoningEffort != "xhigh" ||
 		view.Candidates[1].ID != terra.ID || view.Candidates[1].DefaultReasoningEffort != "medium" ||
@@ -162,7 +163,7 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 		t.Fatalf("unexpected routing candidates: %+v", view)
 	}
 	var matrix struct{ Models []adminMatrixEntryDTO }
-	rec = call(http.MethodGet, "/api/gateway/models/matrix?q="+client, "")
+	rec := call(http.MethodGet, "/api/gateway/models/matrix?q="+client, "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &matrix); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,15 @@ func TestSameBackendCandidatesInRoutingAndTester(t *testing.T) {
 	if got := rec.Header().Get("X-Nexus-Upstream-Model"); got != luna {
 		t.Fatalf("Pinned request went to %q, want %q", got, luna)
 	}
-	call(http.MethodPost, selectPath, `{"provider":"openai","target_model":"gpt-6.1-terra"}`)
+	cfg := srv.Compiler.Latest().Bindings(client)
+	cfg.Members[0], cfg.Members[1] = cfg.Members[1], cfg.Members[0]
+	rev, err := db.RoutingRevision(database, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceRoutingName(database, client, rev, &cfg); err != nil {
+		t.Fatal(err)
+	}
 	rec = call(http.MethodPost, "/v1/chat/completions", chat)
 	if got := rec.Header().Get("X-Nexus-Upstream-Model"); got != terra.TargetModel {
 		t.Fatalf("Pinned request after promotion went to %q, want %q", got, terra.TargetModel)
@@ -199,7 +208,7 @@ func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing
 	fast := models.ModelRoute{ClientModel: "pkm-fast", TargetProvider: "openai", TargetModel: translate.TargetModel, IsActive: true}
 	plain := models.ModelRoute{ClientModel: "plain", TargetProvider: "openai", TargetModel: "gpt-4o", IsActive: true}
 	for _, route := range []*models.ModelRoute{&translate, &fast, &plain} {
-		if err := db.CreateModelRoute(database, route); err != nil {
+		if err := routingtest.Member(database, route); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -219,7 +228,6 @@ func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing
 		return original.RoundTrip(req)
 	})
 	r := chi.NewRouter()
-	r.Put("/candidates/{id}/reasoning", srv.HandleSetCandidateReasoning)
 	r.Post("/chat", srv.HandleOpenAIChat)
 	r.Post("/responses", srv.HandleOpenAIResponses)
 	r.Post("/test", srv.HandleGatewayTest)
@@ -232,20 +240,23 @@ func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing
 		}
 		return rec
 	}
-	update := func(id uint, body string, status int) *httptest.ResponseRecorder {
-		return call(http.MethodPut, fmt.Sprintf("/candidates/%d/reasoning", id), body, status)
+	update := func(effort string) {
+		cfg := srv.Compiler.Latest().Bindings(translate.ClientModel)
+		cfg.Members[0].ReasoningEffort = effort
+		rev, err := db.RoutingRevision(database, translate.ClientModel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.ReplaceRoutingName(database, translate.ClientModel, rev, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		translate = srv.Compiler.Latest().Bindings(translate.ClientModel).Members[0]
 	}
-	update(plain.ID, `{"effort":"low"}`, http.StatusUnprocessableEntity)
-	update(translate.ID, `{"effort":"unsupported"}`, http.StatusUnprocessableEntity)
-	update(translate.ID, `{}`, http.StatusBadRequest)
-	rec := update(translate.ID, `{"effort":"none"}`, http.StatusOK)
-	var candidate adminCandidateDTO
-	if err := json.Unmarshal(rec.Body.Bytes(), &candidate); err != nil || candidate.Reasoning == nil ||
-		candidate.DefaultReasoningEffort != "none" || candidate.Reasoning.Effort != "none" ||
-		candidate.Reasoning.InheritedEffort != "xhigh" {
-		t.Fatalf("candidate did not report the saved setting and family default: %s", rec.Body)
+	update("none")
+	candidate := viewOf(t, routingAdminRouter(srv), translate.ClientModel).Candidates[0]
+	if candidate.Reasoning == nil || candidate.DefaultReasoningEffort != "none" || candidate.Reasoning.InheritedEffort != "xhigh" {
+		t.Fatalf("unexpected defaults: %+v", candidate)
 	}
-
 	for _, check := range []struct{ model, explicit, want string }{
 		{"pkm-translate", "", "none"},
 		{"openai/pkm-translate", "", "none"},
@@ -275,12 +286,12 @@ func TestCandidateReasoningScopesDefaultsAndPreservesRequestOverrides(t *testing
 	}
 
 	const translateChat = `{"model":"pkm-translate","messages":[{"role":"user","content":"Translate this"}]}`
-	update(translate.ID, `{"effort":"upstream"}`, http.StatusOK)
+	update("upstream")
 	call(http.MethodPost, "/chat", translateChat, http.StatusOK)
 	if _, exists := sent["reasoning_effort"]; exists {
 		t.Fatalf("upstream default injected an effort: %v", sent["reasoning_effort"])
 	}
-	update(translate.ID, `{"effort":""}`, http.StatusOK)
+	update("")
 	call(http.MethodPost, "/chat", translateChat, http.StatusOK)
 	if got := sent["reasoning_effort"]; got != "xhigh" {
 		t.Fatalf("clearing the candidate override sent %v, want family default xhigh", got)

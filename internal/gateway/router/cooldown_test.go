@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
@@ -32,7 +32,7 @@ func TestCooldownRecoveryProbeAndExclusions(t *testing.T) {
 		Keys: provider.NewKeyRing(false, "k1"),
 	}
 	r := routing.Planner{Compiler: routing.NewCompiler(provider.NewRegistryWithProviders(client, p1), gdb), Dependencies: routing.Dependencies{Cooldown: cd}}
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "p1", TargetModel: "m", Priority: 0, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "p1", TargetModel: "m", Priority: 0, IsActive: true})
 
 	// 1. Transient 502/429 outage -> immediately blocked with 503, probe denied before 15s.
 	cd.MarkFailure("p1", 429, "rate limit")

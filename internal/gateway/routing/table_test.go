@@ -9,6 +9,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
 )
@@ -57,14 +58,14 @@ func TestRouteWriteRebuildsSynchronously(t *testing.T) {
 	c := NewCompiler(provider.NewRegistryWithProviders(nil), database)
 	c.Start(t.Context())
 	before := c.Load()
-	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "manual", TargetProvider: "gone", TargetModel: "x", IsActive: true}); err != nil {
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "manual", TargetProvider: "gone", TargetModel: "x", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !c.Current(c.Load()) || c.Load().names["manual"] == nil || before.names["manual"] != nil {
 		t.Fatal("route write returned with stale table")
 	}
 	other := NewCompiler(provider.NewRegistryWithProviders(nil), routeDB(t))
-	if err := db.SetModelPolicy(database.WithContext(t.Context()), "manual", models.StrategyPinned); err != nil {
+	if err := routingtest.Policy(database.WithContext(t.Context()), "manual", models.StrategyPinned); err != nil {
 		t.Fatal(err)
 	}
 	if other.Load().names["manual"] != nil || c.Load().names["manual"].Strategy != models.StrategyPinned {

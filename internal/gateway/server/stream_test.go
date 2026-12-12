@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
@@ -86,8 +86,8 @@ func setupStreamServer(t *testing.T, a, b streamScript, mutate func(pa, pb *prov
 		KeepaliveAfter: 150 * time.Millisecond, KeepaliveEvery: 150 * time.Millisecond,
 		AnthropicPingEvery: time.Minute, HoldMax: 3 * time.Second, HoldMaxBytes: 1 << 20,
 	}
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "a", TargetModel: "m", Priority: 0, IsActive: true})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "b", TargetModel: "m", Priority: 1, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "a", TargetModel: "m", Priority: 0, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "b", TargetModel: "m", Priority: 1, IsActive: true})
 	return srv
 }
 

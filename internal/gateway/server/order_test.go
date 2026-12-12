@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
@@ -26,7 +26,7 @@ const plainBody = `{"model":"m","stream":true,"messages":[{"role":"user","conten
 
 func TestRotateStrategyAndCacheAffinity(t *testing.T) {
 	srv := setupStreamServer(t, okScript, okScript, nil)
-	if err := db.SetModelPolicy(srv.DB, "m", "rotate"); err != nil {
+	if err := routingtest.Policy(srv.DB, "m", "rotate"); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -38,7 +38,7 @@ func TestRotateStrategyAndCacheAffinity(t *testing.T) {
 	}
 
 	// A conversation whose last answer from b left a warm cache sticks to b on the next turn.
-	_ = db.SetModelPolicy(srv.DB, "m", "failover")
+	_ = routingtest.Policy(srv.DB, "m", "failover")
 	srv.observeRouting("conv-1", "m", "b", ir.Usage{CacheReadTokens: 4000})
 	if p := sessionCall(srv, "conv-1", plainBody).Header().Get("X-Nexus-Provider"); p != "b" {
 		t.Fatalf("expected cache affinity to b, got %q", p)

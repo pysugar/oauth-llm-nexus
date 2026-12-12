@@ -87,7 +87,7 @@ func ReplaceRoutingName(database *gorm.DB, name, match string, doc *ModelRouting
 		return tx.CreateInBatches(&rows, 100).Error
 	})
 	if err == nil {
-		notifyRoutesChanged(database)
+		NotifyRoutesChanged(database)
 	}
 	return err
 }

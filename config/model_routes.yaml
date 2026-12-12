@@ -1,5 +1,5 @@
 # Optional aliases for registered API providers, seeded when the route table is empty.
-# Lower priorities run first. Change bindings in /ui or via /api/gateway/select.
+# Lower priorities run first. Change bindings in /ui or via /api/gateway/routing/names/{name}.
 routes:
   - client: deepseek-chat
     provider: deepseek

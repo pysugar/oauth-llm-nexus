@@ -187,13 +187,6 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Post("/config/apikey/regenerate", handlers.RegenerateAPIKeyHandler(database))
 		r.Delete("/config/apikey", handlers.DeleteAPIKeyHandler(database))
 
-		// Model Routes management
-		r.Get("/model-routes", handlers.ModelRoutesHandler(database))
-		r.Post("/model-routes", handlers.CreateModelRouteHandler(database))
-		r.Put("/model-routes/{id}", handlers.UpdateModelRouteHandler(database))
-		r.Delete("/model-routes/{id}", handlers.DeleteModelRouteHandler(database))
-		r.Post("/model-routes/reset", handlers.ResetModelRoutesHandler(database))
-
 		r.Get("/models", gatewayServer.HandleOpenAIModelsList)
 
 		// Version info
@@ -224,16 +217,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Delete("/gateway/chat-catalog/rules", gatewayServer.HandleResetChatCatalogRules)
 		r.Get("/gateway/reasoning-defaults", gatewayServer.HandleGetFamilyEfforts)
 		r.Put("/gateway/reasoning-defaults/{family}", gatewayServer.HandlePutFamilyEffort)
-		r.Put("/gateway/candidates/{id}/reasoning", gatewayServer.HandleSetCandidateReasoning)
-		r.Put("/gateway/candidates/order", gatewayServer.HandleReorderCandidates)
-		r.Delete("/gateway/alias", gatewayServer.HandleDeleteAlias)
 		r.Post("/gateway/routing/cleanup", gatewayServer.HandleCleanupRoutes)
-		r.Get("/gateway/models/{client}", gatewayServer.HandleGetGatewayModel)
-		r.Post("/gateway/models/{client}/select", gatewayServer.HandleSelectModelBackend)
-		r.Post("/gateway/models/{client}/failover", gatewayServer.HandleSyncModelFailover)
-		r.Put("/gateway/models/{client}/policy", gatewayServer.HandleSetModelPolicy)
-		r.Post("/gateway/select", gatewayServer.HandleSelectModelBackend)
-		r.Put("/gateway/policy", gatewayServer.HandleSetModelPolicy)
 		r.Post("/gateway/cooldown/clear", gatewayServer.HandleClearCooldown)
 		r.Get("/gateway/test/plan", gatewayServer.HandleGatewayTestPlan)
 		r.Post("/gateway/test", gatewayServer.HandleGatewayTest)

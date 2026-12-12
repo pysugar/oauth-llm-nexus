@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -364,8 +364,8 @@ func TestMultiRelayAndNativeFirstWebSearchRouting(t *testing.T) {
 	srv.Stream = &StreamPolicy{KeepaliveAfter: time.Hour, KeepaliveEvery: time.Hour, AnthropicPingEvery: time.Hour, HoldMax: time.Second, HoldMaxBytes: 1 << 20}
 
 	// Priority 0 is OpenRouter, Priority 1 is OpenAI: engine="native" must promote OpenAI ahead of OpenRouter.
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "native-test", TargetProvider: "openrouter", TargetModel: "openai/gpt-5", Priority: 0, IsActive: true})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "native-test", TargetProvider: "openai", TargetModel: "gpt-5", Priority: 1, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "native-test", TargetProvider: "openrouter", TargetModel: "openai/gpt-5", Priority: 0, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "native-test", TargetProvider: "openai", TargetModel: "gpt-5", Priority: 1, IsActive: true})
 
 	callChat := func(prov, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))

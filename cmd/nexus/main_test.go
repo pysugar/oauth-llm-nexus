@@ -15,6 +15,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/server"
@@ -217,15 +218,12 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 		t.Fatal("switch target differs from registry")
 	}
 	checkLists(true)
-	view := call("GET", "/api/gateway/models/orphan", "", "", 200).Body.String()
+	view := call("GET", "/api/gateway/models?model=orphan", "", "", 200).Body.String()
 	if !strings.Contains(view, `"unregistered":true`) || !strings.Contains(view, `"provider":"google"`) {
 		t.Fatal("orphan binding missing from admin view")
 	}
 	call("GET", "/v1beta/models/orphan", "", "", 404)
 	call("GET", "/v1beta/models/mixed", "", "", 200)
-	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"google","strategy":"pinned"}`, "", 404)
-	call("POST", "/api/gateway/models/mixed/failover", `{"providers":["gemini","codex"],"strategy":"pinned"}`, "", 404)
-	call("POST", "/api/gateway/models/orphan/failover", `{"providers":["gemini"],"strategy":"pinned"}`, "", 422)
 	if gw.Compiler.Latest().Bindings("mixed").Strategy != models.StrategyFailover || gw.Compiler.Latest().Bindings("orphan").Strategy != models.StrategyFailover {
 		t.Fatal("rejected selection changed routing policy")
 	}
@@ -259,12 +257,20 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	if generations.Load() != 4 {
 		t.Fatalf("unexpected generation count %d", generations.Load())
 	}
-	if err := db.SetModelPolicy(database, "mixed", models.StrategyPinned); err != nil {
+	if err := routingtest.Policy(database, "mixed", models.StrategyPinned); err != nil {
 		t.Fatal(err)
 	}
 	checkLists(false)
 	call("POST", "/v1/chat/completions", `{"model":"mixed","messages":[{"role":"user","content":"hello"}]}`, "", 503)
-	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"gemini","strategy":"pinned","target_model":"sample"}`, "", 200)
+	mixed := gw.Compiler.Latest().Bindings("mixed")
+	mixed.Members[0], mixed.Members[1] = mixed.Members[1], mixed.Members[0]
+	rev, err := db.RoutingRevision(database, "mixed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceRoutingName(database, "mixed", rev, &mixed); err != nil {
+		t.Fatal(err)
+	}
 	checkLists(true)
 	if rows := gw.Compiler.Latest().Bindings("mixed").Members; len(rows) != 2 || rows[0].TargetProvider != "gemini" || rows[1].TargetProvider != "codex" {
 		t.Fatalf("unexpected persisted bindings: %+v", rows)
@@ -279,7 +285,6 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 	checkLists(false)
 	call("POST", "/v1beta/models/sample:countTokens", "{}", "", 503)
 	call("POST", "/v1beta/models/embedding-sample:embedContent", "{}", "", 503)
-	call("POST", "/api/gateway/select", `{"client_model":"mixed","provider":"gemini"}`, "", 503)
 	call("POST", "/gemini/v1beta/models/sample:generateContent", "{}", "", 503)
 	if auxiliary.Load() != 3 || generations.Load() != 4 {
 		t.Fatal("unavailable routes contacted the upstream")

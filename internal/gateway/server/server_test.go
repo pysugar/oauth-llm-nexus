@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,8 +14,8 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/go-chi/chi/v5"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
@@ -190,7 +189,7 @@ func TestGatewayKeyRotationFailoverAndRuntimeSwitch(t *testing.T) {
 	srv, gdb := setupTestServer(t, beh)
 
 	// 1. Key rotation on OpenAI 401 -> succeeds on 2nd key without failing over.
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "gpt-4o", TargetProvider: "openai", TargetModel: "gpt-4o", Priority: 0, IsActive: true,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
@@ -206,10 +205,10 @@ func TestGatewayKeyRotationFailoverAndRuntimeSwitch(t *testing.T) {
 	}
 
 	// 2. Multi-backend failover: deepseek returns 429 -> pre-commit failover to amd succeeds for Anthropic Messages client!
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "deepseek", TargetModel: "deepseek-reasoner", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "r1", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 1, IsActive: true,
 	})
 
@@ -228,18 +227,11 @@ func TestGatewayKeyRotationFailoverAndRuntimeSwitch(t *testing.T) {
 		t.Fatalf("expected Anthropic SSE stream translated from AMD, got %s", rec2.Body.String())
 	}
 
-	// 3. Runtime backend switch via Admin API + stream translation back to non-stream Responses client.
+	// Restore the first candidate and translate its stream to non-stream Responses.
 	beh.failFirst429 = false
-	rtr := chi.NewRouter()
-	rtr.Post("/api/gateway/models/{client}/select", srv.HandleSelectModelBackend)
-	switchBody := bytes.NewBufferString(`{"provider":"deepseek","clear_cooldown":true}`)
-	switchReq := httptest.NewRequest(http.MethodPost, "/api/gateway/models/r1/select", switchBody)
-	switchRec := httptest.NewRecorder()
-	rtr.ServeHTTP(switchRec, switchReq)
-	if switchRec.Code != http.StatusOK {
-		t.Fatalf("admin switch failed (%d): %s", switchRec.Code, switchRec.Body.String())
-	}
-
+	srv.Cooldown.Clear("deepseek")
+	deepseek, _ := srv.Registry.Get("deepseek")
+	deepseek.Keys.ClearCooldowns()
 	respReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{
 		"model":"r1","input":"answer"
 	}`))
@@ -258,10 +250,10 @@ func TestResponsesPreviousIDPassthroughVsTranslatedRejectAndGeminiTranslate(t *t
 	beh := &mockUpstreamBehavior{}
 	srv, gdb := setupTestServer(t, beh)
 
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "oai-resp", TargetProvider: "openai", TargetModel: "gpt-4o", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "gem-model", TargetProvider: "gemini", TargetModel: "gemini-2.5-flash", Priority: 0, IsActive: true,
 	})
 
@@ -419,10 +411,10 @@ func TestV2StreamFirstNonSSEErrorCancelAndGeminiCountTokens(t *testing.T) {
 	}
 
 	// 2. HTTP 200 raw non-SSE JSON error on stream=true fails over cleanly to backup!
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "fail-200", TargetProvider: "bad200", TargetModel: "m", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "fail-200", TargetProvider: "backup", TargetModel: "m", Priority: 1, IsActive: true,
 	})
 	reqFail := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
@@ -747,7 +739,7 @@ func TestP0FeaturesEndToEnd(t *testing.T) {
 	}
 
 	// 3. Retry-After header sets exact cooldown duration on routed upstream 429.
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "rl-model", TargetProvider: "rl", TargetModel: "m", Priority: 0, IsActive: true,
 	})
 	reqRL := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"rl-model","messages":[{"role":"user","content":"hi"}]}`))
@@ -777,7 +769,7 @@ func TestP0FeaturesEndToEnd(t *testing.T) {
 	}
 }
 
-func TestGeminiRelayMatrixAndFailoverSync(t *testing.T) {
+func TestGeminiRelayAndMatrix(t *testing.T) {
 	gdb, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
@@ -897,8 +889,6 @@ func TestGeminiRelayMatrixAndFailoverSync(t *testing.T) {
 	// 3. Model matrix groups deepseek-reasoner / DeepSeek-R1 / deepseek/deepseek-r1:free under "deepseek-r1".
 	rtr := chi.NewRouter()
 	rtr.Get("/api/gateway/models/matrix", srv.HandleModelsMatrix)
-	rtr.Post("/api/gateway/models/{client}/failover", srv.HandleSyncModelFailover)
-	rtr.Get("/api/gateway/models/{client}", srv.HandleGetGatewayModel)
 
 	mReq := httptest.NewRequest(http.MethodGet, "/api/gateway/models/matrix?multi_only=true&q=deepseek-r1", nil)
 	mRec := httptest.NewRecorder()
@@ -910,20 +900,5 @@ func TestGeminiRelayMatrixAndFailoverSync(t *testing.T) {
 	_ = json.Unmarshal(mRec.Body.Bytes(), &matResp)
 	if mRec.Code != http.StatusOK || len(matResp.Models) != 1 || matResp.Models[0].CanonicalID != "deepseek-r1" || matResp.Models[0].BackendCount != 3 {
 		t.Fatalf("expected deepseek-r1 matrix entry with 3 backends, code=%d body=%s", mRec.Code, mRec.Body.String())
-	}
-
-	// 4. POST /api/gateway/models/{client}/failover persists all discovered backends into DB routes.
-	syncReq := httptest.NewRequest(http.MethodPost, "/api/gateway/models/deepseek-r1/failover", strings.NewReader(`{"strategy":"failover"}`))
-	syncRec := httptest.NewRecorder()
-	rtr.ServeHTTP(syncRec, syncReq)
-	var view adminModelViewDTO
-	_ = json.Unmarshal(syncRec.Body.Bytes(), &view)
-	if syncRec.Code != http.StatusOK || len(view.Candidates) != 3 || !view.MultiBackend {
-		t.Fatalf("expected failover sync to materialize 3 DB candidates, code=%d view=%+v", syncRec.Code, view)
-	}
-	for _, cand := range view.Candidates {
-		if cand.Source != "db" {
-			t.Fatalf("expected synced candidate to have source=db, got %+v", cand)
-		}
 	}
 }

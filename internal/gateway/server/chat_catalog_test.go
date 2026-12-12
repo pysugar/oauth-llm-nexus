@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
@@ -67,7 +68,7 @@ func TestChatCatalogRulesCurateOnlyTheTextChatPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, target := range []string{"first", "second"} {
-		if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "daily", TargetProvider: target,
+		if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "daily", TargetProvider: target,
 			TargetModel: "shared", Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +207,7 @@ func TestChatHiddenCacheInvalidatesOnTagChanges(t *testing.T) {
 	if err := g.AutoMigrate(&models.ModelTag{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateModelRoute(g, &models.ModelRoute{ClientModel: "chat-test", TargetProvider: "openai", TargetModel: "gpt-6-luna"}); err != nil {
+	if err := routingtest.Member(g, &models.ModelRoute{ClientModel: "chat-test", TargetProvider: "openai", TargetModel: "gpt-6-luna"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.WarmChatCatalog(t.Context()); err != nil {

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
@@ -23,11 +23,11 @@ func TestRoutingPreviewIsReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, id := range []string{"openai", "amd"} {
-		if err := db.CreateModelRoute(g, &models.ModelRoute{ClientModel: "example", TargetModel: "gpt-6-luna", TargetProvider: id, Priority: i}); err != nil {
+		if err := routingtest.Member(g, &models.ModelRoute{ClientModel: "example", TargetModel: "gpt-6-luna", TargetProvider: id, Priority: i}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.SetModelPolicy(g, "example", "rotate"); err != nil {
+	if err := routingtest.Policy(g, "example", "rotate"); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(1700000000, 0)

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
@@ -16,7 +16,7 @@ func TestPlannerDryRunState(t *testing.T) {
 	s := setupStreamServer(t, okScript, okScript, nil)
 	sql, _ := s.DB.DB()
 	defer sql.Close()
-	if err := db.SetModelPolicy(s.DB, "m", "rotate"); err != nil {
+	if err := routingtest.Policy(s.DB, "m", "rotate"); err != nil {
 		t.Fatal(err)
 	}
 	s.Compiler.Rebuild()

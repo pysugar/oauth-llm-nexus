@@ -12,6 +12,7 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
@@ -47,7 +48,7 @@ func TestGatewayUpstreamTimings(t *testing.T) {
 		ID: "openai", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIResponses: upstream.URL},
 		Native: []ir.Protocol{ir.ProtoOpenAIResp},
 	}), gdb, pm)
-	if err := db.CreateModelRoute(gdb, &models.ModelRoute{
+	if err := routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "timing-test", TargetModel: "gpt-4o", TargetProvider: "openai", IsActive: true,
 	}); err != nil {
 		t.Fatal(err)

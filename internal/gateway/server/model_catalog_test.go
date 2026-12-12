@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
@@ -42,12 +43,12 @@ func TestChatModelDirectoryUsesCallerPolicyAndPinnedTarget(t *testing.T) {
 		{ClientModel: "wrong-target", TargetProvider: "first", TargetModel: "vector", Priority: 0, IsActive: true},
 		{ClientModel: "wrong-target", TargetProvider: "second", TargetModel: "shared", Priority: 1, IsActive: true},
 	} {
-		if err := db.CreateModelRoute(database, &row); err != nil {
+		if err := routingtest.Member(database, &row); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, alias := range []string{"shared", "wrong-target"} {
-		if err := db.SetModelPolicy(database, alias, models.StrategyPinned); err != nil {
+		if err := routingtest.Policy(database, alias, models.StrategyPinned); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,18 +101,18 @@ func TestModelCatalogExactIdentityAndPersistentTagDeltas(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, id := range []string{p.ID, q.ID} {
-		if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "pkm-rerank-voyage", TargetProvider: id,
+		if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "pkm-rerank-voyage", TargetProvider: id,
 			TargetModel: "org/shared", Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.SetModelPolicy(database, "pkm-rerank-voyage", "pinned"); err != nil {
+	if err := routingtest.Policy(database, "pkm-rerank-voyage", "pinned"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "private-alias", TargetProvider: "first", TargetModel: "route-only", IsActive: true}); err != nil {
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "private-alias", TargetProvider: "first", TargetModel: "route-only", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "pkm-astra", TargetProvider: "first", TargetModel: "vision-model", IsActive: true}); err != nil {
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "pkm-astra", TargetProvider: "first", TargetModel: "vision-model", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, prov := range reg.List() {

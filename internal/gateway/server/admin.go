@@ -3,13 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
-	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -391,130 +388,6 @@ func (s *Server) HandleListGatewayModels(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"models": views})
 }
 
-// HandleGetGatewayModel serves GET /api/gateway/models/{client}.
-func (s *Server) HandleGetGatewayModel(w http.ResponseWriter, r *http.Request) {
-	client := resolveClientModelParam(r, "")
-	if client == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client model is required"})
-		return
-	}
-	view := s.buildModelView(r, client)
-	writeJSON(w, http.StatusOK, view)
-}
-
-// HandleSelectModelBackend serves POST /api/gateway/models/{client}/select and POST /api/gateway/select.
-func (s *Server) HandleSelectModelBackend(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ClientModel   string `json:"client_model"`
-		Provider      string `json:"provider"`
-		TargetModel   string `json:"target_model"`
-		Strategy      string `json:"strategy"`
-		ClearCooldown *bool  `json:"clear_cooldown"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON: " + err.Error()})
-		return
-	}
-	client := resolveClientModelParam(r, body.ClientModel)
-	provID := strings.ToLower(strings.TrimSpace(body.Provider))
-	if client == "" || provID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model and provider are required"})
-		return
-	}
-
-	p, ok := s.Registry.Get(provID)
-	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown provider: " + provID})
-		return
-	}
-	if !p.Available() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "provider unavailable: " + provID})
-		return
-	}
-	if body.Strategy != "" && !models.ValidStrategy(body.Strategy) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid routing strategy"})
-		return
-	}
-
-	if err := db.SelectModelProvider(s.DB, client, provID, body.TargetModel, body.Strategy); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	if body.ClearCooldown == nil || *body.ClearCooldown {
-		s.Cooldown.Clear(provID)
-		if p.Keys != nil {
-			p.Keys.ClearCooldowns()
-		}
-	}
-
-	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
-}
-
-// HandleSetModelPolicy serves PUT /api/gateway/models/{client}/policy and PUT /api/gateway/policy.
-func (s *Server) HandleSetModelPolicy(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ClientModel string `json:"client_model"`
-		Strategy    string `json:"strategy"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON: " + err.Error()})
-		return
-	}
-	client := resolveClientModelParam(r, body.ClientModel)
-	if client == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model is required"})
-		return
-	}
-	if err := db.SetModelPolicy(s.DB, client, body.Strategy); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
-}
-
-// HandleReorderCandidates serves PUT /api/gateway/candidates/order with {client_model, ids}:
-// the model's saved routes in the order requests should try them.
-func (s *Server) HandleReorderCandidates(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ClientModel string `json:"client_model"`
-		IDs         []uint `json:"ids"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON: " + err.Error()})
-		return
-	}
-	client := resolveClientModelParam(r, body.ClientModel)
-	if client == "" || len(body.IDs) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model and ids are required"})
-		return
-	}
-	if err := db.ReorderModelRoutes(s.DB, client, body.IDs); err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, db.ErrRouteOrderMismatch) {
-			status = http.StatusConflict
-		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
-}
-
-// HandleDeleteAlias serves DELETE /api/gateway/alias?model=: removes the model's saved routes and
-// policy, leaving the name to catalog discovery.
-func (s *Server) HandleDeleteAlias(w http.ResponseWriter, r *http.Request) {
-	client := resolveClientModelParam(r, "")
-	if client == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "model is required"})
-		return
-	}
-	removed, err := db.DeleteModelAlias(s.DB, client)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"client_model": client, "deleted": removed})
-}
-
 // HandleCleanupRoutes serves POST /api/gateway/routing/cleanup: deletes saved routes that point at
 // providers no longer registered.
 func (s *Server) HandleCleanupRoutes(w http.ResponseWriter, _ *http.Request) {
@@ -555,70 +428,6 @@ func (s *Server) HandleClearCooldown(w http.ResponseWriter, r *http.Request) {
 		"cleared":   provID,
 		"cooldowns": s.Cooldown.Snapshot(),
 	})
-}
-
-// HandleSyncModelFailover serves POST /api/gateway/models/{client}/failover to materialize
-// all discovered supporting backends for a model into priority-ordered failover DB routes.
-func (s *Server) HandleSyncModelFailover(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ClientModel string   `json:"client_model"`
-		Strategy    string   `json:"strategy"`
-		Providers   []string `json:"providers"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request JSON"})
-		return
-	}
-	client := resolveClientModelParam(r, body.ClientModel)
-	if client == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "client_model is required"})
-		return
-	}
-
-	strategy := strings.TrimSpace(body.Strategy)
-	if strategy == "" {
-		strategy = models.StrategyFailover
-	}
-	if !models.ValidStrategy(strategy) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid routing strategy"})
-		return
-	}
-	allowed := make(map[string]bool, len(body.Providers))
-	for _, id := range body.Providers {
-		p, ok := s.Registry.Get(id)
-		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown provider: " + id})
-			return
-		}
-		if !p.Available() {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "provider unavailable: " + p.ID})
-			return
-		}
-		allowed[p.ID] = true
-	}
-	var additions []models.ModelRoute
-	matched := make(map[string]bool)
-	for _, c := range s.buildModelView(r, client).Candidates {
-		if !c.Available || (len(allowed) > 0 && !allowed[c.Provider]) {
-			continue
-		}
-		matched[c.Provider] = true
-		if c.Source == "catalog" {
-			additions = append(additions, models.ModelRoute{ClientModel: client, TargetProvider: c.Provider, TargetModel: c.TargetModel, IsActive: true})
-		}
-	}
-	for _, id := range body.Providers {
-		if !matched[db.NormalizeProvider(id)] {
-			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "provider has no binding or catalog match for model: " + id})
-			return
-		}
-	}
-	if err := db.SyncModelFailover(s.DB, client, strategy, additions); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, s.buildModelView(r, client))
 }
 
 // HandleModelsMatrix serves GET /api/gateway/models/matrix, grouping models across providers
@@ -956,23 +765,6 @@ func (s *Server) describeModel(ctx context.Context, client string, table *routin
 		break
 	}
 	return view
-}
-
-func resolveClientModelParam(r *http.Request, bodyVal string) string {
-	if v := strings.TrimSpace(bodyVal); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(r.URL.Query().Get("model")); v != "" {
-		return v
-	}
-	raw := chi.URLParam(r, "client")
-	if raw == "" {
-		raw = chi.URLParam(r, "*")
-	}
-	if unescaped, err := url.PathUnescape(raw); err == nil {
-		raw = unescaped
-	}
-	return strings.TrimSpace(raw)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

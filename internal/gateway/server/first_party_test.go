@@ -9,15 +9,15 @@ import (
 	"testing"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 )
 
 func TestFirstPartyChatEgress(t *testing.T) {
 	srv, database := setupTestServer(t, &mockUpstreamBehavior{})
 	p, _ := srv.Registry.Get("openai")
 	p.Endpoints.OpenAIChat = "https://api.openai.com/v1"
-	if err := db.CreateModelRoute(database, &models.ModelRoute{ClientModel: "notes", TargetProvider: "openai",
+	if err := routingtest.Member(database, &models.ModelRoute{ClientModel: "notes", TargetProvider: "openai",
 		TargetModel: "gpt-6.1-terra", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}

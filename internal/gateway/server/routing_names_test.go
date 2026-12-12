@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
@@ -76,7 +76,7 @@ func TestRoutingNameRevisionAndSlashes(t *testing.T) {
 			t.Fatal(view, res.Body.String())
 		}
 	}
-	if err := db.SetModelPolicy(g, "alias/y", "rotate"); err != nil {
+	if err := routingtest.Policy(g, "alias/y", "rotate"); err != nil {
 		t.Fatal(err)
 	}
 	nameCall(t, h, "DELETE", path, rev, "", 412)

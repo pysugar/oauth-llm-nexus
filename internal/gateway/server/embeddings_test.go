@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
@@ -158,7 +158,7 @@ func postEmbeddings(t *testing.T, srv *Server, body string, header map[string]st
 func TestEmbeddingsAliasPassthroughStripsHintAndRotatesKey(t *testing.T) {
 	capt := &embedCapture{}
 	srv, gdb := setupEmbeddingServer(t, capt)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "pkm-embed", TargetProvider: "openai", TargetModel: "text-embedding-3-small", IsActive: true,
 	})
 
@@ -265,10 +265,10 @@ func TestEmbeddingsVendorNamespacedCatalogModelKeepsFullIDAndPassageHint(t *test
 func TestEmbeddingsFailoverAcrossRoutesAndErrors(t *testing.T) {
 	capt := &embedCapture{flaky503: 1}
 	srv, gdb := setupEmbeddingServer(t, capt)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "kb-embed", TargetProvider: "nvidia", TargetModel: "nvidia/nv-embedqa-e5-v5", Priority: 0, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "kb-embed", TargetProvider: "openai", TargetModel: "text-embedding-3-small", Priority: 1, IsActive: true,
 	})
 

@@ -23,7 +23,7 @@ func TestAdminGuardHostAndCrossSite(t *testing.T) {
 		{"wildcard host", "GET", "box.home.arpa", "/ui", nil, 200},
 		{"rebinding host", "GET", "evil.example:8080", "/api/config/apikey", nil, 403},
 		{"cross-site fetch", "POST", "localhost:8080", "/api/config/apikey/regenerate", map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
-		{"foreign origin", "POST", "localhost:8080", "/api/model-routes/reset", map[string]string{"Origin": "https://evil.example"}, 403},
+		{"foreign origin", "POST", "localhost:8080", "/api/gateway/routing/cleanup", map[string]string{"Origin": "https://evil.example"}, 403},
 		{"null origin", "PATCH", "localhost:8080", "/api/gateway/providers/x", map[string]string{"Origin": "null"}, 403},
 		{"same origin", "POST", "localhost:8080", "/api/refresh", map[string]string{"Origin": "http://localhost:8080", "Sec-Fetch-Site": "same-origin"}, 200},
 		{"cross-site GET ok", "GET", "localhost:8080", "/ui", map[string]string{"Sec-Fetch-Site": "cross-site"}, 200},

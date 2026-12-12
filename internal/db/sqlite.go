@@ -3,11 +3,10 @@ package db
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
+
 	"log"
 	"os"
-	"slices"
+
 	"strings"
 	"sync"
 
@@ -276,7 +275,8 @@ func ObserveRouting(database *gorm.DB, publish func()) {
 	database.Config.Plugins[observer.Name()] = observer
 }
 
-func notifyRoutesChanged(database *gorm.DB) {
+// NotifyRoutesChanged publishes committed changes to the compiler.
+func NotifyRoutesChanged(database *gorm.DB) {
 	if observer, ok := database.Config.Plugins[(routingObserver{}).Name()].(routingObserver); ok {
 		observer.publish()
 	}
@@ -289,280 +289,11 @@ func normalizePolicyStrategy(s string) string {
 	return models.StrategyFailover
 }
 
-// GetAllModelRoutes returns all routes from database ordered by client_model and priority.
-func GetAllModelRoutes(db *gorm.DB) []models.ModelRoute {
-	var routes []models.ModelRoute
-	db.Where("role = ?", "member").Order("client_model, priority asc, id asc").Find(&routes)
-	return routes
-}
-
 type ModelRouting struct {
 	Members   []models.ModelRoute
 	Excludes  map[string]bool
 	Discovery *string
 	Strategy  string
-}
-
-// SelectModelProvider promotes the selected provider/model pair, creating it if necessary.
-// Without a target model, it selects the provider's first active route by priority and ID.
-func SelectModelProvider(db *gorm.DB, clientModel, targetProvider, targetModel, strategy string) error {
-	clientModel = strings.TrimSpace(clientModel)
-	targetProvider = NormalizeProvider(targetProvider)
-	targetModel = strings.TrimSpace(targetModel)
-	if clientModel == "" || targetProvider == "" {
-		return fmt.Errorf("clientModel and targetProvider are required")
-	}
-
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var existing []models.ModelRoute
-		if err := tx.Where("client_model = ? AND role = ?", clientModel, "member").Order("priority asc, id asc").Find(&existing).Error; err != nil {
-			return err
-		}
-
-		matches := func(row models.ModelRoute) bool {
-			return NormalizeProvider(row.TargetProvider) == targetProvider && (targetModel == "" || row.TargetModel == targetModel)
-		}
-		selected := slices.IndexFunc(existing, func(row models.ModelRoute) bool { return row.IsActive && matches(row) })
-		if selected < 0 {
-			selected = slices.IndexFunc(existing, matches)
-		}
-
-		if selected < 0 {
-			mapped := targetModel
-			if mapped == "" {
-				mapped = clientModel
-			}
-			row := models.ModelRoute{
-				ClientModel:    clientModel,
-				TargetProvider: targetProvider,
-				TargetModel:    mapped,
-				Priority:       0,
-				IsActive:       true,
-			}
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-		} else {
-			updates := map[string]any{
-				"priority":  0,
-				"is_active": true,
-			}
-			if err := tx.Model(&existing[selected]).Updates(updates).Error; err != nil {
-				return err
-			}
-		}
-
-		priority := 1
-		for i := range existing {
-			if i == selected {
-				continue
-			}
-			if err := tx.Model(&existing[i]).Update("priority", priority).Error; err != nil {
-				return err
-			}
-			priority++
-		}
-		if strategy != "" {
-			return saveModelPolicy(tx, clientModel, strategy)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// SetModelPolicy persists the routing strategy for clientModel and publishes the change.
-func SetModelPolicy(db *gorm.DB, clientModel, strategy string) error {
-	if err := saveModelPolicy(db, clientModel, strategy); err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-func saveModelPolicy(tx *gorm.DB, clientModel, strategy string) error {
-	clientModel = strings.TrimSpace(clientModel)
-	strategy = strings.ToLower(strings.TrimSpace(strategy))
-	if clientModel == "" || !models.ValidStrategy(strategy) {
-		return fmt.Errorf("invalid client model or routing strategy %q", strategy)
-	}
-	return tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "client_model"}},
-		DoUpdates: clause.AssignmentColumns([]string{"strategy", "updated_at"}),
-	}).Create(&models.ModelPolicy{ClientModel: clientModel, Strategy: strategy}).Error
-}
-
-// SyncModelFailover appends discovered bindings and commits the routing policy atomically.
-func SyncModelFailover(db *gorm.DB, client, strategy string, routes []models.ModelRoute) error {
-	err := db.Transaction(func(tx *gorm.DB) error {
-		if err := saveModelPolicy(tx, client, strategy); err != nil {
-			return err
-		}
-		var last int
-		if err := tx.Model(&models.ModelRoute{}).Where("client_model = ? AND role = ?", client, "member").
-			Select("COALESCE(MAX(priority), 0)").Scan(&last).Error; err != nil {
-			return err
-		}
-		for _, row := range routes {
-			row.Role = "member"
-			row.Priority = last + 1
-			result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "client_model"}, {Name: "target_provider"}, {Name: "target_model"}}, DoNothing: true}).Create(&row)
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected > 0 {
-				last++
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		notifyRoutesChanged(db)
-	}
-	return err
-}
-
-// CreateModelRoute creates a new route and publishes the change
-func CreateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
-	route.Role = "member"
-	route.TargetProvider = NormalizeProvider(route.TargetProvider)
-	if err := db.Create(route).Error; err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// UpdateModelRoute updates a route and publishes the change
-func UpdateModelRoute(db *gorm.DB, route *models.ModelRoute) error {
-	route.Role = "member"
-	route.TargetProvider = NormalizeProvider(route.TargetProvider)
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		var current models.ModelRoute
-		err := tx.Where("id = ? AND role = ?", route.ID, "member").First(&current).Error
-		if err != nil {
-			return err
-		}
-		route.ReasoningEffort = ""
-		if current.ClientModel == route.ClientModel &&
-			NormalizeProvider(current.TargetProvider) == route.TargetProvider && current.TargetModel == route.TargetModel {
-			route.ReasoningEffort = current.ReasoningEffort
-		}
-		return tx.Save(route).Error
-	}); err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// SetModelRouteReasoning updates only the candidate the caller inspected.
-func SetModelRouteReasoning(db *gorm.DB, route models.ModelRoute, effort string) error {
-	result := db.Model(&models.ModelRoute{}).
-		Where("role = ?", "member").Where("id = ? AND client_model = ? AND target_provider = ? AND target_model = ?",
-		route.ID, route.ClientModel, route.TargetProvider, route.TargetModel).
-		Update("reasoning_effort", effort)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// DeleteModelRoute deletes a route and publishes the change
-func DeleteModelRoute(db *gorm.DB, id uint) error {
-	if err := db.Where("role = ?", "member").Delete(&models.ModelRoute{}, id).Error; err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// ErrRouteOrderMismatch means a reorder did not name exactly the model's active routes, which
-// happens when the page that sent it is out of date.
-var ErrRouteOrderMismatch = errors.New("route order does not match the model's current routes")
-
-// ReorderModelRoutes gives clientModel's active routes priorities 0..n-1 in the order of ids.
-// ids must name every active route exactly once; inactive routes keep their place after them.
-func ReorderModelRoutes(db *gorm.DB, clientModel string, ids []uint) error {
-	clientModel = strings.TrimSpace(clientModel)
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var rows []models.ModelRoute
-		if err := tx.Where("client_model = ? AND role = ?", clientModel, "member").Order("priority asc, id asc").Find(&rows).Error; err != nil {
-			return err
-		}
-		pos := make(map[uint]int, len(ids))
-		for i, id := range ids {
-			if _, dup := pos[id]; dup {
-				return ErrRouteOrderMismatch
-			}
-			pos[id] = i
-		}
-		active := 0
-		for _, row := range rows {
-			if !row.IsActive {
-				continue
-			}
-			active++
-			if _, ok := pos[row.ID]; !ok {
-				return ErrRouteOrderMismatch
-			}
-		}
-		if active != len(ids) {
-			return ErrRouteOrderMismatch
-		}
-		next := len(ids)
-		for _, row := range rows {
-			priority, ok := pos[row.ID]
-			if !row.IsActive {
-				priority, ok = next, true
-				next++
-			}
-			if ok && priority != row.Priority {
-				if err := tx.Model(&models.ModelRoute{}).Where("id = ?", row.ID).Update("priority", priority).Error; err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	notifyRoutesChanged(db)
-	return nil
-}
-
-// DeleteModelAlias removes every route of clientModel and its routing policy, so the name falls
-// back to catalog discovery. It returns how many routes were removed.
-func DeleteModelAlias(db *gorm.DB, clientModel string) (int64, error) {
-	clientModel = strings.TrimSpace(clientModel)
-	if clientModel == "" {
-		return 0, fmt.Errorf("client model is required")
-	}
-	var removed int64
-	err := db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("client_model = ?", clientModel).Delete(&models.ModelRoute{})
-		if res.Error != nil {
-			return res.Error
-		}
-		removed = res.RowsAffected
-		if tx.Migrator().HasTable(&models.ModelPolicy{}) {
-			return tx.Where("client_model = ?", clientModel).Delete(&models.ModelPolicy{}).Error
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	notifyRoutesChanged(db)
-	return removed, nil
 }
 
 // DeleteRoutesWithoutProvider removes routes whose target provider fails registered and returns
@@ -590,17 +321,7 @@ func DeleteRoutesWithoutProvider(db *gorm.DB, registered func(providerID string)
 		return nil, err
 	}
 	if len(stale) > 0 {
-		notifyRoutesChanged(db)
+		NotifyRoutesChanged(db)
 	}
 	return stale, nil
-}
-
-// ResetModelRoutes clears all routes and re-seeds from YAML
-func ResetModelRoutes(db *gorm.DB) error {
-	if err := db.Where("role = ?", "member").Delete(&models.ModelRoute{}).Error; err != nil {
-		return err
-	}
-	ensureModelRoutes(db)
-	notifyRoutesChanged(db)
-	return nil
 }

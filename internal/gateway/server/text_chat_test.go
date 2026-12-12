@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
@@ -49,12 +50,12 @@ func TestFullChatCatalogOnlyExtendsPublishedTextChat(t *testing.T) {
 		{ClientModel: "pinned-vector", TargetProvider: "first", TargetModel: "vector", IsActive: true},
 		{ClientModel: "pinned-vector", TargetProvider: "second", TargetModel: "shared", Priority: 1, IsActive: true},
 	} {
-		if err := db.CreateModelRoute(database, &row); err != nil {
+		if err := routingtest.Member(database, &row); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, alias := range []string{"shared", "pinned-vector"} {
-		if err := db.SetModelPolicy(database, alias, models.StrategyPinned); err != nil {
+		if err := routingtest.Policy(database, alias, models.StrategyPinned); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,7 +127,7 @@ func TestFullChatCatalogOnlyExtendsPublishedTextChat(t *testing.T) {
 	if !slices.Equal(sent, []string{"second", "second"}) {
 		t.Fatalf("unexpected upstream calls: %+v", sent)
 	}
-	if err := db.CreateModelRoute(database, &models.ModelRoute{
+	if err := routingtest.Member(database, &models.ModelRoute{
 		ClientModel: "new-chat", TargetProvider: "second", TargetModel: "shared", IsActive: true,
 	}); err != nil {
 		t.Fatal(err)

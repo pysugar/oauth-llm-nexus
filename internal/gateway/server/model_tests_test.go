@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
@@ -54,7 +54,7 @@ func TestModelTestSelectionAndDispatch(t *testing.T) {
 	srv := New(provider.NewRegistryWithProviders(client, p, q), gdb, nil)
 	warmCatalog(t, srv)
 	for i, target := range []string{"primary", "secondary"} {
-		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "alias", TargetModel: "shared", TargetProvider: target, Priority: i, IsActive: true}); err != nil {
+		if err := routingtest.Member(gdb, &models.ModelRoute{ClientModel: "alias", TargetModel: "shared", TargetProvider: target, Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestModelTestSelectionAndDispatch(t *testing.T) {
 	if !slices.Equal(posts, []string{"primary/v1/rerank shared", "primary/v1/embeddings v"}) {
 		t.Fatal(posts)
 	}
-	if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "v", TargetModel: "shared", TargetProvider: "primary", IsActive: true}); err != nil {
+	if err := routingtest.Member(gdb, &models.ModelRoute{ClientModel: "v", TargetModel: "shared", TargetProvider: "primary", IsActive: true}); err != nil {
 		t.Fatal(err)
 	}
 	if res := probe(gatewayTestRequest{Model: "v", Provider: "primary", Protocol: "embeddings"}, 422); res.UpstreamModel != "shared" {
@@ -138,7 +138,7 @@ func TestGatewayProbeLogsConsoleOrigin(t *testing.T) {
 	}
 	srv.Monitor = monitor.NewProxyMonitor(gdb)
 	srv.Monitor.SetEnabled(true)
-	if err := db.CreateModelRoute(gdb, &models.ModelRoute{
+	if err := routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "probe", TargetModel: "gpt-4o", TargetProvider: "openai", IsActive: true,
 	}); err != nil {
 		t.Fatal(err)

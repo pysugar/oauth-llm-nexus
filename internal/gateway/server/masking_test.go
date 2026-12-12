@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/redact"
@@ -82,7 +82,7 @@ func setupMaskServer(t *testing.T, up *upstreamCapture, mutate func(*provider.Pr
 	srv := New(provider.NewRegistryWithProviders(client, pa), gdb, nil)
 	srv.Stream = &StreamPolicy{KeepaliveAfter: time.Second, KeepaliveEvery: time.Second,
 		AnthropicPingEvery: time.Minute, HoldMax: 3 * time.Second, HoldMaxBytes: 1 << 20}
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "a", TargetModel: "m", IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "a", TargetModel: "m", IsActive: true})
 	srv.EnableMasking("") // in-memory key
 	on := true
 	srv.masking.settings.Store(&maskSettings{Enabled: &on})

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
@@ -136,10 +136,10 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// DB multi-backend routes + runtime switch + cooldown skipping.
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "reasoning-alpha", TargetProvider: "deepseek", TargetModel: "deepseek-reasoner", Priority: 1, IsActive: true,
 	})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "reasoning-alpha", TargetProvider: "amd", TargetModel: "amd/r1", Priority: 2, IsActive: true,
 	})
 	cd.MarkFailure("deepseek", 429, "rate limited")
@@ -156,7 +156,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 
 	// Clearing cooldown + pinned policy restricts to single primary candidate.
 	cd.Clear("deepseek")
-	_ = db.SetModelPolicy(gdb, "reasoning-alpha", models.StrategyPinned)
+	_ = routingtest.Policy(gdb, "reasoning-alpha", models.StrategyPinned)
 	plan, ge = r.Plan(t.Context(), routing.Request{Name: "reasoning-alpha", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("pinned resolve failed: %v", ge)
@@ -233,7 +233,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// A stale failover binding can be served by a registered API catalog containing the same model.
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+	_ = routingtest.Member(gdb, &models.ModelRoute{
 		ClientModel: "Gemma-4-31B-IT", TargetProvider: "google", TargetModel: "Gemma-4-31B-IT", Priority: 0, IsActive: true,
 	})
 	plan, ge = r.Plan(t.Context(), routing.Request{Name: "Gemma-4-31B-IT", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
@@ -311,11 +311,11 @@ func TestPinnedUnavailablePrimary(t *testing.T) {
 	reg := newMockRegistry(t)
 	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
 	for i, id := range []string{"openrouter", "amd"} {
-		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "shared-model", TargetProvider: id, TargetModel: "shared-model", Priority: i, IsActive: true}); err != nil {
+		if err := routingtest.Member(gdb, &models.ModelRoute{ClientModel: "shared-model", TargetProvider: id, TargetModel: "shared-model", Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.SetModelPolicy(gdb, "shared-model", models.StrategyPinned); err != nil {
+	if err := routingtest.Policy(gdb, "shared-model", models.StrategyPinned); err != nil {
 		t.Fatal(err)
 	}
 	primary, _ := reg.Get("openrouter")
@@ -328,7 +328,7 @@ func TestPinnedUnavailablePrimary(t *testing.T) {
 			t.Fatalf("unavailable pin resolved: plan=%v err=%v", plan, ge)
 		}
 	}
-	if err := db.SetModelPolicy(gdb, "shared-model", models.StrategyFailover); err != nil {
+	if err := routingtest.Policy(gdb, "shared-model", models.StrategyFailover); err != nil {
 		t.Fatal(err)
 	}
 	plan, ge := r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
@@ -344,7 +344,7 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 	r := routing.Planner{Compiler: routing.NewCompiler(reg, gdb), Dependencies: routing.Dependencies{Cooldown: cd}}
 
 	for i, prov := range []string{"deepseek", "amd", "openrouter"} {
-		_ = db.CreateModelRoute(gdb, &models.ModelRoute{
+		_ = routingtest.Member(gdb, &models.ModelRoute{
 			ClientModel: "keys-alpha", TargetProvider: prov, TargetModel: prov + "-m", Priority: i, IsActive: true,
 		})
 	}

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"errors"
 	"path/filepath"
 	"testing"
 
@@ -9,65 +8,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"gorm.io/gorm"
 )
-
-func newTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatalf("failed to open db: %v", err)
-	}
-	if err := db.AutoMigrate(&models.ModelRoute{}, &models.ModelPolicy{}); err != nil {
-		t.Fatalf("failed to migrate: %v", err)
-	}
-	return db
-}
-
-func TestMultiBackendPriorityAndPolicySwitch(t *testing.T) {
-	db := newTestDB(t)
-
-	_ = db.Create(&models.ModelRoute{
-		ClientModel:    "deepseek-r1",
-		TargetProvider: "deepseek",
-		TargetModel:    "deepseek-reasoner",
-		Priority:       10,
-		IsActive:       true,
-	}).Error
-	_ = db.Create(&models.ModelRoute{
-		ClientModel:    "deepseek-r1",
-		TargetProvider: "nvidia",
-		TargetModel:    "deepseek-ai/deepseek-r1",
-		Priority:       1,
-		IsActive:       true,
-	}).Error
-
-	cands := testRouting(t, db, "deepseek-r1").Members
-	if len(cands) != 2 || cands[0].TargetProvider != "nvidia" || cands[1].TargetProvider != "deepseek" {
-		t.Fatalf("expected nvidia (priority 1) before deepseek (priority 10), got %+v", cands)
-	}
-
-	if err := SelectModelProvider(db, "deepseek-r1", "deepseek", "", ""); err != nil {
-		t.Fatalf("SelectModelProvider failed: %v", err)
-	}
-	cands = testRouting(t, db, "deepseek-r1").Members
-	if cands[0].TargetProvider != "deepseek" || cands[0].Priority != 0 || cands[1].TargetProvider != "nvidia" {
-		t.Fatalf("expected deepseek promoted to priority 0, got %+v", cands)
-	}
-
-	if err := SelectModelProvider(db, "deepseek-r1", "amd", "amd/deepseek-r1", ""); err != nil {
-		t.Fatalf("SelectModelProvider insert failed: %v", err)
-	}
-	cands = testRouting(t, db, "deepseek-r1").Members
-	if len(cands) != 3 || cands[0].TargetProvider != "amd" || cands[0].TargetModel != "amd/deepseek-r1" {
-		t.Fatalf("expected amd inserted at priority 0, got %+v", cands)
-	}
-
-	if err := SetModelPolicy(db, "deepseek-r1", models.StrategyPinned); err != nil {
-		t.Fatalf("SetModelPolicy failed: %v", err)
-	}
-	if got := testRouting(t, db, "deepseek-r1").Strategy; got != models.StrategyPinned {
-		t.Fatalf("expected pinned strategy, got %q", got)
-	}
-}
 
 func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nexus.db")
@@ -95,7 +35,7 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := saveModelPolicy(legacy, client, models.StrategyPinned); err != nil {
+	if err := legacy.Create(&models.ModelPolicy{ClientModel: client, Strategy: models.StrategyPinned}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,29 +63,14 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	}
 
 	const luna = "gpt-6-luna"
-	if err := SelectModelProvider(database, client, "openai", luna, ""); err != nil {
+	row := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: luna, Priority: -1, IsActive: true, ReasoningEffort: "none"}
+	if err := database.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	lunaID := testRouting(t, database, client).Members[0].ID
-	for _, target := range []string{terra.TargetModel, "", luna, luna} {
-		if err := SelectModelProvider(database, client, "openai", target, ""); err != nil {
-			t.Fatal(err)
-		}
-		routes := testRouting(t, database, client).Members
-		want := target
-		if want == "" {
-			want = terra.TargetModel
-		}
-		if len(routes) != 3 || routes[0].TargetModel != want || routes[2].ID != gemma.ID {
-			t.Fatalf("promotion lost a candidate or chose the wrong target: %+v", routes)
-		}
-	}
+	lunaID := row.ID
 	duplicate := models.ModelRoute{ClientModel: client, TargetProvider: "openai", TargetModel: luna, IsActive: true}
-	if err := CreateModelRoute(database, &duplicate); err == nil {
+	if err := database.Create(&duplicate).Error; err == nil {
 		t.Fatal("duplicate provider/model candidate was accepted")
-	}
-	if err := SetModelRouteReasoning(database, testRouting(t, database, client).Members[0], "none"); err != nil {
-		t.Fatal(err)
 	}
 	database, err = InitDB(path)
 	if err != nil {
@@ -159,18 +84,6 @@ func TestMigrateSameProviderModelRoutes(t *testing.T) {
 	lunaRoute := routing.Members[0]
 	if lunaRoute.ReasoningEffort != "none" || routing.Members[1].ReasoningEffort != "" {
 		t.Fatalf("candidate reasoning did not survive reopening or leaked to Terra: %+v", routing)
-	}
-	edit := lunaRoute
-	edit.ReasoningEffort, edit.Priority = "", 2
-	if err := UpdateModelRoute(database, &edit); err != nil || edit.ReasoningEffort != "none" {
-		t.Fatalf("a route priority edit discarded the reasoning setting: %+v, %v", edit, err)
-	}
-	edit.TargetModel = "gpt-6.2-sol"
-	if err := UpdateModelRoute(database, &edit); err != nil || edit.ReasoningEffort != "" {
-		t.Fatalf("rebinding inherited an unrelated candidate's reasoning setting: %+v, %v", edit, err)
-	}
-	if err := SetModelRouteReasoning(database, lunaRoute, "low"); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("editing the former Luna candidate after rebinding returned %v", err)
 	}
 }
 

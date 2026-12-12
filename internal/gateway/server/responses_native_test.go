@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/glebarez/sqlite"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"gorm.io/gorm"
@@ -104,8 +104,8 @@ func setupResponsesServer(t *testing.T, m *respMock) *Server {
 		}
 	}
 	srv := New(provider.NewRegistryWithProviders(&http.Client{Transport: rtFunc(m.roundTrip)}, mk("oa", true), mk("ds", false)), gdb, nil)
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "oa", TargetModel: "m", Priority: 0, IsActive: true})
-	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "ds", TargetModel: "m", Priority: 1, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "oa", TargetModel: "m", Priority: 0, IsActive: true})
+	_ = routingtest.Member(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "ds", TargetModel: "m", Priority: 1, IsActive: true})
 	return srv
 }
 
