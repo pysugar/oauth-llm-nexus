@@ -69,6 +69,9 @@ func (s *Server) validateName(in nameConfig) (*db.ModelRouting, error) {
 	}
 	for _, raw := range in.Excludes {
 		id := db.NormalizeProvider(raw)
+		if slices.ContainsFunc(cfg.Members, func(m models.ModelRoute) bool { return m.TargetProvider == id }) {
+			return nil, errors.New("member provider cannot also be excluded")
+		}
 		if !s.Registry.Has(id) || cfg.Excludes[id] {
 			return nil, errors.New("unknown or duplicate exclusion")
 		}
@@ -78,8 +81,13 @@ func (s *Server) validateName(in nameConfig) (*db.ModelRouting, error) {
 }
 
 func (s *Server) nameProblem(e routing.Entry) string {
+	for id := range e.Excludes {
+		if !s.Registry.Has(id) {
+			return "stale_bindings"
+		}
+	}
 	switch {
-	case e.Origin == routing.StaleFallback:
+	case len(e.Stale) > 0 || e.Origin == routing.StaleFallback:
 		return "stale_bindings"
 	case e.Mode == routing.Manual && len(e.Targets) == 0:
 		return "empty_manual"
@@ -107,8 +115,12 @@ type nameSummary struct {
 
 func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	view, q := query.Get("view"), strings.ToLower(query.Get("q"))
-	if !slices.Contains([]string{"", "aliases", "auto", "multi", "problems"}, view) {
+	view, q := query.Get("view"), strings.ToLower(strings.TrimSpace(query.Get("q")))
+	if view == "all" && len([]rune(q)) < 2 {
+		routingError(w, 400, "search requires at least two characters")
+		return
+	}
+	if !slices.Contains([]string{"", "all", "aliases", "auto", "multi", "problems"}, view) {
 		routingError(w, 400, "invalid view")
 		return
 	}
@@ -146,6 +158,9 @@ func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 			summary.Preferred = &e.Targets[0]
 		}
 		out = append(out, summary)
+		if view == "all" && len(out) == 50 {
+			break
+		}
 	}
 	writeJSON(w, 200, map[string]any{"names": out})
 }
@@ -235,6 +250,16 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := s.dryPlan(r, routing.Request{Name: name})
+	out["similar"], out["problem"] = table.Similar(entry), s.nameProblem(entry)
+	options := map[string][]string{}
+	for _, target := range entry.Targets {
+		if p, ok := s.Registry.Get(target.Provider); ok {
+			if family := openAIReasoningFamily(p, target.Upstream); family != "" {
+				options[target.Upstream] = effortOptions(family)
+			}
+		}
+	}
+	out["effort_options"] = options
 	out["rev"], out["config"], out["entry"] = rev, configOf(table.Bindings(name)), entry
 	writeJSON(w, 200, out)
 }

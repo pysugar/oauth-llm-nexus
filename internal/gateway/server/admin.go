@@ -515,7 +515,7 @@ func (s *Server) HandleDeleteAlias(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"client_model": client, "deleted": removed})
 }
 
-// HandleCleanupRoutes serves POST /api/gateway/routes/cleanup: deletes saved routes that point at
+// HandleCleanupRoutes serves POST /api/gateway/routing/cleanup: deletes saved routes that point at
 // providers no longer registered.
 func (s *Server) HandleCleanupRoutes(w http.ResponseWriter, _ *http.Request) {
 	stale, err := db.DeleteRoutesWithoutProvider(s.DB, s.Registry.Has)
@@ -523,13 +523,11 @@ func (s *Server) HandleCleanupRoutes(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	removed := make([]map[string]string, 0, len(stale))
-	for _, rt := range stale {
-		removed = append(removed, map[string]string{
-			"client_model": rt.ClientModel, "provider": rt.TargetProvider, "target_model": rt.TargetModel,
-		})
+	counts := map[string]int{}
+	for _, row := range stale {
+		counts[row.ClientModel]++
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": len(stale), "routes": removed})
+	writeJSON(w, 200, map[string]any{"deleted": len(stale), "names": counts})
 }
 
 // HandleClearCooldown serves POST /api/gateway/cooldown/clear.

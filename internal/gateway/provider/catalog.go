@@ -47,11 +47,12 @@ type catalogSnapshot struct {
 }
 
 type modelIndex struct {
+	variants                      map[string][]string
 	exact, fold, canon, canonFree map[string]string
 }
 
 func indexModels(models []ModelInfo) modelIndex {
-	x := modelIndex{make(map[string]string), make(map[string]string), make(map[string]string), make(map[string]string)}
+	x := modelIndex{exact: map[string]string{}, fold: map[string]string{}, canon: map[string]string{}, canonFree: map[string]string{}, variants: map[string][]string{}}
 	for _, m := range models {
 		if _, ok := x.exact[m.ID]; !ok {
 			x.exact[m.ID] = m.ID
@@ -64,6 +65,8 @@ func indexModels(models []ModelInfo) modelIndex {
 		index := x.canon
 		if strings.HasSuffix(strings.ToLower(m.ID), ":free") {
 			index = x.canonFree
+		} else if first, ok := index[canon]; ok && first != m.ID {
+			x.variants[canon] = append(x.variants[canon], m.ID)
 		}
 		if _, ok := index[canon]; !ok {
 			index[canon] = m.ID

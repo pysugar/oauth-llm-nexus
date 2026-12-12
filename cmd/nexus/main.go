@@ -227,7 +227,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Put("/gateway/candidates/{id}/reasoning", gatewayServer.HandleSetCandidateReasoning)
 		r.Put("/gateway/candidates/order", gatewayServer.HandleReorderCandidates)
 		r.Delete("/gateway/alias", gatewayServer.HandleDeleteAlias)
-		r.Post("/gateway/routes/cleanup", gatewayServer.HandleCleanupRoutes)
+		r.Post("/gateway/routing/cleanup", gatewayServer.HandleCleanupRoutes)
 		r.Get("/gateway/models/{client}", gatewayServer.HandleGetGatewayModel)
 		r.Post("/gateway/models/{client}/select", gatewayServer.HandleSelectModelBackend)
 		r.Post("/gateway/models/{client}/failover", gatewayServer.HandleSyncModelFailover)

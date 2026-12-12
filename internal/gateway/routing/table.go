@@ -295,3 +295,27 @@ func (e Entry) Eligible() []Target {
 	}
 	return e.Targets
 }
+
+// Similar suggests alternatives only. It is never used to build an execution plan.
+func (t *Table) Similar(e Entry) []Target {
+	seen := map[[2]string]bool{}
+	for _, m := range e.Targets {
+		seen[[2]string{m.Provider, m.Upstream}] = true
+	}
+	out := []Target{}
+	for _, v := range t.providers {
+		if !v.P.IsEnabled() {
+			continue
+		}
+		for _, id := range v.Similar(e.Name) {
+			model := v.P.MapModel(id)
+			pair := [2]string{v.P.ID, model}
+			if seen[pair] || strings.HasSuffix(strings.ToLower(model), ":free") {
+				continue
+			}
+			out = append(out, Target{Provider: v.P.ID, Upstream: model, Source: "catalog"})
+			seen[pair] = true
+		}
+	}
+	return out
+}

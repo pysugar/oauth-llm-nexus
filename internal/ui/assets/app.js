@@ -2340,7 +2340,7 @@
 
   async function cleanupStaleRoutes(n) {
     if (!window.confirm(t("routes_cleanup_confirm", { n }))) return;
-    const r = await apiJSON("/api/gateway/routes/cleanup", { method: "POST" });
+    const r = await apiJSON("/api/gateway/routing/cleanup", { method: "POST" });
     if (!r.ok) {
       showToast((r.data && r.data.error) || t("routes_cleanup_failed"));
       return;

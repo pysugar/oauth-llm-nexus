@@ -18,7 +18,7 @@ func routingAdminRouter(srv *Server) http.Handler {
 	r.Get("/api/gateway/models", srv.HandleListGatewayModels)
 	r.Put("/api/gateway/candidates/order", srv.HandleReorderCandidates)
 	r.Delete("/api/gateway/alias", srv.HandleDeleteAlias)
-	r.Post("/api/gateway/routes/cleanup", srv.HandleCleanupRoutes)
+	r.Post("/api/gateway/routing/cleanup", srv.HandleCleanupRoutes)
 	return r
 }
 
@@ -142,7 +142,7 @@ func TestReorderDeleteAliasAndCleanupRoutes(t *testing.T) {
 	var cleaned struct {
 		Deleted int `json:"deleted"`
 	}
-	if code := callJSON(t, h, http.MethodPost, "/api/gateway/routes/cleanup", "", &cleaned); code != http.StatusOK || cleaned.Deleted != 1 {
+	if code := callJSON(t, h, http.MethodPost, "/api/gateway/routing/cleanup", "", &cleaned); code != http.StatusOK || cleaned.Deleted != 1 {
 		t.Fatalf("cleanup: code=%d deleted=%d", code, cleaned.Deleted)
 	}
 	if v = viewOf(t, h, "alias/y"); states(v) != "amd=ok,deepseek=ok" {

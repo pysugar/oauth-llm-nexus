@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
 func nameRouter(s *Server) http.Handler {
@@ -134,5 +135,53 @@ func TestRoutingNameConcurrentIfMatch(t *testing.T) {
 	a, b := <-results, <-results
 	if min(a, b) != 200 || max(a, b) != 412 {
 		t.Fatal(a, b)
+	}
+}
+
+func TestRoutingSimilarAndAllSearch(t *testing.T) {
+	_, g := setupTestServer(t, &mockUpstreamBehavior{})
+	names := []string{"x", "openai/X", "vendor/x:free"}
+	for i := range 60 {
+		names = append(names, fmt.Sprintf("demo-%02d", i))
+	}
+	a := &provider.Provider{ID: "one", Enabled: true, NoKey: true, StaticModels: names, Endpoints: provider.Endpoints{OpenAIChat: "https://fixture.invalid"}}
+	b := &provider.Provider{ID: "two", Enabled: false, StaticModels: []string{"x"}}
+	s := New(provider.NewRegistryWithProviders(nil, a, b), g, nil)
+	h := nameRouter(s)
+	for _, q := range []string{"", "x", "%20x"} {
+		nameCall(t, h, "GET", "?view=all&q="+q, "", "", 400)
+	}
+	w := nameCall(t, h, "GET", "?view=all&q=DEMO", "", "", 200)
+	var list struct{ Names []nameSummary }
+	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Names) != 50 {
+		t.Fatal(w.Body.String())
+	}
+	w = nameCall(t, h, "GET", "/x", "", "", 200)
+	var doc struct {
+		Similar []struct{ Provider, Upstream string }
+	}
+	if json.Unmarshal(w.Body.Bytes(), &doc) != nil || len(doc.Similar) != 1 || doc.Similar[0].Upstream != "openai/X" || doc.Similar[0].Provider != "one" {
+		t.Fatal(w.Body.String())
+	}
+}
+func TestRoutingMemberExclusionConflict(t *testing.T) {
+	s, _ := setupTestServer(t, &mockUpstreamBehavior{})
+	h := nameRouter(s)
+	tag := nameCall(t, h, "GET", "/sample", "", "", 404).Header().Get("ETag")
+	nameCall(t, h, "PUT", "/sample", tag, `{"strategy":"rotate","members":[{"provider":"amd","model":"x"}],"excludes":["AMD"]}`, 422)
+}
+func TestRoutingCleanupRemovesStaleRoles(t *testing.T) {
+	s, g := setupTestServer(t, &mockUpstreamBehavior{})
+	for _, row := range []models.ModelRoute{{ClientModel: "a", TargetProvider: "gone", TargetModel: "x"}, {ClientModel: "a", TargetProvider: "gone", Role: "exclude"}, {ClientModel: "a", TargetProvider: "amd", Role: "exclude"}} {
+		if err := g.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var result struct {
+		Deleted int
+		Names   map[string]int
+	}
+	if code := callJSON(t, routingAdminRouter(s), "POST", "/api/gateway/routing/cleanup", "", &result); code != 200 || result.Deleted != 2 || result.Names["a"] != 2 || !s.Compiler.Latest().Bindings("a").Excludes["amd"] {
+		t.Fatal(code, result)
 	}
 }

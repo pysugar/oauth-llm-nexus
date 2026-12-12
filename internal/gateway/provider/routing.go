@@ -106,3 +106,16 @@ func (v RoutingView) MatchInventory(name string) (string, bool, bool) {
 	id, ok := v.snap.inv.match(name)
 	return id, false, ok
 }
+
+// Similar enumerates non-free inventory variants without changing match priority.
+func (v RoutingView) Similar(name string) []string {
+	if v.snap == nil {
+		return nil
+	}
+	key := CanonicalModelID(name)
+	idx := v.snap.inv
+	if first, ok := idx.canon[key]; ok && key != "" {
+		return append([]string{first}, idx.variants[key]...)
+	}
+	return nil
+}
