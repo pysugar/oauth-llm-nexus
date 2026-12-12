@@ -1,0 +1,235 @@
+package routing
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+)
+
+type LookupMode int
+
+const (
+	Full LookupMode = iota
+	Published
+)
+
+type Request struct {
+	Name, ProviderOverride, Session string
+	Kind                            provider.ModelKind
+	Protocol                        ir.Protocol
+	Mode                            LookupMode
+	AllowsModel, AllowsProvider     func(string) bool
+	TextChat                        func(Candidate) string
+	Input                           *ir.Request
+	FirstParty, DryRun              bool
+	Wait                            time.Duration
+}
+type Decision struct {
+	Target                  Target
+	Stage                   int
+	Outcome, Reason, Detail string
+}
+type Planner struct {
+	Compiler *Compiler
+	Dependencies
+}
+
+// A query pins one table until a bounded Await completes.
+type query struct {
+	*Planner
+	Request
+	ctx      context.Context
+	table    *Table
+	deadline time.Time
+	out      *Plan
+}
+
+func (p *Planner) Plan(ctx context.Context, r Request) (*Plan, *ir.GatewayError) {
+	if r.Kind == "" {
+		r.Kind = provider.Chat
+	}
+	out := &Plan{ClientModel: strings.TrimSpace(r.Name), Strategy: models.StrategyFailover}
+	q := query{p, r, ctx, p.Compiler.Load(), time.Now().Add(r.Wait), out}
+	ge := q.run()
+	if ge != nil {
+		out.Candidates = nil
+		if len(out.Trace) == 0 {
+			stage := 1
+			if ge.HTTPStatus == 403 {
+				stage = 0
+			}
+			out.Trace = append(out.Trace, Decision{Stage: stage, Outcome: "skipped", Reason: ge.Code})
+		}
+	}
+	return out, ge
+}
+
+func (q *query) run() *ir.GatewayError {
+	if q.AllowsModel != nil && !q.AllowsModel(q.Name) {
+		return denied()
+	}
+	q.Name = q.out.ClientModel
+	if q.Name == "" {
+		return ir.NewError(400, "missing_model", "model is required")
+	}
+	if q.Kind == provider.Chat {
+		if q.Mode == Published {
+			q.ProviderOverride = ""
+		}
+		if ge := q.resolve(); ge != nil {
+			return ge
+		}
+	} else if ge := q.aux(); ge != nil {
+		return ge
+	}
+
+	// The legacy resolver selects the cooling probe before any caller filtering.
+	if !q.keep(5, func(c Candidate) string {
+		if !q.allowed(c.Provider.ID) {
+			return "caller_denied"
+		}
+		return ""
+	}) {
+		return denied()
+	}
+	if q.Kind != provider.Chat {
+		return nil
+	}
+	if q.TextChat != nil {
+		var cold []*provider.Provider
+		for _, c := range q.out.Candidates {
+			if c.Source == "db" && q.table.byID[c.Provider.ID].State == provider.CatalogCold {
+				cold = append(cold, c.Provider)
+			}
+		}
+		q.await(cold, "cold")
+		capable := false
+		if !q.keep(4, func(c Candidate) string {
+			reason := q.TextChat(c)
+			capable = capable || reason != "capability"
+			return reason
+		}) {
+			if capable {
+				return ir.NewError(400, "chat_catalog_hidden", "a Nexus chat catalog rule hides every text-chat route of this model")
+			}
+			return ir.NewError(400, "text_chat_not_supported", "the published model has no permitted text-chat route")
+		}
+	}
+	if q.Input != nil && q.Input.WebSearch != nil && !q.keep(6, func(c Candidate) string {
+		if SupportsWebSearch(c, q.Protocol, q.Input.WebSearch, q.FirstParty, len(q.Input.Tools) > 0) {
+			return ""
+		}
+		return "web_search_unsupported"
+	}) {
+		return ir.NewError(400, "web_search_not_supported", "no available backend for model "+q.Name+" supports web search")
+	}
+	Order(q.out, q.Input, q.Session, q.Dependencies, q.DryRun)
+	return nil
+}
+
+func denied() *ir.GatewayError {
+	ge := ir.NewError(403, "forbidden_by_key_policy", "model or provider denied by key policy")
+	ge.Type = "permission_error"
+	return ge
+}
+
+func (q *query) allowed(id string) bool { return q.AllowsProvider == nil || q.AllowsProvider(id) }
+func (q *query) keep(stage int, reject func(Candidate) string) bool {
+	kept := q.out.Candidates[:0]
+	for _, c := range q.out.Candidates {
+		if reason := reject(c); reason != "" {
+			q.out.mark(c, stage, "skipped", reason)
+		} else {
+			kept = append(kept, c)
+		}
+	}
+	q.out.Candidates = kept
+	return len(kept) > 0
+}
+
+func (p *Plan) mark(c Candidate, stage int, outcome, reason string) {
+	if p.Trace == nil {
+		return
+	}
+	for i := range p.Trace {
+		d := &p.Trace[i]
+		if d.Target.Provider == c.Provider.ID && d.Target.Upstream == c.UpstreamModel && d.Outcome != "skipped" {
+			d.Stage, d.Outcome, d.Reason = stage, outcome, reason
+			return
+		}
+	}
+}
+
+func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
+	var healthy, keys, cooling []Candidate
+	for _, t := range ts {
+		v := q.table.byID[t.Provider]
+		p := v.P
+		d := Decision{Target: t, Stage: 2, Outcome: "skipped"}
+		switch {
+		case p == nil:
+			d.Reason = "not_registered"
+		case !p.IsEnabled():
+			d.Reason = "disabled"
+		case !p.HasCredentials():
+			d.Reason = "no_credentials"
+		case p.BaseURL() == "":
+			d.Stage, d.Reason = 3, "protocol_unsupported"
+		default:
+			c := Candidate{Provider: p, UpstreamModel: t.Upstream, ReasoningEffort: t.Effort, Source: t.Source, Priority: t.Priority}
+			d.Stage, d.Outcome, d.Reason = 7, "selected", "healthy"
+			// Regular chat defers protocol rejection to the executor. Preserve the
+			// candidate and expose this diagnostic without changing failover.
+			if q.Kind == provider.Chat && q.Protocol != "" {
+				if _, _, ok := p.TargetFor(q.Protocol); !ok {
+					d.Detail = "protocol_unsupported"
+				}
+			}
+			if pinned {
+				q.out.Forced = true
+				q.out.Candidates = []Candidate{c}
+				d.Reason = "forced"
+				q.out.Trace = append(q.out.Trace, d)
+				return nil
+			}
+			nk, nc := len(keys), len(cooling)
+			healthy, keys, cooling = Bucket(q.Cooldown, q.out, c, healthy, keys, cooling)
+			if len(keys) > nk {
+				d.Outcome, d.Reason = "demoted", "keys_cooling"
+			}
+			if len(cooling) > nc {
+				d.Outcome, d.Reason = "demoted", "cooling"
+			}
+		}
+		q.out.Trace = append(q.out.Trace, d)
+	}
+	if len(healthy)+len(keys) > 0 {
+		q.out.Candidates = append(append(healthy, keys...), cooling...)
+	} else if len(cooling) > 0 {
+		probe, ok := PickCoolingProbe(q.Cooldown, cooling, q.DryRun)
+		if !ok {
+			for i := range q.out.Trace {
+				if q.out.Trace[i].Reason == "cooling" {
+					q.out.Trace[i].Outcome = "skipped"
+				}
+			}
+			return coolingError()
+		}
+		q.out.mark(probe, 7, "selected", "probe")
+		for i := range q.out.Trace {
+			if q.out.Trace[i].Reason == "cooling" {
+				q.out.Trace[i].Outcome = "skipped"
+			}
+		}
+		q.out.Candidates = []Candidate{probe}
+	}
+	return nil
+}
+
+func coolingError() *ir.GatewayError {
+	return ir.NewError(503, "all_backends_cooling_down", "all matched backends are cooling down")
+}

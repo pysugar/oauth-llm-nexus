@@ -1,0 +1,250 @@
+package routing
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+)
+
+func (q *query) await(ps []*provider.Provider, reason string) {
+	if len(ps) == 0 {
+		return
+	}
+	cat := q.Compiler.reg.Catalog()
+	if q.Wait <= 0 {
+		for _, p := range ps {
+			if reason == "cold" || cat.WouldWait(p) {
+				q.out.NeedsWait = true
+				break
+			}
+		}
+		return
+	}
+	cat.Await(q.ctx, ps, reason, time.Until(q.deadline))
+	if !q.Compiler.Current(q.Compiler.Load()) {
+		q.Compiler.Rebuild()
+	}
+	q.table = q.Compiler.Load()
+}
+
+func (q *query) eligible(kind provider.ModelKind) (cold, warm []*provider.Provider) {
+	for _, v := range q.table.providers {
+		p := v.P
+		if !q.allowed(p.ID) || !p.Available() || !supports(p, kind) {
+			continue
+		}
+		if v.State == provider.CatalogCold {
+			cold = append(cold, p)
+		} else {
+			warm = append(warm, p)
+		}
+	}
+	return
+}
+
+func unavailable() *ir.GatewayError {
+	return ir.NewError(503, "model_catalog_unavailable", "provider model discovery is still in progress")
+}
+
+func canceled() *ir.GatewayError {
+	return ir.NewError(499, "request_canceled", "client canceled request")
+}
+
+func (q *query) discover(kind provider.ModelKind, find func(bool) *ir.GatewayError) *ir.GatewayError {
+	if ge := find(true); ge != nil || len(q.out.Candidates) > 0 {
+		return ge
+	}
+	cold, warm := q.eligible(kind)
+	if len(cold) > 0 {
+		q.await(cold, "cold")
+		if q.Wait > 0 {
+			if ge := find(true); ge != nil || len(q.out.Candidates) > 0 {
+				return ge
+			}
+		}
+	}
+	if ge := find(false); ge != nil || len(q.out.Candidates) > 0 {
+		return ge
+	}
+	q.await(warm, "miss")
+	if len(warm) > 0 && q.Wait > 0 {
+		for _, exact := range []bool{true, false} {
+			if ge := find(exact); ge != nil || len(q.out.Candidates) > 0 {
+				return ge
+			}
+		}
+	}
+	if q.ctx.Err() == context.Canceled {
+		return canceled()
+	}
+	if remaining, _ := q.eligible(kind); len(remaining) > 0 {
+		return unavailable()
+	}
+	return ir.NewError(404, "model_not_found", "model not found in routes or catalogs")
+}
+
+func (q *query) split() (string, string) {
+	id, rest, ok := strings.Cut(q.Name, "/")
+	id, rest = strings.ToLower(strings.TrimSpace(id)), strings.TrimSpace(rest)
+	if !ok || rest == "" || q.table.byID[id].P == nil {
+		return "", ""
+	}
+	return id, rest
+}
+
+func (q *query) binding(name, id string) models.ModelRoute {
+	for _, r := range q.table.routes[name].Candidates {
+		if r.TargetProvider == id {
+			return r
+		}
+	}
+	return models.ModelRoute{}
+}
+
+func exact(v provider.RoutingView, name string) bool {
+	if v.P == nil || !v.P.Available() {
+		return false
+	}
+	_, ok, _ := v.Match(name, provider.Chat)
+	return ok
+}
+
+func (q *query) prefixEvidence(id, rest string) (bool, bool) {
+	if len(q.table.routes[q.Name].Candidates) > 0 {
+		return false, true
+	}
+	if q.binding(rest, id).TargetModel != "" {
+		return true, true
+	}
+	v := q.table.byID[id]
+	if exact(v, q.Name) {
+		return false, true
+	}
+	if exact(v, rest) {
+		return true, true
+	}
+	if q.tierAvailable() {
+		return false, true
+	}
+	return true, false
+}
+
+func (q *query) resolve() *ir.GatewayError {
+	id, rest := q.split()
+	if header := strings.ToLower(strings.TrimSpace(q.ProviderOverride)); header != "" {
+		if header == id && q.binding(q.Name, id).TargetModel == "" {
+			v := q.table.byID[id]
+			if v.P.Available() && !exact(v, q.Name) && !exact(v, rest) && v.State == provider.CatalogCold && q.allowed(id) {
+				q.await([]*provider.Provider{v.P}, "cold")
+			}
+		}
+		return q.explicit(header, q.Name, "header")
+	}
+	if id != "" && q.Mode != Published {
+		prefix, decided := q.prefixEvidence(id, rest)
+		if !decided {
+			cold, _ := q.eligible(provider.Chat)
+			q.await(cold, "cold")
+			if len(cold) > 0 && q.ctx.Err() == context.Canceled {
+				return canceled()
+			}
+			prefix, decided = q.prefixEvidence(id, rest)
+			if remain, _ := q.eligible(provider.Chat); !decided && len(remain) > 0 {
+				return unavailable()
+			}
+		}
+		if prefix {
+			return q.explicit(id, rest, "prefix")
+		}
+	}
+	e := q.table.names[q.Name]
+	if e != nil {
+		q.out.Strategy = e.Strategy
+		if e.Origin == Alias {
+			ts := e.Targets
+			pinned := e.Strategy == models.StrategyPinned
+			if pinned {
+				ts = ts[:1]
+			}
+			if ge := q.targets(ts, pinned); ge != nil || len(q.out.Candidates) > 0 {
+				return ge
+			}
+			return noBackend()
+		}
+		if e.Origin == StaleFallback {
+			for _, r := range q.table.routes[q.Name].Candidates {
+				q.out.Trace = append(q.out.Trace, Decision{Target: Target{Provider: r.TargetProvider, Upstream: r.TargetModel, RouteID: r.ID, Source: "db"}, Stage: 2, Outcome: "skipped", Reason: "not_registered"})
+			}
+		}
+	}
+	ge := q.discover(provider.Chat, q.chatTier)
+	if ge != nil && ge.HTTPStatus == 404 && e != nil && e.Origin == StaleFallback {
+		return noBackend()
+	}
+	return ge
+}
+
+func noBackend() *ir.GatewayError {
+	return ir.NewError(503, "no_available_backend", "no configured backend available")
+}
+
+func (q *query) explicit(id, bare, source string) *ir.GatewayError {
+	v := q.table.byID[id]
+	if v.P == nil {
+		return ir.NewError(404, "unknown_provider", "unknown provider")
+	}
+	r := q.binding(q.Name, id)
+	if r.TargetModel == "" && bare != q.Name {
+		r = q.binding(bare, id)
+	}
+	upstream := r.TargetModel
+	if upstream == "" {
+		if prefix, rest := q.split(); bare == q.Name && prefix == id && !exact(v, q.Name) && exact(v, rest) {
+			bare = rest
+		}
+		upstream = v.P.MapModel(bare)
+	}
+	q.out.Strategy = models.StrategyPinned
+	q.targets([]Target{{Provider: id, Upstream: upstream, Source: source, Effort: r.ReasoningEffort}}, true)
+	if len(q.out.Candidates) == 0 {
+		return ir.NewError(503, "provider_unavailable", "provider unavailable")
+	}
+	return nil
+}
+
+// An exact match on a disabled backend must not suppress canonical fallback.
+func (q *query) tierAvailable() bool {
+	e := q.table.names[q.Name]
+	if e == nil || e.Origin == Alias {
+		return false
+	}
+	for _, t := range e.Targets {
+		if q.table.byID[t.Provider].P.Available() {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *query) chatTier(isExact bool) *ir.GatewayError {
+	if isExact {
+		if q.tierAvailable() {
+			return q.targets(q.table.names[q.Name].Targets, false)
+		}
+		return nil
+	}
+	if q.Mode == Published {
+		return nil
+	}
+	var ts []Target
+	for _, v := range q.table.providers {
+		if id, _, ok := v.Match(q.Name, provider.Chat); ok && v.P.Available() {
+			ts = append(ts, Target{Provider: v.P.ID, Upstream: v.P.MapModel(id), Source: "catalog"})
+		}
+	}
+	return q.targets(ts, false)
+}

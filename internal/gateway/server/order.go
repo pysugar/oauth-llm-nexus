@@ -10,7 +10,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 // Affinity tuning: a conversation stays on the backend that answered it while that backend's
@@ -110,29 +109,8 @@ type routingState struct {
 	rot      sync.Map // client model -> *atomic.Uint64
 }
 
-func supportsWebSearch(c router.Candidate, clientProto ir.Protocol, ws *ir.WebSearchConfig, firstParty, hasTools bool) bool {
-	if c.Provider == nil || ws == nil {
-		return false
-	}
-	a, ok := websearch.For(c.Provider.Quirks.WebSearchMode)
-	if !ok {
-		return false
-	}
-	targetProto, passthrough, hasTarget := c.Provider.TargetFor(clientProto)
-	if !hasTarget {
-		return false
-	}
-	dec := a.Plan(websearch.RouteContext{
-		ClientProto: clientProto,
-		TargetProto: targetProto,
-		Passthrough: passthrough,
-		Model:       c.UpstreamModel,
-		FirstParty:  firstParty,
-		FreeOnly:    c.Provider.IsFreeOnly(),
-		HasTools:    hasTools,
-		HasEndpoint: func(p ir.Protocol) bool { return c.Provider.EndpointFor(p) != "" },
-	}, ws)
-	return dec.Supported
+func supportsWebSearch(c router.Candidate, proto ir.Protocol, ws *ir.WebSearchConfig, firstParty, hasTools bool) bool {
+	return routing.SupportsWebSearch(c, proto, ws, firstParty, hasTools)
 }
 
 func filterWebSearchCandidates(plan *router.Plan, req *ir.Request, clientProto ir.Protocol, firstParty bool) *ir.GatewayError {

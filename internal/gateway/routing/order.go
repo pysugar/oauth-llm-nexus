@@ -3,14 +3,15 @@ package routing
 
 import (
 	"fmt"
+	"math"
+	"sort"
+	"time"
+
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
-	"math"
-	"sort"
-	"time"
 )
 
 type Cooldown interface {
@@ -45,6 +46,8 @@ type Plan struct {
 	Forced         bool
 	Candidates     []Candidate
 	SkippedReasons []string
+	Trace          []Decision
+	NeedsWait      bool
 }
 
 // KeysCooling reports whether every configured key of p is cooling down. Such a backend would
@@ -56,11 +59,13 @@ func KeysCooling(p *provider.Provider) bool {
 // Bucket appends cand to the list matching its health: healthy, keys cooling, or provider cooling.
 func Bucket(cd Cooldown, plan *Plan, cand Candidate, avail, keysCool, cool []Candidate) ([]Candidate, []Candidate, []Candidate) {
 	p := cand.Provider
-	if cooling, rem, reason := cd.IsCoolingDown(p.ID); cooling {
-		plan.SkippedReasons = append(plan.SkippedReasons,
-			fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
-		cand.Cooling = true
-		return avail, keysCool, append(cool, cand)
+	if cd != nil {
+		if cooling, rem, reason := cd.IsCoolingDown(p.ID); cooling {
+			plan.SkippedReasons = append(plan.SkippedReasons,
+				fmt.Sprintf("%s: cooling down (%ds, %s)", p.ID, int(rem.Seconds()), reason))
+			cand.Cooling = true
+			return avail, keysCool, append(cool, cand)
+		}
 	}
 	if KeysCooling(p) {
 		plan.SkippedReasons = append(plan.SkippedReasons, p.ID+": all keys cooling down")
@@ -129,6 +134,11 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 		sort.SliceStable(avail, func(i, j int) bool { return lat(avail[i]) < lat(avail[j]) })
 	}
 
+	if plan.Trace != nil {
+		for _, c := range avail {
+			plan.mark(c, 8, "selected", plan.Strategy)
+		}
+	}
 	if req != nil && deps.Meta != nil {
 		est := estimateTokens(req)
 		images := hasImages(req)
@@ -150,6 +160,16 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 			}
 			return r
 		}
+		if plan.Trace != nil {
+			for _, c := range avail {
+				r := rank(c)
+				if r >= 4 {
+					plan.mark(c, 9, "demoted", "context")
+				} else if r >= 2 {
+					plan.mark(c, 9, "demoted", "vision")
+				}
+			}
+		}
 		sort.SliceStable(avail, func(i, j int) bool { return rank(avail[i]) < rank(avail[j]) })
 	}
 
@@ -160,6 +180,13 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 		})
 	}
 
+	if plan.Trace != nil && req != nil && req.WebSearch != nil && req.WebSearch.Engine == "native" {
+		for _, c := range avail {
+			if websearch.TierOf(c.Provider.Quirks.WebSearchMode) > websearch.TierOf(avail[0].Provider.Quirks.WebSearchMode) {
+				plan.mark(c, 10, "demoted", "web_tier")
+			}
+		}
+	}
 	if deps.Affinity != nil && session != "" {
 		if st, ok := deps.Affinity(session+"|"+plan.ClientModel, req, dry); ok {
 			for i, c := range avail {
@@ -168,6 +195,7 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 						websearch.TierOf(c.Provider.Quirks.WebSearchMode) > websearch.TierOf(avail[0].Provider.Quirks.WebSearchMode) {
 						break
 					}
+					plan.mark(c, 11, "promoted", "affinity")
 					avail = append([]Candidate{c}, append(avail[:i:i], avail[i+1:]...)...)
 					break
 				}
@@ -218,4 +246,29 @@ func hasImages(req *ir.Request) bool {
 		}
 	}
 	return false
+}
+
+func SupportsWebSearch(c Candidate, clientProto ir.Protocol, ws *ir.WebSearchConfig, firstParty, hasTools bool) bool {
+	if c.Provider == nil || ws == nil {
+		return false
+	}
+	a, ok := websearch.For(c.Provider.Quirks.WebSearchMode)
+	if !ok {
+		return false
+	}
+	targetProto, passthrough, hasTarget := c.Provider.TargetFor(clientProto)
+	if !hasTarget {
+		return false
+	}
+	dec := a.Plan(websearch.RouteContext{
+		ClientProto: clientProto,
+		TargetProto: targetProto,
+		Passthrough: passthrough,
+		Model:       c.UpstreamModel,
+		FirstParty:  firstParty,
+		FreeOnly:    c.Provider.IsFreeOnly(),
+		HasTools:    hasTools,
+		HasEndpoint: func(p ir.Protocol) bool { return c.Provider.EndpointFor(p) != "" },
+	}, ws)
+	return dec.Supported
 }

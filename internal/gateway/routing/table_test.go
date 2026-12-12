@@ -2,14 +2,14 @@ package routing
 
 import (
 	"fmt"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"gorm.io/gorm"
 )
 
 func TestCompileOrigins(t *testing.T) {
@@ -31,6 +31,7 @@ func TestCompileOrigins(t *testing.T) {
 		t.Fatal(table.Names())
 	}
 }
+
 func TestCompilerPublication(t *testing.T) {
 	p := &provider.Provider{ID: "a", StaticModels: []string{"embed-text"}}
 	reg := provider.NewRegistryWithProviders(nil, p)
@@ -49,6 +50,7 @@ func TestCompilerPublication(t *testing.T) {
 		t.Fatal(before.Names(), c.Load().Names())
 	}
 }
+
 func TestRouteWriteRebuildsSynchronously(t *testing.T) {
 	database := routeDB(t)
 	c := NewCompiler(provider.NewRegistryWithProviders(nil))
@@ -83,6 +85,7 @@ func benchmarkCompiler(b *testing.B) *Compiler {
 	db.RefreshModelRouteCache(database)
 	return NewCompiler(provider.NewRegistryWithProviders(nil, ps...))
 }
+
 func BenchmarkRebuild(b *testing.B) {
 	c := benchmarkCompiler(b)
 	for b.Loop() {

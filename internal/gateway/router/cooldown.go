@@ -53,8 +53,8 @@ func (c *Cooldown) IsCoolingDown(providerID string) (bool, time.Duration, string
 		return false, 0, ""
 	}
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	ent := c.entries[providerID]
-	c.mu.RUnlock()
 	if ent == nil {
 		return false, 0, ""
 	}
@@ -217,4 +217,11 @@ func computeBackoff(status int, failures int) time.Duration {
 		return max
 	}
 	return d
+}
+
+// NewCooldownWithClock allows deterministic observation of probe windows.
+func NewCooldownWithClock(now func() time.Time) *Cooldown {
+	c := NewCooldown()
+	c.nowFunc = now
+	return c
 }

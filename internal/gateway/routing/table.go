@@ -58,6 +58,7 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 	out.Stale = slices.Clone(e.Stale)
 	return out, true
 }
+
 func (t *Table) Names() []string { return slices.Clone(t.listed) }
 
 // compile consumes a private routing cache copy ordered by priority and row ID.
@@ -122,10 +123,12 @@ func NewCompiler(reg *provider.Registry) *Compiler {
 	c.Rebuild()
 	return c
 }
+
 func (c *Compiler) Load() *Table { return c.current.Load() }
 func (c *Compiler) Current(t *Table) bool {
 	return t != nil && t.stamp.Routes == db.RoutingVersion() && t.stamp.Catalog == c.reg.Catalog().Generation()
 }
+
 func (c *Compiler) Rebuild() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
