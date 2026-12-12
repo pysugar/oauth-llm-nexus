@@ -30,20 +30,25 @@ const (
 )
 
 type Target struct {
-	Provider, Upstream, Source, Effort string
-	Priority                           int
-	RouteID                            uint
+	Provider string `json:"provider"`
+	Upstream string `json:"upstream"`
+	Source   string `json:"source"`
+	Effort   string `json:"effort"`
+	Priority int    `json:"priority,omitempty"`
+	RouteID  uint   `json:"route_id,omitempty"`
 }
 type Entry struct {
-	Mode           string
-	Explicit       bool
-	Excludes       map[string]bool
-	excluded       []Target
-	Name, Strategy string
-	Origin         Origin
-	Targets        []Target
-	Stale          []uint
+	Mode     string          `json:"mode"`
+	Explicit bool            `json:"explicit"`
+	Excludes map[string]bool `json:"excludes"`
+	excluded []Target
+	Name     string   `json:"name"`
+	Strategy string   `json:"strategy"`
+	Origin   Origin   `json:"origin"`
+	Targets  []Target `json:"targets"`
+	Stale    []uint   `json:"stale,omitempty"`
 }
+
 type InputStamp struct {
 	Routes, Catalog uint64
 	Generations     map[string]uint64
@@ -71,6 +76,9 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 	out.Stale = slices.Clone(e.Stale)
 	return out, true
 }
+
+// AllNames includes configured names which have no routable targets.
+func (t *Table) AllNames() []string { return slices.Sorted(maps.Keys(t.names)) }
 
 func (t *Table) Names() []string { return slices.Clone(t.listed) }
 

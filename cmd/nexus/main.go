@@ -200,6 +200,10 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 
 		// API Aggregation Gateway Admin API
 		r.Get("/gateway/routing/inputs", gatewayServer.HandleRoutingInputs)
+		r.Get("/gateway/routing/names", gatewayServer.HandleRoutingNames)
+		r.Get("/gateway/routing/names/*", gatewayServer.HandleRoutingName)
+		r.Put("/gateway/routing/names/*", gatewayServer.HandleRoutingName)
+		r.Delete("/gateway/routing/names/*", gatewayServer.HandleRoutingName)
 		r.Get("/gateway/providers", gatewayServer.HandleListProviders)
 		r.Patch("/gateway/providers/{id}", gatewayServer.HandleUpdateProvider)
 		r.Delete("/gateway/providers/{id}/overrides", gatewayServer.HandleClearProviderOverrides)

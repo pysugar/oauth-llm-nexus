@@ -1,0 +1,231 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/pysugar/oauth-llm-nexus/internal/db"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
+	"gorm.io/gorm"
+)
+
+type nameMember struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Effort   string `json:"reasoning_effort"`
+}
+type nameConfig struct {
+	Strategy  string       `json:"strategy"`
+	Discovery *string      `json:"discovery"`
+	Members   []nameMember `json:"members"`
+	Excludes  []string     `json:"excludes"`
+}
+
+func configOf(cfg db.ModelRouting) nameConfig {
+	out := nameConfig{cfg.Strategy, cfg.Discovery, []nameMember{}, slices.Sorted(maps.Keys(cfg.Excludes))}
+	if out.Excludes == nil {
+		out.Excludes = []string{}
+	}
+	for _, m := range cfg.Members {
+		out.Members = append(out.Members, nameMember{m.TargetProvider, m.TargetModel, m.ReasoningEffort})
+	}
+	return out
+}
+
+func (s *Server) validateName(in nameConfig) (*db.ModelRouting, error) {
+	if !models.ValidStrategy(in.Strategy) {
+		return nil, errors.New("invalid strategy")
+	}
+	if in.Discovery != nil && *in.Discovery != routing.Auto && *in.Discovery != routing.Manual {
+		return nil, errors.New("invalid discovery")
+	}
+	cfg := &db.ModelRouting{Strategy: in.Strategy, Discovery: in.Discovery, Excludes: map[string]bool{}}
+	seen := map[[2]string]bool{}
+	for i, m := range in.Members {
+		id, model := db.NormalizeProvider(m.Provider), strings.TrimSpace(m.Model)
+		p, ok := s.Registry.Get(id)
+		if !ok || model == "" {
+			return nil, fmt.Errorf("member %d requires a registered provider and model", i)
+		}
+		pair := [2]string{id, model}
+		if seen[pair] {
+			return nil, errors.New("duplicate member")
+		}
+		seen[pair] = true
+		if m.Effort != "" {
+			family := openAIReasoningFamily(p, model)
+			if family == "" || !slices.Contains(effortOptions(family), m.Effort) {
+				return nil, fmt.Errorf("invalid reasoning_effort for member %d", i)
+			}
+		}
+		cfg.Members = append(cfg.Members, models.ModelRoute{TargetProvider: id, TargetModel: model, ReasoningEffort: m.Effort})
+	}
+	for _, raw := range in.Excludes {
+		id := db.NormalizeProvider(raw)
+		if !s.Registry.Has(id) || cfg.Excludes[id] {
+			return nil, errors.New("unknown or duplicate exclusion")
+		}
+		cfg.Excludes[id] = true
+	}
+	return cfg, nil
+}
+
+func (s *Server) nameProblem(e routing.Entry) string {
+	switch {
+	case e.Origin == routing.StaleFallback:
+		return "stale_bindings"
+	case e.Mode == routing.Manual && len(e.Targets) == 0:
+		return "empty_manual"
+	case len(e.Targets) == 0 && len(e.Excludes) > 0:
+		return "excluded"
+	}
+	for _, t := range e.Eligible() {
+		if p, ok := s.Registry.Get(t.Provider); ok && p.Available() {
+			return ""
+		}
+	}
+	return "unavailable"
+}
+
+type nameSummary struct {
+	Name      string          `json:"name"`
+	Mode      string          `json:"mode"`
+	Explicit  bool            `json:"explicit"`
+	Strategy  string          `json:"strategy"`
+	Origin    routing.Origin  `json:"origin"`
+	Targets   int             `json:"targets"`
+	Preferred *routing.Target `json:"preferred"`
+	Problem   string          `json:"problem"`
+}
+
+func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	view, q := query.Get("view"), strings.ToLower(query.Get("q"))
+	if !slices.Contains([]string{"", "aliases", "auto", "multi", "problems"}, view) {
+		routingError(w, 400, "invalid view")
+		return
+	}
+	table := s.Compiler.Latest()
+	out := []nameSummary{}
+	for _, name := range table.AllNames() {
+		if !strings.Contains(strings.ToLower(name), q) {
+			continue
+		}
+		e, _ := table.Lookup(name)
+		switch view {
+		case "":
+			if e.Origin == routing.Discovered {
+				continue
+			}
+		case "aliases":
+			if e.Mode != routing.Manual {
+				continue
+			}
+		case "auto":
+			if e.Mode != routing.Auto || e.Origin == routing.Discovered {
+				continue
+			}
+		case "multi":
+			if len(e.Targets) < 2 {
+				continue
+			}
+		}
+		problem := s.nameProblem(e)
+		if view == "problems" && problem == "" {
+			continue
+		}
+		summary := nameSummary{name, e.Mode, e.Explicit, e.Strategy, e.Origin, len(e.Targets), nil, problem}
+		if len(e.Targets) > 0 {
+			summary.Preferred = &e.Targets[0]
+		}
+		out = append(out, summary)
+	}
+	writeJSON(w, 200, map[string]any{"names": out})
+}
+
+func routingError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+func decodeRouting(w http.ResponseWriter, r *http.Request, body any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(body) != nil || decoder.Decode(new(any)) != io.EOF {
+		routingError(w, 400, "invalid JSON document")
+		return false
+	}
+	return true
+}
+
+func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
+	// URL.Path is decoded exactly once, including encoded slashes.
+	_, name, ok := strings.Cut(r.URL.Path, "/routing/names/")
+	if !ok || strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
+		routingError(w, 400, "invalid name")
+		return
+	}
+	database := s.DB.WithContext(r.Context())
+	if r.Method != http.MethodGet {
+		match := r.Header.Get("If-Match")
+		if match == "" {
+			routingError(w, 428, "If-Match required")
+			return
+		}
+		if len(match) != 18 || match[0] != '"' || match[17] != '"' {
+			routingError(w, 412, "invalid revision")
+			return
+		}
+		var cfg *db.ModelRouting
+		if r.Method == http.MethodPut {
+			var input nameConfig
+			if !decodeRouting(w, r, &input) {
+				return
+			}
+			var err error
+			cfg, err = s.validateName(input)
+			if err != nil {
+				routingError(w, 422, err.Error())
+				return
+			}
+		}
+		err := db.ReplaceRoutingName(database, name, match[1:17], cfg)
+		if errors.Is(err, db.ErrRoutingRevision) {
+			routingError(w, 412, err.Error())
+			return
+		}
+		if err != nil {
+			routingError(w, 500, "could not save routing document")
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(204)
+			return
+		}
+	}
+	var rev string
+	err := database.Transaction(func(tx *gorm.DB) error {
+		var err error
+		rev, err = db.RoutingRevision(tx, name)
+		return err
+	})
+	if err != nil {
+		routingError(w, 500, "could not read routing document")
+		return
+	}
+	w.Header().Set("ETag", `"`+rev+`"`)
+	table := s.Compiler.Latest()
+	entry, found := table.Lookup(name)
+	if !found {
+		writeJSON(w, 404, map[string]string{"error": "model_not_found", "rev": rev})
+		return
+	}
+	out := s.dryPlan(r, routing.Request{Name: name})
+	out["rev"], out["config"], out["entry"] = rev, configOf(table.Bindings(name)), entry
+	writeJSON(w, 200, out)
+}
