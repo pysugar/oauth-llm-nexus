@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
@@ -416,7 +415,7 @@ func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, mo
 		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 		return
 	}
-	models, _, _ := s.collectModelsForCaller(ctx, false, caller, s.catalogWait)
+	models, _, _ := s.collectModelsForCaller(ctx, false, caller)
 	for _, m := range models {
 		if m.ID == modelID {
 			w.Header().Set("Content-Type", "application/json")
@@ -425,8 +424,7 @@ func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, mo
 		}
 	}
 	// The chat catalog omits embedding models. Preserve their official metadata for Gemini SDKs.
-	routing := db.GetModelRouting(modelID)
-	if _, useCatalog := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy); useCatalog && caller.AllowsProvider("gemini") {
+	if entry, _ := s.Compiler.Latest().Lookup(modelID); entry.Origin != routing.Alias && caller.AllowsProvider("gemini") {
 		if p, ok := s.Registry.Get("gemini"); ok && p.Available() {
 			if _, exact, _ := s.Registry.Catalog().MatchEmbeddingModel(ctx, p, modelID); exact && s.forwardGeminiProviderAction(w, r, modelID, "") {
 				return

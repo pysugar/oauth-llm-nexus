@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"slices"
 	"sort"
@@ -27,7 +28,7 @@ type aggregatedModel struct {
 }
 
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request, geminiList bool, proto ir.Protocol) ([]aggregatedModel, bool) {
-	models, incomplete, discoverable := s.collectModelsForCaller(r.Context(), geminiList, clientkey.FromContext(r.Context()), 5*time.Second)
+	models, incomplete, discoverable := s.collectModelsForCaller(r.Context(), geminiList, clientkey.FromContext(r.Context()))
 	if geminiList {
 		models = slices.DeleteFunc(models, func(m aggregatedModel) bool { return len(m.geminiMethods()) == 0 })
 	}
@@ -42,7 +43,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request, geminiList b
 	return models, true
 }
 
-func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller, wait time.Duration) ([]aggregatedModel, []string, int) {
+func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller) ([]aggregatedModel, []string, int) {
 	seen := make(map[string]aggregatedModel)
 	order := make([]string, 0)
 	add := func(id, ownedBy, providerID, native string) {
@@ -56,78 +57,50 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 		order = append(order, id)
 	}
 
-	// Publish aliases with at least one available target permitted for this caller.
-	routingByModel := db.GetAllModelRouting()
-	routedNames := make([]string, 0, len(routingByModel))
-	for name, routing := range routingByModel {
-		if len(routing.Candidates) > 0 {
-			routedNames = append(routedNames, name)
-		}
-	}
-	sort.Strings(routedNames)
-	bound := make(map[string]bool)
-	for _, name := range routedNames {
-		routing := routingByModel[name]
-		routes, useCatalog := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy)
-		bound[name] = !useCatalog
-		for _, route := range routes {
-			p, ok := s.Registry.Get(route.TargetProvider)
-			if ok && p.Available() && caller.AllowsProvider(p.ID) {
-				native := route.TargetModel
-				if native == "" {
-					native = p.MapModel(name)
-				}
-				add(name, p.ID, p.ID, native)
-				break
-			}
-		}
-	}
-
+	table := s.Compiler.Latest()
+	cat := s.Registry.Catalog()
 	var incomplete []string
 	discoverable := 0
-	if s.Registry != nil && s.Registry.Catalog() != nil {
-		cat := s.Registry.Catalog()
-		var allowed, cold []*provider.Provider
-		for _, p := range s.Registry.Available() {
-			if !caller.AllowsProvider(p.ID) {
-				continue
-			}
-			allowed = append(allowed, p)
-			if cat.State(p) == provider.CatalogCold {
-				cold = append(cold, p)
-			}
-			if url, _ := p.ModelsListURL(); url != "" {
-				discoverable++
-			}
-			if wait > 0 {
-				cat.RefreshStale(p)
-			}
+	for _, p := range s.Registry.Available() {
+		if !caller.AllowsProvider(p.ID) {
+			continue
 		}
-		cat.Await(ctx, cold, "listing", wait)
-		for _, p := range allowed {
-			if !p.Available() {
+		if url, _ := p.ModelsListURL(); url != "" {
+			discoverable++
+		}
+		if cat.State(p) == provider.CatalogCold {
+			incomplete = append(incomplete, p.ID)
+		}
+	}
+	for _, name := range table.Names() {
+		if !caller.AllowsModel(name) {
+			continue
+		}
+		entry, _ := table.Lookup(name)
+		for _, target := range entry.Eligible() {
+			p, ok := s.Registry.Get(target.Provider)
+			if !ok || !p.Available() || !caller.AllowsProvider(p.ID) {
 				continue
 			}
-			if cat.State(p) == provider.CatalogCold {
-				incomplete = append(incomplete, p.ID)
-			}
-			models, _, _ := cat.Snapshot(p.ID)
-			if geminiList && p.ID == "gemini" && p.Endpoints.Gemini != "" {
-				models = append(models, cat.EmbeddingModels(ctx, p)...)
-			}
-			for _, m := range models {
-				if bound[m.ID] {
-					continue
+			owned := p.ID
+			if target.Source == "catalog" {
+				if owner := cat.ModelDetails(p, name).OwnedBy; owner != "" {
+					owned = owner
 				}
-				owned := m.OwnedBy
-				if owned == "" {
-					owned = p.ID
+			}
+			add(name, owned, p.ID, target.Upstream)
+			break
+		}
+	}
+	if geminiList && caller.AllowsProvider("gemini") {
+		if p, ok := s.Registry.Get("gemini"); ok && p.Available() && p.Endpoints.Gemini != "" {
+			for _, m := range cat.EmbeddingModels(ctx, p) {
+				if e, _ := table.Lookup(m.ID); e.Origin != routing.Alias {
+					add(m.ID, p.ID, p.ID, p.MapModel(m.ID))
 				}
-				add(m.ID, owned, p.ID, p.MapModel(m.ID))
 			}
 		}
 	}
-
 	out := make([]aggregatedModel, 0, len(order))
 	for _, id := range order {
 		m := seen[id]
@@ -207,17 +180,20 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	add := func(id string) {
+		req := routing.Request{Name: id, DryRun: true, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider}
 		if policy {
-			plan, ge := s.resolveTextChat(ctx, id, caller, today, view, router.Scope{DryRun: true})
-			if ge == nil {
-				data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
-			} else if ge.Code == "chat_catalog_hidden" {
+			req.Mode = routing.Published
+			req.TextChat = s.textFilter(id, today, view)
+		}
+		plan, ge := s.planner().Plan(ctx, req)
+		if ge != nil {
+			if ge.Code == "chat_catalog_hidden" {
 				hidden++
 			}
 			return
 		}
-		plan, ge := s.Router.ResolveScoped(ctx, id, "", router.Scope{AllowProvider: caller.AllowsProvider, DryRun: true})
-		if ge != nil || applyCallerPolicy(caller, plan) != nil || len(plan.Candidates) == 0 {
+		if policy {
+			data = append(data, chatDirectoryModel{id, db.InferDisplayName(id), plan.Candidates[0].Provider.ID, plan.Strategy})
 			return
 		}
 		// Legacy clients use ordinary inference, which may use any eligible failover candidate.
@@ -234,7 +210,7 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 	if policy && selected != "" {
 		add(selected)
 	} else {
-		models, _, _ := s.collectModelsForCaller(ctx, false, caller, 5*time.Second)
+		models, _, _ := s.collectModelsForCaller(ctx, false, caller)
 		for _, model := range models {
 			if selected == "" || model.ID == selected {
 				add(model.ID)

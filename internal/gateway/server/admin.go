@@ -1,13 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -370,31 +373,20 @@ func (s *Server) HandleListGatewayModels(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	grouped := db.GetAllModelRouting()
+	table := s.Compiler.Latest()
 	cooldowns := s.Cooldown.Snapshot()
-
-	modelSet := make(map[string]bool, len(grouped))
-	for model, routing := range grouped {
-		if len(routing.Candidates) > 0 {
-			modelSet[model] = true
+	var names []string
+	for _, name := range table.Names() {
+		e, _ := table.Lookup(name)
+		if len(table.Bindings(name).Candidates) > 0 || slices.ContainsFunc(e.Targets, func(t routing.Target) bool { p, ok := s.Registry.Get(t.Provider); return ok && p.Available() }) {
+			names = append(names, name)
 		}
-	}
-	for _, p := range s.Registry.Available() {
-		catModels, _, _ := s.Registry.Catalog().Snapshot(p.ID)
-		for _, m := range catModels {
-			modelSet[m.ID] = true
-		}
-	}
-
-	names := make([]string, 0, len(modelSet))
-	for name := range modelSet {
-		names = append(names, name)
 	}
 	sort.Strings(names)
 
 	views := make([]adminModelViewDTO, 0, len(names))
 	for _, name := range names {
-		views = append(views, s.buildModelViewWithData(name, grouped[name], cooldowns))
+		views = append(views, s.describeModel(r.Context(), name, table, cooldowns))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": views})
 }
@@ -640,7 +632,7 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	multiOnly := strings.EqualFold(r.URL.Query().Get("multi_only"), "true") || r.URL.Query().Get("multi_only") == "1"
 
-	groupedRoutes := db.GetAllModelRouting()
+	groupedRoutes := s.Compiler.Latest().Config()
 	cooldowns := s.Cooldown.Snapshot()
 
 	type matrixAcc struct {
@@ -748,12 +740,15 @@ func (s *Server) HandleModelsMatrix(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		routing := groupedRoutes[primary]
-		strategy := routing.Strategy
+		strategy := groupedRoutes[primary].Strategy
 		if strategy == "" {
 			strategy = models.StrategyFailover
 		}
-		activeProv, activeModel := s.activeBackend(routing.Candidates, strategy, acc.backends, cooldowns)
+		var activeProv, activeModel string
+		if plan, ge := s.planner().Plan(r.Context(), routing.Request{Name: primary, DryRun: true}); ge == nil {
+			c := plan.Candidates[0]
+			activeProv, activeModel = c.Provider.ID, c.UpstreamModel
+		}
 
 		if query != "" && !matrixEntryMatchesQuery(acc.canonID, primary, raws, acc.backends, query) {
 			continue
@@ -879,14 +874,14 @@ func (s *Server) makeRouteCandidateDTO(rt models.ModelRoute, cooldowns map[strin
 	return candidate
 }
 
-func (s *Server) buildModelView(_ *http.Request, client string) adminModelViewDTO {
-	routing := db.GetModelRouting(client)
-	cooldowns := s.Cooldown.Snapshot()
-	return s.buildModelViewWithData(client, routing, cooldowns)
+func (s *Server) buildModelView(r *http.Request, client string) adminModelViewDTO {
+	return s.describeModel(r.Context(), client, s.Compiler.Latest(), s.Cooldown.Snapshot())
 }
 
-func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, cooldowns map[string]router.CooldownInfo) adminModelViewDTO {
-	strategy := routing.Strategy
+func (s *Server) describeModel(ctx context.Context, client string, table *routing.Table, cooldowns map[string]router.CooldownInfo) adminModelViewDTO {
+	entry, _ := table.Lookup(client)
+	cfg := table.Bindings(client)
+	strategy := entry.Strategy
 	if strategy == "" {
 		strategy = models.StrategyFailover
 	}
@@ -899,7 +894,7 @@ func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, 
 
 	availableProviders := make(map[string]bool)
 	seenProv := make(map[string]bool)
-	for _, rt := range routing.Candidates {
+	for _, rt := range cfg.Candidates {
 		seenProv[rt.TargetProvider] = true
 		dto := s.makeRouteCandidateDTO(rt, cooldowns)
 		if dto.Available {
@@ -927,103 +922,42 @@ func (s *Server) buildModelViewWithData(client string, routing db.ModelRouting, 
 	}
 
 	view.MultiBackend = len(availableProviders) >= 2
-	view.Explicit = len(routing.Candidates) > 0
-	view.ServingIndex, view.Health = s.servingHealth(routing.Candidates, strategy, view.Candidates)
-	if view.ServingIndex >= 0 {
-		view.ActiveProvider = view.Candidates[view.ServingIndex].Provider
-		view.ActiveModel = view.Candidates[view.ServingIndex].TargetModel
+	view.Explicit = len(cfg.Candidates) > 0
+	view.ServingIndex, view.Health = -1, healthDown
+	plan, ge := s.planner().Plan(ctx, routing.Request{Name: client, DryRun: true})
+	if ge != nil {
+		return view
 	}
-	return view
-}
-
-// servingHealth mirrors Router.resolve over a model view's candidates (saved routes first, in
-// order, then catalog matches) and returns where a request goes first and the model's health.
-func (s *Server) servingHealth(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO) (int, string) {
-	eligible, useCatalog := s.Router.ConfiguredRoutes(routes, strategy)
-	var set []int
-	if !useCatalog {
-		for i := range eligible {
-			set = append(set, i)
-		}
-	} else {
-		var exact, canonical []int
-		for i := len(routes); i < len(candidates); i++ {
-			if candidates[i].MatchKind == "exact" {
-				exact = append(exact, i)
-			} else {
-				canonical = append(canonical, i)
-			}
-		}
-		set = canonical
-		if len(exact) > 0 {
-			set = exact // the router never falls through from exact matches to canonical ones
-		}
-	}
-	if len(set) == 0 {
-		return -1, healthDown
-	}
-
-	if strategy == models.StrategyPinned {
-		first := candidates[set[0]]
-		switch first.State {
-		case stateOK:
-			return set[0], healthOK
-		case stateKeysCooling, stateCooling:
-			return set[0], healthDown // pinned still sends requests there, and they will fail
-		}
-		return -1, healthDown
-	}
-
-	serving, healthy := -1, 0
-	for _, i := range set {
-		if candidates[i].State == stateOK {
-			if serving < 0 {
-				serving = i
-			}
-			healthy++
-		}
-	}
-	if serving < 0 {
-		for _, i := range set {
-			if candidates[i].State == stateKeysCooling {
-				return i, healthDown // tried as a last resort; expect the same failure
-			}
-		}
-		return -1, healthDown
-	}
-	switch strategy {
-	case models.StrategyRotate, models.StrategyUsage, models.StrategyFastest:
-		if healthy < len(set) {
-			return serving, healthDegraded
-		}
-		return serving, healthOK
-	}
-	if serving != set[0] {
-		return serving, healthDegraded
-	}
-	return serving, healthOK
-}
-
-// activeBackend follows configured priority and pinned semantics using cached catalog candidates.
-func (s *Server) activeBackend(routes []models.ModelRoute, strategy string, candidates []adminCandidateDTO, cooldowns map[string]router.CooldownInfo) (providerID, targetModel string) {
-	eligible, useCatalog := s.Router.ConfiguredRoutes(routes, strategy)
-	for _, rt := range eligible {
-		p, ok := s.Registry.Get(rt.TargetProvider)
-		if !ok || !p.Available() {
+	first := plan.Candidates[0]
+	view.ActiveProvider, view.ActiveModel = first.Provider.ID, first.UpstreamModel
+	for i, c := range view.Candidates {
+		if c.Provider != first.Provider.ID || c.TargetModel != first.UpstreamModel {
 			continue
 		}
-		if _, cooling := cooldowns[p.ID]; (!cooling && !router.KeysCooling(p)) || strategy == models.StrategyPinned {
-			return p.ID, rt.TargetModel
+		view.ServingIndex = i
+		if c.State != stateOK {
+			return view
 		}
-	}
-	if useCatalog {
-		for _, c := range candidates {
-			if c.State == stateOK {
-				return c.Provider, c.TargetModel
+		view.Health = healthOK
+		// Failover tolerates a broken spare. Balancing strategies expect every
+		// member to be healthy, while pinned routes only use their primary.
+		if !plan.Forced {
+			if strategy == models.StrategyFailover {
+				if len(plan.Trace) > 0 && plan.Trace[0].Target.Provider != first.Provider.ID {
+					view.Health = healthDegraded
+				}
+			} else {
+				for _, decision := range plan.Trace {
+					if decision.Outcome == "skipped" || decision.Reason == "cooling" || decision.Reason == "keys_cooling" {
+						view.Health = healthDegraded
+						break
+					}
+				}
 			}
 		}
+		break
 	}
-	return "", ""
+	return view
 }
 
 func resolveClientModelParam(r *http.Request, bodyVal string) string {

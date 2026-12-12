@@ -52,6 +52,7 @@ func TestChatModelDirectoryUsesCallerPolicyAndPinnedTarget(t *testing.T) {
 		}
 	}
 	srv := New(reg, database, nil)
+	warmCatalog(t, srv)
 	list := func(query string, caller *clientkey.Caller) []chatDirectoryModel {
 		t.Helper()
 		w := httptest.NewRecorder()

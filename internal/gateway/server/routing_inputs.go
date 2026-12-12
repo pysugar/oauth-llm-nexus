@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
@@ -52,7 +51,7 @@ func (s *Server) HandleRoutingInputs(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Providers = append(out.Providers, row)
 	}
-	routes, _ := db.RoutingSnapshot()
+	routes := s.Compiler.Latest().Config()
 	for name, cfg := range routes {
 		out.Policies[name] = cfg.Strategy
 		for _, b := range cfg.Candidates {

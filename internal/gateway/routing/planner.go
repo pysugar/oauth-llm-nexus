@@ -15,6 +15,7 @@ type LookupMode int
 const (
 	Full LookupMode = iota
 	Published
+	Inventory
 )
 
 type Request struct {

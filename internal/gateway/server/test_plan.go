@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db"
@@ -35,7 +35,7 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		if native || pin == "" {
 			return nil, ir.NewError(400, "invalid_candidate", "a route candidate requires its backend and client model")
 		}
-		candidates := db.GetModelCandidates(model)
+		candidates := s.Compiler.Latest().Bindings(model).Candidates
 		i := slices.IndexFunc(candidates, func(route models.ModelRoute) bool {
 			return route.ID == candidateID && route.TargetProvider == db.NormalizeProvider(pin)
 		})
@@ -44,13 +44,8 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 		selected = candidates[i]
 	}
-	scope := router.Scope{AllowProvider: caller.AllowsProvider, Wait: testTimeout, DryRun: true}
-	started := time.Now()
-	plan, ge := s.Router.ResolveTestScoped(ctx, model, pin, scope)
+	plan, ge := s.planner().Plan(ctx, routing.Request{Name: model, Mode: routing.Inventory, ProviderOverride: pin, DryRun: true, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider})
 	if ge != nil {
-		return nil, ge
-	}
-	if ge = applyCallerPolicy(caller, plan); ge != nil {
 		return nil, ge
 	}
 	cand := plan.Candidates[0]
@@ -62,9 +57,6 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 	}
 	cat := s.Registry.Catalog()
-	if cat.State(cand.Provider) == provider.CatalogCold && caller.AllowsProvider(cand.Provider.ID) {
-		cat.Await(ctx, []*provider.Provider{cand.Provider}, "test", testTimeout-time.Since(started))
-	}
 	if native || cand.Provider.IsFreeOnly() {
 		if native && pin == "" {
 			return nil, ir.NewError(400, "missing_provider", "a backend is required for a native model ID")

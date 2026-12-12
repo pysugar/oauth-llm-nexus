@@ -120,11 +120,17 @@ func (q *query) binding(name, id string) models.ModelRoute {
 	return models.ModelRoute{}
 }
 
-func exact(v provider.RoutingView, name string) bool {
+func (q *query) match(v provider.RoutingView, name string) (string, bool, bool) {
+	if q.Mode == Inventory {
+		return v.MatchInventory(name)
+	}
+	return v.Match(name, provider.Chat)
+}
+func (q *query) exact(v provider.RoutingView, name string) bool {
 	if v.P == nil || !v.P.Available() {
 		return false
 	}
-	_, ok, _ := v.Match(name, provider.Chat)
+	_, ok, _ := q.match(v, name)
 	return ok
 }
 
@@ -136,10 +142,10 @@ func (q *query) prefixEvidence(id, rest string) (bool, bool) {
 		return true, true
 	}
 	v := q.table.byID[id]
-	if exact(v, q.Name) {
+	if q.exact(v, q.Name) {
 		return false, true
 	}
-	if exact(v, rest) {
+	if q.exact(v, rest) {
 		return true, true
 	}
 	if q.tierAvailable() {
@@ -153,7 +159,7 @@ func (q *query) resolve() *ir.GatewayError {
 	if header := strings.ToLower(strings.TrimSpace(q.ProviderOverride)); header != "" {
 		if header == id && q.binding(q.Name, id).TargetModel == "" {
 			v := q.table.byID[id]
-			if v.P.Available() && !exact(v, q.Name) && !exact(v, rest) && v.State == provider.CatalogCold && q.allowed(id) {
+			if v.P.Available() && !q.exact(v, q.Name) && !q.exact(v, rest) && v.State == provider.CatalogCold && q.allowed(id) {
 				q.await([]*provider.Provider{v.P}, "cold")
 			}
 		}
@@ -182,11 +188,8 @@ func (q *query) resolve() *ir.GatewayError {
 		q.out.Strategy = e.Strategy
 		if e.Origin == Alias {
 			q.out.Path = "db"
-			ts := e.Targets
+			ts := e.Eligible()
 			pinned := e.Strategy == models.StrategyPinned
-			if pinned {
-				ts = ts[:1]
-			}
 			if ge := q.targets(ts, pinned); ge != nil || len(q.out.Candidates) > 0 {
 				return ge
 			}
@@ -221,7 +224,7 @@ func (q *query) explicit(id, bare, source string) *ir.GatewayError {
 	}
 	upstream := r.TargetModel
 	if upstream == "" {
-		if prefix, rest := q.split(); bare == q.Name && prefix == id && !exact(v, q.Name) && exact(v, rest) {
+		if prefix, rest := q.split(); bare == q.Name && prefix == id && !q.exact(v, q.Name) && q.exact(v, rest) {
 			bare = rest
 		}
 		upstream = v.P.MapModel(bare)
@@ -236,6 +239,14 @@ func (q *query) explicit(id, bare, source string) *ir.GatewayError {
 
 // An exact match on a disabled backend must not suppress canonical fallback.
 func (q *query) tierAvailable() bool {
+	if q.Mode == Inventory {
+		for _, v := range q.table.providers {
+			if q.exact(v, q.Name) {
+				return true
+			}
+		}
+		return false
+	}
 	e := q.table.names[q.Name]
 	if e == nil || e.Origin == Alias {
 		return false
@@ -249,6 +260,15 @@ func (q *query) tierAvailable() bool {
 }
 
 func (q *query) chatTier(isExact bool) *ir.GatewayError {
+	if isExact && q.Mode == Inventory {
+		var ts []Target
+		for _, v := range q.table.providers {
+			if q.exact(v, q.Name) {
+				ts = append(ts, Target{Provider: v.P.ID, Upstream: v.P.MapModel(q.Name), Source: "catalog"})
+			}
+		}
+		return q.targets(ts, false)
+	}
 	if isExact {
 		if q.tierAvailable() {
 			return q.targets(q.table.names[q.Name].Targets, false)
@@ -260,7 +280,7 @@ func (q *query) chatTier(isExact bool) *ir.GatewayError {
 	}
 	var ts []Target
 	for _, v := range q.table.providers {
-		if id, _, ok := v.Match(q.Name, provider.Chat); ok && v.P.Available() {
+		if id, _, ok := q.match(v, q.Name); ok && v.P.Available() {
 			ts = append(ts, Target{Provider: v.P.ID, Upstream: v.P.MapModel(id), Source: "catalog"})
 		}
 	}

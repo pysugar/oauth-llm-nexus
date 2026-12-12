@@ -249,3 +249,20 @@ func TestResponsesWaitsToDisambiguateColdVendorNamespace(t *testing.T) {
 		t.Fatalf("expected the full vendor model ID at OpenRouter, got %d %v: %s", rec.Code, rec.Header(), rec.Body.String())
 	}
 }
+
+func TestReadOnlyViewsDoNotWarmColdCatalogs(t *testing.T) {
+	var calls atomic.Int32
+	client := &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, fmt.Errorf("unexpected catalog request")
+	})}
+	p := catalogResponsesProvider("cold", "https://fixture.invalid")
+	s := New(provider.NewRegistryWithProviders(client, p), nil, nil)
+	for _, handle := range []http.HandlerFunc{s.HandleOpenAIModelsList, s.HandleAnthropicModelsList, s.HandleGeminiModelsList, s.HandleChatModelsList, s.HandleTextChatModelsList, s.HandleListGatewayModels, s.HandleGatewayTestPlan} {
+		w := httptest.NewRecorder()
+		handle(w, httptest.NewRequest("GET", "/?model=unknown", nil))
+	}
+	if calls.Load() != 0 || s.Registry.Catalog().State(p) != provider.CatalogCold {
+		t.Fatal("read-only request triggered discovery")
+	}
+}

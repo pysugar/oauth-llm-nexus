@@ -59,6 +59,7 @@ func TestFullChatCatalogOnlyExtendsPublishedTextChat(t *testing.T) {
 		}
 	}
 	srv := New(registry, database, nil)
+	warmCatalog(t, srv)
 	limited := &clientkey.Caller{Name: "fixture", AllowedModels: []string{"limited"}, AllowedProviders: []string{"first"}}
 	full := *limited
 	full.FullChatCatalog = true

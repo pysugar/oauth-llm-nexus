@@ -52,6 +52,7 @@ func TestModelTestSelectionAndDispatch(t *testing.T) {
 	p := &provider.Provider{ID: "primary", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "http://primary/v1"}, ModelCapabilities: map[string][]string{"shared": {"rerank"}}}
 	q := &provider.Provider{ID: "secondary", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "http://secondary/v1"}, ModelCapabilities: map[string][]string{"shared": {"chat"}}}
 	srv := New(provider.NewRegistryWithProviders(client, p, q), gdb, nil)
+	warmCatalog(t, srv)
 	for i, target := range []string{"primary", "secondary"} {
 		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "alias", TargetModel: "shared", TargetProvider: target, Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
@@ -281,6 +282,10 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 		}
 		return w.Result(), nil
 	})
+	p, _ := srv.Registry.Get("openai")
+	if _, err := srv.Registry.Catalog().Refresh(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
 	for _, proto := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp, ir.ProtoAnthropic, ir.ProtoGemini} {
 		for _, streaming := range []bool{false, true} {
 			paths = nil
@@ -312,6 +317,7 @@ func TestModelListDatesAndGeminiMethods(t *testing.T) {
 		return w.Result(), nil
 	})}
 	srv := New(provider.NewRegistryWithProviders(client, p), gdb, nil)
+	warmCatalog(t, srv)
 	list := func(handler http.HandlerFunc, key string) []map[string]any {
 		w := httptest.NewRecorder()
 		handler(w, httptest.NewRequest("GET", "/", nil))
@@ -346,6 +352,16 @@ func TestModelListDatesAndGeminiMethods(t *testing.T) {
 		methods := m["supportedGenerationMethods"].([]any)
 		if strings.Contains(m["name"].(string), "embedding") && !slices.Equal(methods, []any{"embedContent", "batchEmbedContents"}) {
 			t.Fatal(m)
+		}
+	}
+}
+
+// Read-only handlers never preload catalogs. Seed the same state as startup.
+func warmCatalog(t *testing.T, s *Server) {
+	t.Helper()
+	for _, p := range s.Registry.Available() {
+		if _, err := s.Registry.Catalog().Refresh(t.Context(), p); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -193,3 +193,23 @@ func (c *Compiler) Start(ctx context.Context) {
 		}
 	}()
 }
+
+// Bindings returns saved members in priority order, including disabled and stale entries.
+func (t *Table) Bindings(name string) db.ModelRouting {
+	cfg := t.routes[name]
+	cfg.Candidates = slices.Clone(cfg.Candidates)
+	return cfg
+}
+func (t *Table) Config() map[string]db.ModelRouting {
+	out := make(map[string]db.ModelRouting, len(t.routes))
+	for name := range t.routes {
+		out[name] = t.Bindings(name)
+	}
+	return out
+}
+func (e Entry) Eligible() []Target {
+	if e.Origin == Alias && e.Strategy == models.StrategyPinned && len(e.Targets) > 0 {
+		return e.Targets[:1]
+	}
+	return e.Targets
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"log"
 	"net/http"
@@ -215,10 +216,20 @@ func (s *Server) HandleChatCatalog(w http.ResponseWriter, r *http.Request) {
 	today := time.Now().UTC().Format(time.DateOnly)
 	out := make([]chatModelPreview, 0)
 	listed := 0
-	inventory, _, _ := s.collectModelsForCaller(ctx, false, nil, 5*time.Second)
+	inventory, _, _ := s.collectModelsForCaller(ctx, false, nil)
 	for _, model := range inventory {
-		plan, routes, ge := s.classifyTextChat(ctx, model.ID, nil, today, view, router.Scope{DryRun: true})
-		if ge != nil {
+		var routes []chatRoute
+		plan, ge := s.planner().Plan(ctx, routing.Request{Name: model.ID, Mode: routing.Published, DryRun: true, TextChat: func(c routing.Candidate) string {
+			route := chatRoute{candidate: c}
+			if !s.supportsTextChat(c, today) {
+				route.Reason = "capability"
+			} else {
+				route.chatExclusion = view.exclude(model.ID, c)
+			}
+			routes = append(routes, route)
+			return route.Reason
+		}})
+		if ge != nil && ge.Code != "chat_catalog_hidden" {
 			continue
 		}
 		row := chatModelPreview{ID: model.ID, Strategy: plan.Strategy, Routes: make([]chatRoutePreview, 0, len(routes))}
@@ -234,6 +245,7 @@ func (s *Server) HandleChatCatalog(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if row.Listed {
+			row.Provider = plan.Candidates[0].Provider.ID
 			listed++
 		}
 		out = append(out, row)

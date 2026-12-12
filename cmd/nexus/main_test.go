@@ -160,6 +160,9 @@ func TestRegisteredProviderHTTPBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	gw := server.New(reg, database, nil)
+	if _, err := reg.Catalog().Refresh(t.Context(), gem); err != nil {
+		t.Fatal(err)
+	}
 	handler := newHTTPHandler(gw)
 	key := db.GetAPIKey(database)
 	call := func(method, path, body, forced string, want int) *httptest.ResponseRecorder {

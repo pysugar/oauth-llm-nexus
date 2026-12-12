@@ -101,3 +101,14 @@ func (c *Catalog) WouldWait(p *Provider) bool {
 	now := c.now()
 	return now.Sub(s.snap.fetchedAt) >= time.Minute && (s.call != nil || (!now.Before(s.nextRetry) && now.Sub(s.lastMiss) >= time.Minute))
 }
+
+func (v RoutingView) MatchInventory(name string) (string, bool, bool) {
+	if v.snap == nil {
+		return "", false, false
+	}
+	if id, ok := v.snap.inv.exact[name]; ok {
+		return id, true, true
+	}
+	id, ok := v.snap.inv.match(name)
+	return id, false, ok
+}

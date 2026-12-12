@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/pysugar/oauth-llm-nexus/config"
-	"github.com/pysugar/oauth-llm-nexus/internal/db"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -82,17 +82,18 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 			rows[catalogKey{p.ID, entry.ID}] = &catalogModel{ModelInfo: entry, ProviderName: p.DisplayName, BackendState: state, Origin: origin}
 		}
 	}
-	for alias, routing := range db.GetAllModelRouting() {
-		eligible, _ := s.Router.ConfiguredRoutes(routing.Candidates, routing.Strategy)
-		for _, route := range eligible {
-			p, ok := s.Registry.Get(route.TargetProvider)
+	table := s.Compiler.Latest()
+	for _, alias := range table.Names() {
+		e, _ := table.Lookup(alias)
+		if e.Origin != routing.Alias {
+			continue
+		}
+		for _, route := range e.Eligible() {
+			p, ok := s.Registry.Get(route.Provider)
 			if !ok {
 				continue
 			}
-			target := strings.TrimSpace(route.TargetModel)
-			if target == "" {
-				target = p.MapModel(alias)
-			}
+			target := route.Upstream
 			key := catalogKey{p.ID, target}
 			row := rows[key]
 			if row == nil {
