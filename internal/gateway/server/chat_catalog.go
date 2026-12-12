@@ -50,6 +50,7 @@ func defaultChatCatalogRules() chatCatalogRules {
 }
 
 type chatRulesState struct {
+	view  *chatCatalogView
 	rules chatCatalogRules
 	saved bool
 }
@@ -116,7 +117,20 @@ type chatCatalogView struct {
 }
 
 func (s *Server) chatCatalogView(ctx context.Context) (*chatCatalogView, error) {
-	view := &chatCatalogView{rules: s.chatRulesState().rules, disabled: map[string]bool{}, hiddenRows: map[catalogKey]bool{}}
+	if state := s.chatRules.state.Load(); state != nil && state.view != nil {
+		return state.view, nil
+	}
+	s.chatRulesState()
+	s.chatRules.mu.Lock()
+	defer s.chatRules.mu.Unlock()
+	state := s.chatRules.state.Load()
+	if state == nil {
+		return nil, chatCatalogUnavailable()
+	}
+	if state.view != nil {
+		return state.view, nil
+	}
+	view := &chatCatalogView{rules: state.rules, disabled: map[string]bool{}, hiddenRows: map[catalogKey]bool{}}
 	for _, id := range view.rules.DisabledProviders {
 		view.disabled[id] = true
 	}
@@ -129,7 +143,28 @@ func (s *Server) chatCatalogView(ctx context.Context) (*chatCatalogView, error) 
 			view.hiddenRows[catalogKey{tag.ProviderID, tag.ModelID}] = true
 		}
 	}
+	next := *state
+	next.view = view
+	s.chatRules.state.Store(&next)
 	return view, nil
+}
+
+// A reader already using an old view may finish. Subsequent readers must
+// reload the hidden rows without losing a concurrent rules update.
+func (s *Server) invalidateChatTags() {
+	s.chatRules.mu.Lock()
+	defer s.chatRules.mu.Unlock()
+	if state := s.chatRules.state.Load(); state != nil && state.view != nil {
+		next := *state
+		next.view = nil
+		s.chatRules.state.Store(&next)
+	}
+}
+
+// WarmChatCatalog loads both rules and hidden tags before serving requests.
+func (s *Server) WarmChatCatalog(ctx context.Context) error {
+	_, err := s.chatCatalogView(ctx)
+	return err
 }
 
 func chatCatalogUnavailable() *ir.GatewayError {

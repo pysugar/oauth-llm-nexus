@@ -200,3 +200,47 @@ func TestChatCatalogRulesCurateOnlyTheTextChatPolicy(t *testing.T) {
 		t.Fatalf("unexpected upstream calls: %+v", sent)
 	}
 }
+
+func TestChatHiddenCacheInvalidatesOnTagChanges(t *testing.T) {
+	s, g := setupTestServer(t, &mockUpstreamBehavior{})
+	if err := g.AutoMigrate(&models.ModelTag{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateModelRoute(g, &models.ModelRoute{ClientModel: "chat-test", TargetProvider: "openai", TargetModel: "gpt-6-luna"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmChatCatalog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *chatCatalogView {
+		v, err := s.chatCatalogView(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	original := get()
+	key := catalogKey{"openai", "gpt-6-luna"}
+	for _, op := range []string{"add", "remove"} {
+		body := `{"models":[{"provider_id":"openai","id":"gpt-6-luna"}],"` + op + `":["chat-hidden"]}`
+		w := httptest.NewRecorder()
+		s.HandleModelCatalogTags(w, httptest.NewRequest("PATCH", "/", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+		view := get()
+		if view == original || view != get() || view.hiddenRows[key] != (op == "add") || original.hiddenRows[key] {
+			t.Fatal("invalid snapshot after", op)
+		}
+	}
+	if err := g.Migrator().DropTable(&models.ModelTag{}); err != nil {
+		t.Fatal(err)
+	}
+	if get().hiddenRows[key] {
+		t.Fatal("cached tag survived removal")
+	}
+	s.invalidateChatTags()
+	if _, err := s.chatCatalogView(t.Context()); err == nil {
+		t.Fatal("failed to reject unavailable tags")
+	}
+}

@@ -254,5 +254,8 @@ func (s *Server) HandleModelCatalogTags(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save model tags"})
 		return
 	}
+	if slices.Contains(add, chatHiddenTag) || slices.Contains(change.Remove, chatHiddenTag) {
+		s.invalidateChatTags()
+	}
 	writeJSON(w, http.StatusOK, map[string]int{"models_updated": len(selected)})
 }

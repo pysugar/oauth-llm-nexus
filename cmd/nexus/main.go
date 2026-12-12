@@ -42,6 +42,9 @@ func main() {
 		log.Printf("✅ Applied persisted runtime overrides for providers: %s", strings.Join(applied, ", "))
 	}
 	gatewayServer := gwserver.New(gatewayRegistry, database, proxyMonitor)
+	if err := gatewayServer.WarmChatCatalog(context.Background()); err != nil {
+		log.Printf("Chat catalog preload failed: %v", err)
+	}
 	log.Printf("✅ Gateway server initialized (%d providers, %d available)", len(gatewayRegistry.List()), len(gatewayRegistry.Available()))
 	// Pricing, context windows and modalities from models.dev (NEXUS_MODELS_DEV=off to disable).
 	gatewayServer.EnableModelMeta(context.Background(), modelmeta.OptionsFromEnv(modelmeta.CachePathNear(dbPath)))
