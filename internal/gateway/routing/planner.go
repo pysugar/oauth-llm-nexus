@@ -81,6 +81,10 @@ func (q *query) run() *ir.GatewayError {
 		return ir.NewError(400, "missing_model", "model is required")
 	}
 	if q.Forced != nil {
+		if !q.allowed(q.Forced.Provider.ID) {
+			q.out.Trace = append(q.out.Trace, Decision{Target: Target{Provider: q.Forced.Provider.ID, Upstream: q.Forced.UpstreamModel}, Stage: 5, Outcome: "skipped", Reason: "caller_denied"})
+			return denied()
+		}
 		q.out.Forced = true
 		q.out.Candidates = []Candidate{*q.Forced}
 	} else if q.Kind == provider.Chat {
@@ -94,15 +98,6 @@ func (q *query) run() *ir.GatewayError {
 		return ge
 	}
 
-	// The legacy resolver selects the cooling probe before any caller filtering.
-	if !q.out.keep(5, func(c Candidate) string {
-		if !q.allowed(c.Provider.ID) {
-			return "caller_denied"
-		}
-		return ""
-	}) {
-		return denied()
-	}
 	if q.Kind != provider.Chat {
 		return nil
 	}
@@ -173,6 +168,23 @@ func (p *Plan) mark(c Candidate, stage int, outcome, reason string) {
 
 func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 	var healthy, keys, cooling []Candidate
+	// Auxiliary requests first inspect chat bindings. When none can serve
+	// this kind, preserve the legacy fallback errors without spending a probe.
+	compatible := q.Kind == provider.Chat
+	permitted := compatible
+	if !compatible {
+		for _, t := range ts {
+			if p := q.table.byID[t.Provider].P; p.Available() && supports(p, q.Kind) {
+				compatible = true
+				if q.allowed(t.Provider) {
+					permitted = true
+					break
+				}
+			}
+		}
+	}
+	dry := q.DryRun || !compatible
+	blocked := false
 	for _, t := range ts {
 		v := q.table.byID[t.Provider]
 		p := v.P
@@ -186,6 +198,11 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 			d.Reason = "no_credentials"
 		case p.BaseURL() == "":
 			d.Stage, d.Reason = 3, "protocol_unsupported"
+		case compatible && !permitted && !supports(p, q.Kind):
+			d.Stage, d.Reason = 3, "kind_unsupported"
+		case compatible && !q.allowed(t.Provider):
+			d.Stage, d.Reason = 5, "caller_denied"
+			blocked = true
 		default:
 			c := Candidate{Provider: p, UpstreamModel: t.Upstream, ReasoningEffort: t.Effort, Source: t.Source, Priority: t.Priority}
 			d.Stage, d.Outcome, d.Reason = 7, "selected", "healthy"
@@ -204,7 +221,7 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 				return nil
 			}
 			nk, nc := len(keys), len(cooling)
-			healthy, keys, cooling = bucket(q.Cooldown, q.out, c, healthy, keys, cooling, q.DryRun)
+			healthy, keys, cooling = bucket(q.Cooldown, q.out, c, healthy, keys, cooling, dry)
 			if len(keys) > nk {
 				d.Outcome, d.Reason = "demoted", "keys_cooling"
 			}
@@ -217,7 +234,7 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 	if len(healthy)+len(keys) > 0 {
 		q.out.Candidates = append(append(healthy, keys...), cooling...)
 	} else if len(cooling) > 0 {
-		probe, ok := PickCoolingProbe(q.Cooldown, cooling, q.DryRun)
+		probe, ok := PickCoolingProbe(q.Cooldown, cooling, dry)
 		if !ok {
 			for i := range q.out.Trace {
 				if q.out.Trace[i].Reason == "cooling" {
@@ -233,6 +250,8 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 			}
 		}
 		q.out.Candidates = []Candidate{probe}
+	} else if blocked {
+		return denied()
 	}
 	return nil
 }

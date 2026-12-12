@@ -160,10 +160,14 @@ func checkGolden(t *testing.T, path string, in routingInputs) {
 	if !slices.Equal(snap.Names, slices.Sorted(maps.Keys(names))) {
 		t.Fatal("golden input names changed")
 	}
+	changes := map[string]int{}
+	first, second := fmt.Sprintf(" %q/", ps[0].ID), fmt.Sprintf(" %q/", ps[1].ID)
 	rowID := 0
 	for _, allowed := range [][]string{nil, {ps[0].ID, ps[1].ID}, {ps[1].ID}} {
 		caller := &clientkey.Caller{AllowedProviders: allowed}
+		base := rowID
 		for _, cool := range []int{0, 1, len(ps)} {
+			start := rowID
 			cd := router.NewCooldown()
 			for _, p := range ps[:cool] {
 				cd.MarkFailure(p.ID, 403, "fixture")
@@ -182,6 +186,18 @@ func checkGolden(t *testing.T, path string, in routingInputs) {
 								req := routing.Request{Name: name, Kind: kind, Protocol: proto, Mode: mode, ProviderOverride: header, AllowsModel: caller.AllowsModel, AllowsProvider: caller.AllowsProvider, DryRun: false, Input: &ir.Request{Model: name}}
 								plan, ge := planner.Plan(t.Context(), req)
 								want := snap.Results[row[col]]
+								// Derive the two policy-first corrections from the frozen
+								// legacy rows, independently of the planner's actual result.
+								const forbidden = "403/forbidden_by_key_policy"
+								const cooling = "503/all_backends_cooling_down"
+								normal := snap.Results[snap.Rows[base+rowID-start-1][col]]
+								if cool > 0 && len(allowed) > 0 && want == cooling && normal == forbidden {
+									want = forbidden
+									changes["denied"]++
+								} else if cool == 1 && len(allowed) == 2 && strings.Contains(want, "/false ") && strings.Contains(want, first) && !strings.Contains(want, second) {
+									want = cooling
+									changes["only_allowed_target_cooling"]++
+								}
 								if got := outcome(plan, ge); got != want {
 									t.Fatalf("name=%q allowed=%v cool=%d proto=%s kind=%s mode=%d header=%s old=%s new=%s", name, allowed, cool, proto, kind, mode, header, want, got)
 								}
@@ -196,5 +212,6 @@ func checkGolden(t *testing.T, path string, in routingInputs) {
 	if rowID != len(snap.Rows) {
 		t.Fatal("unused golden rows")
 	}
+	t.Logf("policy-first corrections: %v", changes)
 	t.Logf("%d names x %d combinations = %d comparisons", len(names), count/len(names), count)
 }

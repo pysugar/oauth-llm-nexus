@@ -63,7 +63,7 @@ func (q *query) aux() *ir.GatewayError {
 
 func (q *query) auxTier(exactTier bool) *ir.GatewayError {
 	var exact, canonical []Candidate
-	cooling := false
+	cooling, blocked := false, false
 	start := len(q.out.Trace)
 	for _, v := range q.table.providers {
 		p := v.P
@@ -76,6 +76,12 @@ func (q *query) auxTier(exactTier bool) *ir.GatewayError {
 		}
 		c := Candidate{Provider: p, UpstreamModel: p.MapModel(id), Source: "catalog"}
 		d := Decision{Target: Target{Provider: p.ID, Upstream: c.UpstreamModel, Source: "catalog"}, Stage: 7, Outcome: "selected", Reason: "healthy"}
+		if !q.allowed(p.ID) {
+			d.Stage, d.Outcome, d.Reason = 5, "skipped", "caller_denied"
+			q.out.Trace = append(q.out.Trace, d)
+			blocked = true
+			continue
+		}
 		cool := false
 		if q.Cooldown != nil {
 			cool, _, _ = q.Cooldown.IsCoolingDown(p.ID)
@@ -94,6 +100,8 @@ func (q *query) auxTier(exactTier bool) *ir.GatewayError {
 		q.out.Candidates = append(exact, canonical...)
 	} else if !exactTier && cooling {
 		return coolingError()
+	} else if !exactTier && blocked {
+		return denied()
 	} else {
 		q.out.Trace = q.out.Trace[:start]
 	}

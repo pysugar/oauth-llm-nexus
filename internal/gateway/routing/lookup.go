@@ -221,7 +221,9 @@ func (q *query) explicit(id, bare, source string) *ir.GatewayError {
 		upstream = v.P.MapModel(bare)
 	}
 	q.out.Strategy = models.StrategyPinned
-	q.targets([]Target{{Provider: id, Upstream: upstream, Source: source, Effort: r.ReasoningEffort}}, true)
+	if ge := q.targets([]Target{{Provider: id, Upstream: upstream, Source: source, Effort: r.ReasoningEffort}}, true); ge != nil {
+		return ge
+	}
 	if len(q.out.Candidates) == 0 {
 		return ir.NewError(503, "provider_unavailable", "provider unavailable")
 	}

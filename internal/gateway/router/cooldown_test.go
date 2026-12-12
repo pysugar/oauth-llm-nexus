@@ -2,7 +2,7 @@ package router
 
 import (
 	"context"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +12,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 )
 
 func TestCooldownRecoveryProbeAndExclusions(t *testing.T) {
@@ -77,5 +78,42 @@ func TestCooldownRecoveryProbeAndExclusions(t *testing.T) {
 	now = now.Add(60 * time.Second)
 	if ok, _ := cd.ProbeCandidate("p1"); ok {
 		t.Fatalf("explicit Retry-After must never probe early")
+	}
+}
+
+func TestDeniedCallerDoesNotSpendCoolingProbe(t *testing.T) {
+	for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank} {
+		t.Run(string(kind), func(t *testing.T) {
+			now := time.Unix(1700000000, 0)
+			cd := NewCooldownWithClock(func() time.Time { return now })
+			var ps []*provider.Provider
+			for _, id := range []string{"a", "b"} {
+				ps = append(ps, &provider.Provider{ID: id, StaticModels: []string{"shared"}, Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: "https://fixture.invalid"}})
+				cd.MarkFailure(id, 429, "test")
+			}
+			planner := routing.Planner{Compiler: routing.NewCompiler(provider.NewRegistryWithProviders(nil, ps...), nil), Dependencies: routing.Dependencies{Cooldown: cd}}
+			now = now.Add(16 * time.Second)
+			before := cd.Snapshot()
+			for _, id := range []string{"a", "b"} {
+				if ok, _ := cd.PeekProbe(id); !ok {
+					t.Fatal("expected probe opportunity", id)
+				}
+			}
+			req := routing.Request{Name: "shared", Kind: kind, AllowsProvider: func(string) bool { return false }}
+			if _, ge := planner.Plan(t.Context(), req); ge == nil || ge.HTTPStatus != 403 || ge.Code != "forbidden_by_key_policy" {
+				t.Fatal(ge)
+			}
+			if !maps.Equal(before, cd.Snapshot()) || !cd.entries["a"].lastProbe.IsZero() || !cd.entries["b"].lastProbe.IsZero() {
+				t.Fatal("denied plan changed probe state")
+			}
+			req.AllowsProvider = func(id string) bool { return id == "b" }
+			plan, ge := planner.Plan(t.Context(), req)
+			if ge != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "b" || !plan.Candidates[0].Cooling {
+				t.Fatalf("permitted probe: %+v %v", plan, ge)
+			}
+			if !cd.entries["a"].lastProbe.IsZero() || !cd.entries["b"].lastProbe.Equal(now) {
+				t.Fatal("incorrect probe owner")
+			}
+		})
 	}
 }
