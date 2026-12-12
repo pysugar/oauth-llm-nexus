@@ -126,7 +126,7 @@ func (q *query) exact(v provider.RoutingView, name string) bool {
 }
 
 func (q *query) prefixEvidence(id, rest string) (bool, bool) {
-	if len(q.table.routes[q.Name].Members) > 0 {
+	if e := q.table.names[q.Name]; e != nil && (e.configuredTargets() || e.Origin == StaleFallback) {
 		return false, true
 	}
 	if q.binding(rest, id).TargetModel != "" {
@@ -143,6 +143,12 @@ func (q *query) prefixEvidence(id, rest string) (bool, bool) {
 		return false, true
 	}
 	return true, false
+}
+
+// Explicit discovery and exclusions define an exact name, even with zero
+// targets. An implicit policy alone retains the legacy lookup tiers.
+func (e *Entry) configuredTargets() bool {
+	return e.Mode == Manual || e.Explicit || len(e.Excludes) > 0 || (e.Strategy == models.StrategyPinned && len(e.Targets) > 0)
 }
 
 func (q *query) resolve() *ir.GatewayError {
@@ -177,8 +183,14 @@ func (q *query) resolve() *ir.GatewayError {
 	e := q.table.names[q.Name]
 	if e != nil {
 		q.out.Strategy = e.Strategy
-		if e.Origin == Alias {
+		if e.configuredTargets() {
 			q.out.Path = "db"
+			for _, target := range e.excluded {
+				q.out.Trace = append(q.out.Trace, Decision{Target: target, Stage: 1, Outcome: "skipped", Reason: "excluded"})
+			}
+			if len(e.Targets) == 0 {
+				return ir.NewError(404, "model_not_found", "name has no eligible targets")
+			}
 			ts := e.Eligible()
 			pinned := e.Strategy == models.StrategyPinned
 			if ge := q.targets(ts, pinned); ge != nil || len(q.out.Candidates) > 0 {
@@ -241,7 +253,7 @@ func (q *query) tierAvailable() bool {
 		return false
 	}
 	e := q.table.names[q.Name]
-	if e == nil || e.Origin == Alias {
+	if e == nil || e.Mode == Manual {
 		return false
 	}
 	for _, t := range e.Targets {

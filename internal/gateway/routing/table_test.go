@@ -2,6 +2,7 @@ package routing
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -109,4 +110,66 @@ func routeDB(b testing.TB) *gorm.DB {
 		b.Fatal(err)
 	}
 	return database
+}
+
+func TestDiscoveryModesAndExclusions(t *testing.T) {
+	auto, manual := Auto, Manual
+	a, b, c := backend("a", "x", "empty", "manual", "mix", "a/x"), backend("b", "vendor/X", "empty", "mix"), backend("c", "mix")
+	configs := map[string]db.ModelRouting{
+		"mix":    {Discovery: &auto, Members: []models.ModelRoute{{TargetProvider: "b", TargetModel: "mix"}, {TargetProvider: "a", TargetModel: "custom"}}},
+		"x":      {Excludes: map[string]bool{"a": true}},
+		"a/x":    {Discovery: &auto, Excludes: map[string]bool{"a": true}},
+		"empty":  {Discovery: &manual},
+		"manual": {Discovery: &manual, Members: []models.ModelRoute{{TargetProvider: "a", TargetModel: "manual"}}, Excludes: map[string]bool{"a": true}},
+	}
+	build := func(ps ...*provider.Provider) *Compiler {
+		reg := provider.NewRegistryWithProviders(nil, ps...)
+		compiler := NewCompiler(reg, nil)
+		compiler.publishLocked(configs, 1)
+		return compiler
+	}
+	old, _ := build(a, b).Load().Lookup("mix")
+	if len(old.Targets) != 3 || old.Targets[0].Provider != "b" || old.Targets[2].Upstream != "mix" {
+		t.Fatal(old)
+	}
+	planner := Planner{Compiler: build(a, b, c)}
+	table := planner.Compiler.Load()
+	e, _ := table.Lookup("mix")
+	if e.Mode != Auto || !e.Explicit || len(e.Targets) != 4 || e.Targets[3].Provider != "c" {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"empty", "x", "a/x"} {
+		if slices.Contains(table.Names(), name) {
+			t.Fatal("listed", name)
+		}
+		for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank} {
+			plan, ge := planner.Plan(t.Context(), Request{Name: name, Kind: kind, DryRun: true})
+			if ge == nil || ge.HTTPStatus != 404 || ge.Code != "model_not_found" || (name != "empty" && plan.Trace[0].Reason != "excluded") {
+				t.Fatalf("%s: %+v %+v", name, plan, ge)
+			}
+		}
+	}
+	e, _ = table.Lookup("manual")
+	if e.Mode != Manual || len(e.Targets) != 1 || !e.Excludes["a"] {
+		t.Fatal(e)
+	}
+	delete(e.Excludes, "a")
+	if !table.names["manual"].Excludes["a"] {
+		t.Fatal("mutable entry")
+	}
+	configs["manual"] = db.ModelRouting{Discovery: &auto, Excludes: configs["manual"].Excludes}
+	if e, _ := build(a, b).Load().Lookup("manual"); len(e.Targets) != 0 {
+		t.Fatal(e)
+	}
+	for _, mode := range []*string{&auto, &manual} {
+		cfg := configs["mix"]
+		cfg.Discovery = mode
+		cfg.Strategy = models.StrategyPinned
+		configs["mix"] = cfg
+		p := Planner{Compiler: build(a, b, c)}
+		plan, ge := p.Plan(t.Context(), Request{Name: "mix", DryRun: true})
+		if ge != nil || !plan.Forced || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "b" {
+			t.Fatal(plan, ge)
+		}
+	}
 }

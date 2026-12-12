@@ -85,10 +85,13 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 	table := s.Compiler.Latest()
 	for _, alias := range table.Names() {
 		e, _ := table.Lookup(alias)
-		if e.Origin != routing.Alias {
+		if e.Origin != routing.Alias && e.Origin != routing.Mixed {
 			continue
 		}
 		for _, route := range e.Eligible() {
+			if route.Source != "db" {
+				continue
+			}
 			p, ok := s.Registry.Get(route.Provider)
 			if !ok {
 				continue

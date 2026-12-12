@@ -94,7 +94,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 	if geminiList && caller.AllowsProvider("gemini") {
 		if p, ok := s.Registry.Get("gemini"); ok && p.Available() && p.Endpoints.Gemini != "" {
 			for _, m := range cat.EmbeddingModels(ctx, p) {
-				if e, _ := table.Lookup(m.ID); e.Origin != routing.Alias {
+				if e, _ := table.Lookup(m.ID); e.Mode != routing.Manual && !e.Excludes[p.ID] {
 					add(m.ID, p.ID, p.ID, p.MapModel(m.ID))
 				}
 			}

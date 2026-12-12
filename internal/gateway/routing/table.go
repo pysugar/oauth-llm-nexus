@@ -20,6 +20,9 @@ import (
 type Origin string
 
 const (
+	Auto                 = "auto"
+	Manual               = "manual"
+	Mixed         Origin = "mixed"
 	Alias         Origin = "alias"
 	PolicyOnly    Origin = "policy_only"
 	Discovered    Origin = "discovered"
@@ -32,6 +35,10 @@ type Target struct {
 	RouteID                            uint
 }
 type Entry struct {
+	Mode           string
+	Explicit       bool
+	Excludes       map[string]bool
+	excluded       []Target
 	Name, Strategy string
 	Origin         Origin
 	Targets        []Target
@@ -58,6 +65,8 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 		return Entry{}, false
 	}
 	out := *e
+	out.Excludes = maps.Clone(e.Excludes)
+	out.excluded = slices.Clone(e.excluded)
 	out.Targets = slices.Clone(e.Targets)
 	out.Stale = slices.Clone(e.Stale)
 	return out, true
@@ -83,13 +92,22 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 		t.stamp.Generations[v.P.ID] = v.Generation
 	}
 	for name, cfg := range routes {
-		e := &Entry{Name: name, Strategy: cfg.Strategy, Origin: PolicyOnly}
+		e := &Entry{Name: name, Strategy: cfg.Strategy, Origin: PolicyOnly, Mode: Auto, Explicit: cfg.Discovery != nil, Excludes: cfg.Excludes}
+		if cfg.Discovery != nil {
+			e.Mode = *cfg.Discovery
+		} else if len(cfg.Members) > 0 {
+			e.Mode = Manual
+		}
+		if e.Mode == Manual {
+			e.Origin = Alias
+		} else if len(cfg.Members) > 0 {
+			e.Origin = Mixed
+		}
 		t.names[name] = e
 		if len(cfg.Members) == 0 {
 			continue
 		}
-		t.listed = append(t.listed, name)
-		e.Origin = Alias
+
 		for _, r := range cfg.Members {
 			v, ok := t.byID[r.TargetProvider]
 			upstream := strings.TrimSpace(r.TargetModel)
@@ -100,9 +118,12 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 			}
 			e.Targets = append(e.Targets, Target{r.TargetProvider, upstream, "db", r.ReasoningEffort, r.Priority, r.ID})
 		}
-		if len(e.Stale) == len(e.Targets) && cfg.Strategy != models.StrategyPinned {
+		if e.Mode == Manual && len(e.Stale) == len(e.Targets) && cfg.Strategy != models.StrategyPinned {
 			e.Origin = StaleFallback
+			e.Mode = Auto
 			e.Targets = nil
+		} else {
+			t.listed = append(t.listed, name)
 		}
 	}
 	slices.Sort(t.listed)
@@ -112,17 +133,25 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 			if e == nil {
 				e = &entries[0]
 				entries = entries[1:]
-				*e = Entry{Name: id, Strategy: models.StrategyFailover, Origin: Discovered, Targets: targets[:0:1]}
+				*e = Entry{Name: id, Mode: Auto, Strategy: models.StrategyFailover, Origin: Discovered, Targets: targets[:0:1]}
 				targets = targets[1:]
 				t.names[id] = e
 			}
-			if e.Origin == Alias {
+			if e.Mode == Manual {
 				continue
 			}
-			if len(e.Targets) == 0 && e.Origin != StaleFallback {
+			target := Target{Provider: v.P.ID, Upstream: v.P.MapModel(id), Source: "catalog"}
+			if e.Excludes[v.P.ID] {
+				e.excluded = append(e.excluded, target)
+				continue
+			}
+			if e.Origin == Mixed && slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Provider == target.Provider && m.Upstream == target.Upstream }) {
+				continue
+			}
+			if len(e.Targets) == 0 {
 				t.listed = append(t.listed, id)
 			}
-			e.Targets = append(e.Targets, Target{Provider: v.P.ID, Upstream: v.P.MapModel(id), Source: "catalog"})
+			e.Targets = append(e.Targets, target)
 		}
 	}
 	return t
@@ -253,7 +282,7 @@ func (t *Table) Config() map[string]db.ModelRouting {
 	return out
 }
 func (e Entry) Eligible() []Target {
-	if e.Origin == Alias && e.Strategy == models.StrategyPinned && len(e.Targets) > 0 {
+	if e.Strategy == models.StrategyPinned && len(e.Targets) > 0 {
 		return e.Targets[:1]
 	}
 	return e.Targets

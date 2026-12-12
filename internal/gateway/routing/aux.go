@@ -33,6 +33,9 @@ func (q *query) aux() *ir.GatewayError {
 	ge := q.resolve()
 	q.Wait = wait
 	if ge != nil {
+		if e := q.table.names[q.Name]; e != nil && e.configuredTargets() && (e.Mode == Manual || len(e.excluded) > 0) {
+			return ge
+		}
 		if ge.Code != "model_not_found" && ge.Code != "model_catalog_unavailable" {
 			return ge
 		}
@@ -71,6 +74,9 @@ func (q *query) auxTier(exactTier bool) *ir.GatewayError {
 			continue
 		}
 		id, isExact, ok := v.Match(q.Name, q.Kind)
+		if e := q.table.names[q.Name]; e != nil && (e.Explicit || len(e.Excludes) > 0) && (!isExact || e.Excludes[p.ID] || e.Mode == Manual) {
+			continue
+		}
 		if !ok {
 			continue
 		}

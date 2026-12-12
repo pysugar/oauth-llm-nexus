@@ -905,7 +905,7 @@ func (s *Server) describeModel(ctx context.Context, client string, table *routin
 
 	// Surface exact and canonical catalog-discovered providers not already explicitly configured in DB routes.
 	for _, p := range s.Registry.Available() {
-		if seenProv[p.ID] || s.Registry.Catalog() == nil {
+		if (entry.Mode == routing.Auto && entry.Excludes[p.ID]) || seenProv[p.ID] || s.Registry.Catalog() == nil {
 			continue
 		}
 		upstreamID, ok := s.Registry.Catalog().SnapshotCanonicalMatch(p.ID, client)
