@@ -231,7 +231,6 @@ func TestGatewayKeyRotationFailoverAndRuntimeSwitch(t *testing.T) {
 
 	// 3. Runtime backend switch via Admin API + stream translation back to non-stream Responses client.
 	beh.failFirst429 = false
-	_ = srv.Router // ensure active
 	rtr := chi.NewRouter()
 	rtr.Post("/api/gateway/models/{client}/select", srv.HandleSelectModelBackend)
 	switchBody := bytes.NewBufferString(`{"provider":"deepseek","clear_cooldown":true}`)

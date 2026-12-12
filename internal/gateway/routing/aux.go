@@ -23,27 +23,22 @@ func supports(p *provider.Provider, k provider.ModelKind) bool {
 func (q *query) aux() *ir.GatewayError {
 	q.Mode = Full
 	wait := q.Wait
-	suppress := false
 	if strings.TrimSpace(q.ProviderOverride) == "" {
 		id, _ := q.split()
 		_, exact, _ := q.table.byID[id].Match(q.Name, q.Kind)
-		suppress = id == "" || exact
-		if suppress {
+		if id == "" || exact {
 			q.Wait = 0
 		}
 	}
 	ge := q.resolve()
 	q.Wait = wait
-	if suppress {
-		q.out.NeedsWait = false
-	}
 	if ge != nil {
 		if ge.Code != "model_not_found" && ge.Code != "model_catalog_unavailable" {
 			return ge
 		}
 		q.out.Strategy = models.StrategyFailover
 	} else {
-		if q.keep(3, func(c Candidate) string {
+		if q.out.keep(3, func(c Candidate) string {
 			if !supports(c.Provider, q.Kind) {
 				return "kind_unsupported"
 			}

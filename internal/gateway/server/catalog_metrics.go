@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"log"
 	"net/http"
 	"os"
@@ -8,10 +9,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
 
@@ -30,15 +29,6 @@ func catalogWaitFromEnv() time.Duration {
 	return provider.DefaultCatalogWait
 }
 
-func (s *Server) routingScope(r *http.Request, caller *clientkey.Caller) router.Scope {
-	scope := router.Scope{AllowProvider: caller.AllowsProvider, Wait: s.catalogWait}
-	if ci := callFrom(r); ci != nil {
-		scope.Path = &ci.routePath
-		scope.OnWait = ci.noteCatalogWait
-	}
-	return scope
-}
-
 func (ci *callInfo) noteCatalogWait(event provider.WaitEvent) {
 	ci.catalogWait += event.Duration
 	if ci.catalogWaitReason == "" {
@@ -48,7 +38,7 @@ func (ci *callInfo) noteCatalogWait(event provider.WaitEvent) {
 	}
 }
 
-func (s *Server) checkWorkersModel(r *http.Request, cand router.Candidate, kind provider.ModelKind) *ir.GatewayError {
+func (s *Server) checkWorkersModel(r *http.Request, cand routing.Candidate, kind provider.ModelKind) *ir.GatewayError {
 	wait := s.catalogWait
 	var onWait func(provider.WaitEvent)
 	if ci := callFrom(r); ci != nil {

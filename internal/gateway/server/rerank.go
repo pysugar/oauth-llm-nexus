@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	s.writeError(w, errCodec, lastErr)
 }
 
-func (s *Server) attemptRerank(r *http.Request, cand router.Candidate, raw []byte, forced bool) ([]byte, string, *ir.GatewayError) {
+func (s *Server) attemptRerank(r *http.Request, cand routing.Candidate, raw []byte, forced bool) ([]byte, string, *ir.GatewayError) {
 	if cand.Provider.IsWorkersAI() {
 		body, ge := s.workersRerank(r, cand, raw, forced)
 		return body, "translated:workers-ai", ge

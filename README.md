@@ -120,7 +120,6 @@ Open **Routing → OpenAI default reasoning effort** to set Luna, Terra, Sol, an
 | `HOST` | `127.0.0.1` | Bind address. Set to `0.0.0.0` for LAN access |
 | `NEXUS_MODE` | - | Set to `release` for production (changes default port to 8086) |
 | `NEXUS_ADMIN_PASSWORD` | - | Optional password to protect Dashboard and API endpoints |
-| `NEXUS_ROUTING_SHADOW` | `0` | Set to `1` to compare dry-run routing plans before legacy execution. See `nexus_route_shadow_total` for results. |
 | `NEXUS_VERBOSE` | - | Set to `1` or `true` to enable detailed request/response logging |
 | `NEXUS_VERTEX_API_KEY` | — | Credential for an explicitly configured `vertex` provider. To use the publisher alias, set `preset: gemini` and `endpoints.gemini: https://aiplatform.googleapis.com/v1/publishers/google`. |
 | `NEXUS_GEMINI_API_KEYS` | - | Comma-separated multi-key list for Gemini API proxy with 429-triggered auto-switching |

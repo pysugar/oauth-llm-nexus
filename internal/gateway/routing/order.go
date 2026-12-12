@@ -48,13 +48,12 @@ type Plan struct {
 	Candidates     []Candidate
 	SkippedReasons []string
 	Trace          []Decision
-	NeedsWait      bool
 }
 
 // KeysCooling reports whether every configured key of p is cooling down. Such a backend would
 // only replay the failure that cooled its keys, so it goes behind every healthy candidate.
 func KeysCooling(p *provider.Provider) bool {
-	return keysCooling(p, false)
+	return keysCooling(p, true)
 }
 func keysCooling(p *provider.Provider, dry bool) bool {
 	if p.Keys == nil || p.Keys.IsNoKey() || p.Keys.Count() == 0 {
@@ -66,10 +65,6 @@ func keysCooling(p *provider.Provider, dry bool) bool {
 	return p.Keys.HealthyCount() == 0
 }
 
-// Bucket appends cand to the list matching its health: healthy, keys cooling, or provider cooling.
-func Bucket(cd Cooldown, plan *Plan, cand Candidate, avail, keysCool, cool []Candidate) ([]Candidate, []Candidate, []Candidate) {
-	return bucket(cd, plan, cand, avail, keysCool, cool, false)
-}
 func bucket(cd Cooldown, plan *Plan, cand Candidate, avail, keysCool, cool []Candidate, dry bool) ([]Candidate, []Candidate, []Candidate) {
 	p := cand.Provider
 	if cd != nil {

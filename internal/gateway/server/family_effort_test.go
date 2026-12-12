@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 func TestFamilyEffortOnUpstreamWire(t *testing.T) {
@@ -74,7 +74,7 @@ func TestFamilyEffortOnUpstreamWire(t *testing.T) {
 			t.Fatalf("%s: upstream effort %v, want %s", tc.body, got, tc.want)
 		}
 	}
-	for _, cand := range []router.Candidate{
+	for _, cand := range []routing.Candidate{
 		{Provider: &provider.Provider{ID: "gemini"}, UpstreamModel: "gemini-4-hydrogen"},
 		{Provider: &provider.Provider{ID: "other"}, UpstreamModel: "gpt-6.1-terra"},
 		{Provider: &provider.Provider{ID: "openai"}, UpstreamModel: "gpt-image-2.6-flare"},

@@ -13,7 +13,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 type modelTestPlan struct {
@@ -22,7 +21,7 @@ type modelTestPlan struct {
 	UpstreamModel string             `json:"upstream_model"`
 	Kind          provider.ModelKind `json:"kind"`
 	Profiles      []string           `json:"test_profiles"`
-	candidate     router.Candidate
+	candidate     routing.Candidate
 }
 
 func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bool, candidateID uint) (*modelTestPlan, *ir.GatewayError) {
@@ -67,7 +66,7 @@ func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bo
 		}
 		if !(provider.InventoryLookup{Catalog: cat}).HasExactModel(ctx, cand.Provider, id) {
 			if cat.State(cand.Provider) == provider.CatalogCold {
-				return nil, router.CatalogUnavailable()
+				return nil, routing.CatalogUnavailable()
 			}
 			return nil, ir.NewError(404, "model_not_found", "the backend does not list this native model ID")
 		}
@@ -106,15 +105,3 @@ func (s *Server) HandleGatewayTestPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 type probeTargetKey struct{}
-
-// Keep the validated native model fixed through dispatch, even when aliases, cooldowns
-// or candidate priorities change between planning and inference.
-func resolveRequestPlan(r *http.Request, model string, scope router.Scope, resolve func(context.Context, string, string, router.Scope) (*router.Plan, *ir.GatewayError)) (*router.Plan, *ir.GatewayError) {
-	if probe, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
-		if model != probe.Model || !probe.candidate.Provider.Available() {
-			return nil, ir.NewError(409, "test_target_changed", "the selected test target changed")
-		}
-		return &router.Plan{ClientModel: model, Forced: true, Candidates: []router.Candidate{probe.candidate}}, nil
-	}
-	return resolve(r.Context(), model, r.Header.Get("X-Nexus-Provider"), scope)
-}

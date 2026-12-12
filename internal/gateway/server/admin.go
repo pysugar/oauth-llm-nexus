@@ -851,7 +851,7 @@ func candidateState(p *provider.Provider, cd *router.CooldownInfo) (state, detai
 		return stateDisabled, "no_credentials", 0
 	case cd != nil:
 		return stateCooling, cd.Reason, cd.RemainingS
-	case router.KeysCooling(p):
+	case routing.KeysCooling(p):
 		for _, k := range p.Keys.StatusSnapshot() {
 			if seconds == 0 || (k.CooldownSeconds > 0 && k.CooldownSeconds < seconds) {
 				seconds = k.CooldownSeconds

@@ -12,7 +12,6 @@ import (
 )
 
 type prometheusMetrics struct {
-	shadow        *prometheus.CounterVec
 	registry      *prometheus.Registry
 	requests      *prometheus.CounterVec
 	latency       *prometheus.HistogramVec
@@ -28,7 +27,6 @@ func newPrometheusMetrics() *prometheusMetrics {
 	requestLabels := []string{"provider", "protocol", "status"}
 	m := &prometheusMetrics{
 		registry: prometheus.NewRegistry(),
-		shadow:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "nexus_route_shadow_total", Help: "Dry-run route comparisons by request kind and result."}, []string{"kind", "result"}),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "nexus_gateway_requests_total",
 			Help: "Completed inference requests recorded by the gateway.",
@@ -52,7 +50,7 @@ func newPrometheusMetrics() *prometheusMetrics {
 			Help: "Upstream attempts canceled by a downstream request, by stage.",
 		}, []string{"provider", "stage"}),
 	}
-	m.registry.MustRegister(m.shadow, m.requests, m.latency, m.attempts, m.upstreamPhase, m.cancellations)
+	m.registry.MustRegister(m.requests, m.latency, m.attempts, m.upstreamPhase, m.cancellations)
 	return m
 }
 

@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,30 +30,30 @@ func TestCooldownRecoveryProbeAndExclusions(t *testing.T) {
 		Native: []ir.Protocol{ir.ProtoOpenAIChat}, Prefer: ir.ProtoOpenAIChat,
 		Keys: provider.NewKeyRing(false, "k1"),
 	}
-	r := New(provider.NewRegistryWithProviders(client, p1), cd)
+	r := routing.Planner{Compiler: routing.NewCompiler(provider.NewRegistryWithProviders(client, p1)), Dependencies: routing.Dependencies{Cooldown: cd}}
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "m", TargetProvider: "p1", TargetModel: "m", Priority: 0, IsActive: true})
 
 	// 1. Transient 502/429 outage -> immediately blocked with 503, probe denied before 15s.
 	cd.MarkFailure("p1", 429, "rate limit")
-	if _, ge := r.Resolve(context.Background(), "m", ""); ge == nil || ge.Code != "all_backends_cooling_down" {
+	if _, ge := r.Plan(context.Background(), routing.Request{Name: "m"}); ge == nil || ge.Code != "all_backends_cooling_down" {
 		t.Fatalf("expected immediate 503 all_backends_cooling_down, got %+v", ge)
 	}
 
 	now = now.Add(16 * time.Second)
-	plan, ge := r.Resolve(context.Background(), "m", "")
+	plan, ge := r.Plan(context.Background(), routing.Request{Name: "m"})
 	if ge != nil || len(plan.Candidates) != 1 || !plan.Candidates[0].Cooling {
 		t.Fatalf("expected 1 recovery probe candidate after 16s, got plan=%+v err=%+v", plan, ge)
 	}
 
 	// Second caller inside 30s probe interval is still held out.
 	now = now.Add(5 * time.Second)
-	if _, ge := r.Resolve(context.Background(), "m", ""); ge == nil || ge.Code != "all_backends_cooling_down" {
+	if _, ge := r.Plan(context.Background(), routing.Request{Name: "m"}); ge == nil || ge.Code != "all_backends_cooling_down" {
 		t.Fatalf("expected second probe within 30s to be denied, got %+v", ge)
 	}
 
 	// After >=30s since lastProbe, another probe is allowed, and RecordSuccess clears cooldown.
 	now = now.Add(30 * time.Second)
-	plan, ge = r.Resolve(context.Background(), "m", "")
+	plan, ge = r.Plan(context.Background(), routing.Request{Name: "m"})
 	if ge != nil || len(plan.Candidates) != 1 {
 		t.Fatalf("expected second recovery probe after 30s, got plan=%+v err=%+v", plan, ge)
 	}

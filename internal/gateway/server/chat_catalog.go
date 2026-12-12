@@ -19,7 +19,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"gorm.io/gorm/clause"
 )
 
@@ -143,7 +142,7 @@ type chatExclusion struct {
 	Rule   *chatHideRule `json:"rule,omitempty"`
 }
 
-func (v *chatCatalogView) exclude(name string, candidate router.Candidate) chatExclusion {
+func (v *chatCatalogView) exclude(name string, candidate routing.Candidate) chatExclusion {
 	id := candidate.Provider.ID
 	if v.disabled[id] {
 		return chatExclusion{Reason: "provider"}

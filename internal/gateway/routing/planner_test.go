@@ -59,7 +59,7 @@ func TestPlannerPrefixWait(t *testing.T) {
 	p := Planner{Compiler: NewCompiler(provider.NewRegistryWithProviders(srv.Client(), a, b))}
 	r := Request{Name: "a/x", DryRun: true}
 	plan, ge := p.Plan(t.Context(), r)
-	if ge == nil || ge.HTTPStatus != 503 || !plan.NeedsWait {
+	if ge == nil || ge.HTTPStatus != 503 {
 		t.Fatal(plan, ge)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

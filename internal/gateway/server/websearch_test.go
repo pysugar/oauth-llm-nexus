@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
 	"gorm.io/gorm"
 )
@@ -525,15 +525,15 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	srv.Stream = &StreamPolicy{KeepaliveAfter: time.Hour, KeepaliveEvery: time.Hour, AnthropicPingEvery: time.Hour, HoldMax: time.Second, HoldMaxBytes: 1 << 20}
 
 	// P1-5: FreeOnly OpenRouter candidate is filtered out when requesting web search.
-	plan := &router.Plan{
+	plan := &routing.Plan{
 		ClientModel: "m",
-		Candidates: []router.Candidate{
+		Candidates: []routing.Candidate{
 			{Provider: orFree, UpstreamModel: "m"},
 			{Provider: oai, UpstreamModel: "gpt-5"},
 		},
 	}
-	if ge := filterWebSearchCandidates(plan, &ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "auto"}}, ir.ProtoOpenAIChat, false); ge != nil {
-		t.Fatalf("unexpected filterWebSearchCandidates error: %+v", ge)
+	if ge := plan.FilterSearch(&ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "auto"}}, ir.ProtoOpenAIChat, false); ge != nil {
+		t.Fatalf("unexpected search filter error: %+v", ge)
 	}
 	if len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "openai" {
 		t.Fatalf("expected FreeOnly OpenRouter filtered out, got %+v", plan.Candidates)
@@ -576,35 +576,35 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	if recShape.Code != 400 || len(shapeCalls) != 1 || shapeCalls[0].path != "/v1/responses" {
 		t.Fatalf("expected single Responses attempt without Chat downgrade, got code=%d calls=%+v", recShape.Code, shapeCalls)
 	}
-	if srv.responsesShapeRefused(router.Candidate{Provider: oai, UpstreamModel: "gpt-5"}) {
+	if srv.responsesShapeRefused(routing.Candidate{Provider: oai, UpstreamModel: "gpt-5"}) {
 		t.Fatalf("expected web search shape refusal not to poison responsesShapeRefused")
 	}
 
 	// P2-4: Native tier preference must beat Tier 2 session stickiness on fresh turns,
 	// while mid-turn RoleTool continuations stay pinned to the sticky backend.
 	srv.observeRouting("sess-1", "native-sticky", "or-paid", ir.Usage{CacheReadTokens: 2048})
-	nativePlan := &router.Plan{
+	nativePlan := &routing.Plan{
 		ClientModel: "native-sticky",
-		Candidates: []router.Candidate{
+		Candidates: []routing.Candidate{
 			{Provider: orPaid, UpstreamModel: "openai/gpt-5"},
 			{Provider: oai, UpstreamModel: "gpt-5"},
 		},
 	}
-	srv.orderPlan(nativePlan, &ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "native"}}, "sess-1")
+	routing.Order(nativePlan, &ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "native"}}, "sess-1", srv.orderDependencies(), true)
 	if nativePlan.Candidates[0].Provider.ID != "openai" {
 		t.Fatalf("expected Tier 1 openai ahead of sticky Tier 2 or-paid in native mode, got %s", nativePlan.Candidates[0].Provider.ID)
 	}
-	toolTurnPlan := &router.Plan{
+	toolTurnPlan := &routing.Plan{
 		ClientModel: "native-sticky",
-		Candidates: []router.Candidate{
+		Candidates: []routing.Candidate{
 			{Provider: orPaid, UpstreamModel: "openai/gpt-5"},
 			{Provider: oai, UpstreamModel: "gpt-5"},
 		},
 	}
-	srv.orderPlan(toolTurnPlan, &ir.Request{
+	routing.Order(toolTurnPlan, &ir.Request{
 		Messages:  []ir.Message{{Role: ir.RoleTool, Parts: []ir.Part{{Kind: ir.KindToolResult, CallID: "c1", Result: "ok"}}}},
 		WebSearch: &ir.WebSearchConfig{Engine: "native"},
-	}, "sess-1")
+	}, "sess-1", srv.orderDependencies(), true)
 	if toolTurnPlan.Candidates[0].Provider.ID != "or-paid" {
 		t.Fatalf("expected mid-turn RoleTool continuation to stay on sticky or-paid, got %s", toolTurnPlan.Candidates[0].Provider.ID)
 	}
@@ -625,14 +625,14 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	go func() {
 		defer raceWG.Done()
 		for i := 0; i < 100; i++ {
-			p := &router.Plan{
+			p := &routing.Plan{
 				ClientModel: "race-m",
-				Candidates: []router.Candidate{
+				Candidates: []routing.Candidate{
 					{Provider: orPaid, UpstreamModel: "openai/gpt-5"},
 					{Provider: oai, UpstreamModel: "gpt-5"},
 				},
 			}
-			_ = filterWebSearchCandidates(p, &ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "auto"}}, ir.ProtoOpenAIChat, false)
+			_ = p.FilterSearch(&ir.Request{WebSearch: &ir.WebSearchConfig{Engine: "auto"}}, ir.ProtoOpenAIChat, false)
 		}
 	}()
 	raceWG.Wait()

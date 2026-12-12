@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -32,18 +31,15 @@ const maxRequestBodyBytes = 32 * 1024 * 1024
 
 // Server coordinates incoming inference requests across 4 frontend protocols and N backends.
 type Server struct {
-	shadowEnabled bool
-	shadowLogs    shadowLimiter
-	Compiler      *routing.Compiler
-	Registry      *provider.Registry
-	Router        *router.Router
-	Cooldown      *router.Cooldown
-	RespStore     *ir.ResponseStore
-	Metrics       *Metrics
-	DB            *gorm.DB
-	Monitor       *monitor.ProxyMonitor
-	exporter      *prometheusMetrics
-	catalogWait   time.Duration
+	Compiler    *routing.Compiler
+	Registry    *provider.Registry
+	Cooldown    *router.Cooldown
+	RespStore   *ir.ResponseStore
+	Metrics     *Metrics
+	DB          *gorm.DB
+	Monitor     *monitor.ProxyMonitor
+	exporter    *prometheusMetrics
+	catalogWait time.Duration
 
 	// Stream overrides DefaultStreamPolicy (tests shrink the timers).
 	Stream *StreamPolicy
@@ -71,18 +67,15 @@ type Server struct {
 // New creates a gateway Server initialized with the provider registry, database and proxy monitor.
 func New(reg *provider.Registry, database *gorm.DB, pm *monitor.ProxyMonitor) *Server {
 	cd := router.NewCooldown()
-	rtr := router.New(reg, cd)
 	s := &Server{
-		shadowEnabled: os.Getenv("NEXUS_ROUTING_SHADOW") == "1",
-		Registry:      reg,
-		Router:        rtr,
-		Cooldown:      cd,
-		RespStore:     ir.NewResponseStore(0, 0),
-		Metrics:       NewMetrics(),
-		DB:            database,
-		Monitor:       pm,
-		exporter:      newPrometheusMetrics(),
-		catalogWait:   catalogWaitFromEnv(),
+		Registry:    reg,
+		Cooldown:    cd,
+		RespStore:   ir.NewResponseStore(0, 0),
+		Metrics:     NewMetrics(),
+		DB:          database,
+		Monitor:     pm,
+		exporter:    newPrometheusMetrics(),
+		catalogWait: catalogWaitFromEnv(),
 	}
 	if reg != nil {
 		s.Compiler = routing.NewCompiler(reg)

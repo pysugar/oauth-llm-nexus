@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
 	"strings"
@@ -26,7 +27,7 @@ func (s *Server) executePlan(
 	maskedReq *ir.Request,
 	maskedBody []byte,
 	plain *plainRequest,
-	plan *router.Plan,
+	plan *routing.Plan,
 	_ time.Time,
 ) (attemptOutcome, *ir.GatewayError) {
 	var lastErr *ir.GatewayError
@@ -246,7 +247,7 @@ func (s *Server) attemptWithKeys(
 	passthrough bool,
 	streamCollect bool,
 	irReq *ir.Request,
-	cand router.Candidate,
+	cand routing.Candidate,
 	endpointURL string,
 	payload []byte,
 	forced bool,
@@ -473,7 +474,7 @@ func buildUpstreamPayload(
 	streamCollect bool,
 	irReq *ir.Request,
 	rawBody []byte,
-	cand router.Candidate,
+	cand routing.Candidate,
 ) ([]byte, *ir.GatewayError) {
 	if passthrough {
 		if clientProto == ir.ProtoGemini {
@@ -561,7 +562,7 @@ func buildUpstreamPayload(
 // the target protocol: the system prompt configured for the upstream model is appended, then
 // extra_body fields fill in (or, written "!name", replace) top-level fields. Both run after
 // masking, so operator-configured text is never masked.
-func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
+func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
 	out := payload
 	if text := cand.Provider.SystemPromptFor(cand.UpstreamModel); text != "" {
 		next, err := codec.AppendSystemPromptJSON(targetProto, out, text)
@@ -588,7 +589,7 @@ func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte,
 	return s.applyFamilyEffort(targetProto, out, cand)
 }
 
-func setProvenanceHeaders(w http.ResponseWriter, cand router.Candidate, routeLabel string) {
+func setProvenanceHeaders(w http.ResponseWriter, cand routing.Candidate, routeLabel string) {
 	h := w.Header()
 	h.Set("X-Nexus-Provider", cand.Provider.ID)
 	h.Set("X-Nexus-Upstream-Model", cand.UpstreamModel)
@@ -670,11 +671,11 @@ func toolsRequireResponses(ge *ir.GatewayError) bool {
 		strings.Contains(message, "use /v1/responses")
 }
 
-func (s *Server) responsesShapeRefused(cand router.Candidate) bool {
+func (s *Server) responsesShapeRefused(cand routing.Candidate) bool {
 	_, ok := s.respRefused.Load(cand.Provider.ID + "|" + cand.UpstreamModel)
 	return ok
 }
 
-func (s *Server) markResponsesShapeRefused(cand router.Candidate) {
+func (s *Server) markResponsesShapeRefused(cand routing.Candidate) {
 	s.respRefused.Store(cand.Provider.ID+"|"+cand.UpstreamModel, true)
 }

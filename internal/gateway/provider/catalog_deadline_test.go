@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 )
 
 func TestCatalogColdAndMissShareDeadline(t *testing.T) {
@@ -75,13 +75,13 @@ func TestCatalogColdAndMissShareDeadline(t *testing.T) {
 			}
 			clock.Add(int64(tc.age))
 			var waits []provider.WaitEvent
-			scope := router.Scope{Wait: budget, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
+			scope := routing.Request{Name: "absent-from-both-catalogs", Wait: budget, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
 			started := time.Now()
-			plan, ge := router.New(reg, nil).ResolveScoped(ctx, "absent-from-both-catalogs", "", scope)
+			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg)}).Plan(ctx, scope)
 			if elapsed := time.Since(started); elapsed >= budget+100*time.Millisecond {
 				t.Fatalf("cold and miss exceeded the single deadline: %v", elapsed)
 			}
-			if plan != nil || ge == nil || ge.HTTPStatus != tc.status || ge.Code != tc.code {
+			if len(plan.Candidates) != 0 || ge == nil || ge.HTTPStatus != tc.status || ge.Code != tc.code {
 				t.Fatalf("got plan=%+v error=%v, want %d %s", plan, ge, tc.status, tc.code)
 			}
 			select {

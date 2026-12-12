@@ -2,10 +2,10 @@ package server
 
 import (
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 // thinkingRoomMaxLimit: only reply limits up to this size get thinking room added (magpie uses the
@@ -39,7 +39,7 @@ func thinksByDefault(model string) bool {
 // reasoning of its own, and the target model thinks by default: the client's limit plus a high
 // effort's thinking budget, within the model's own output limit when known. ok is false when the
 // request goes as it came. (magpie: withThinkingRoom / replyRoom.)
-func (s *Server) thinkingRoom(cand router.Candidate, req *ir.Request) (int, bool) {
+func (s *Server) thinkingRoom(cand routing.Candidate, req *ir.Request) (int, bool) {
 	if req == nil || req.MaxTokens <= 0 || req.MaxTokens > thinkingRoomMaxLimit {
 		return 0, false
 	}

@@ -3,13 +3,10 @@ package server
 import (
 	"fmt"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 // callerDenied builds the 403 returned when a client key's allowlist excludes a request.
@@ -37,38 +34,6 @@ func checkCallerDirect(c *clientkey.Caller, providerID, model string) *ir.Gatewa
 		return callerDenied(fmt.Sprintf("API key %q is not allowed to use provider %q", c.Name, providerID))
 	}
 	return nil
-}
-
-// applyCallerPolicy keeps only registered candidates permitted by the client key.
-func applyCallerPolicy(c *clientkey.Caller, plan *router.Plan) *ir.GatewayError {
-	if plan == nil || c == nil || len(c.AllowedProviders) == 0 {
-		return nil
-	}
-	var denied []string
-	deny := func(id string) {
-		if !slices.Contains(denied, id) {
-			denied = append(denied, id)
-		}
-	}
-
-	kept := make([]router.Candidate, 0, len(plan.Candidates))
-	for _, cand := range plan.Candidates {
-		if c.AllowsProvider(cand.Provider.ID) {
-			kept = append(kept, cand)
-		} else {
-			deny(cand.Provider.ID)
-		}
-	}
-	plan.Candidates = kept
-	for _, id := range denied {
-		plan.SkippedReasons = append(plan.SkippedReasons, id+": not allowed for API key "+c.Name)
-	}
-
-	if len(plan.Candidates) > 0 {
-		return nil
-	}
-	return callerDenied(fmt.Sprintf("API key %q is not allowed to use any backend resolved for model %q (resolved: %s; allowed: %s)",
-		c.Name, plan.ClientModel, strings.Join(denied, ", "), strings.Join(c.AllowedProviders, ", ")))
 }
 
 func callerName(r *http.Request) string {

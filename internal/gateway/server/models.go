@@ -15,7 +15,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 type aggregatedModel struct {
@@ -36,7 +35,7 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request, geminiList b
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Nexus-Catalog-Incomplete", strings.Join(incomplete, ","))
 		if len(incomplete) == discoverable && len(models) == 0 {
-			s.writeError(w, codecs.MustFor(proto), router.CatalogUnavailable())
+			s.writeError(w, codecs.MustFor(proto), routing.CatalogUnavailable())
 			return nil, false
 		}
 	}
@@ -197,7 +196,7 @@ func (s *Server) writeChatModelDirectory(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		// Legacy clients use ordinary inference, which may use any eligible failover candidate.
-		if slices.ContainsFunc(plan.Candidates, func(candidate router.Candidate) bool {
+		if slices.ContainsFunc(plan.Candidates, func(candidate routing.Candidate) bool {
 			return !s.supportsTextChat(candidate, today)
 		}) {
 			return

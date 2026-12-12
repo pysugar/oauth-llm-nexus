@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -99,10 +100,10 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
 	cd := NewCooldown()
-	r := New(reg, cd)
+	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: cd}}
 
 	// Explicit <provider>/<model> prefix handles nested slashes like openrouter/anthropic/claude.
-	plan, ge := r.Resolve(context.Background(), "openrouter/anthropic/claude-sonnet-4.5", "")
+	plan, ge := r.Plan(t.Context(), routing.Request{Name: "openrouter/anthropic/claude-sonnet-4.5", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("prefix resolve failed: %v", ge)
 	}
@@ -113,7 +114,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Explicit X-Nexus-Provider override ignores catalog/DB ordering and pins target backend.
-	plan, ge = r.Resolve(context.Background(), "shared-model", "amd")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "amd", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("header resolve failed: %v", ge)
 	}
@@ -127,7 +128,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	if _, err := reg.Catalog().Refresh(context.Background(), amd); err != nil {
 		t.Fatal(err)
 	}
-	plan, ge = r.Resolve(context.Background(), "shared-model", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("catalog resolve failed: %v", ge)
 	}
@@ -144,7 +145,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	})
 	cd.MarkFailure("deepseek", 429, "rate limited")
 
-	plan, ge = r.Resolve(context.Background(), "reasoning-alpha", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "reasoning-alpha", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("failover resolve failed: %v", ge)
 	}
@@ -157,7 +158,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	// Clearing cooldown + pinned policy restricts to single primary candidate.
 	cd.Clear("deepseek")
 	_ = db.SetModelPolicy(gdb, "reasoning-alpha", models.StrategyPinned)
-	plan, ge = r.Resolve(context.Background(), "reasoning-alpha", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "reasoning-alpha", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("pinned resolve failed: %v", ge)
 	}
@@ -166,7 +167,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Unknown model returns 404 when no OAuth account fallback is present.
-	if _, ge := r.Resolve(context.Background(), "does-not-exist", ""); ge == nil || ge.HTTPStatus != 404 {
+	if _, ge := r.Plan(t.Context(), routing.Request{Name: "does-not-exist", ProviderOverride: "", Wait: provider.DefaultCatalogWait}); ge == nil || ge.HTTPStatus != 404 {
 		t.Fatalf("expected 404 for unknown model, got %v", ge)
 	}
 
@@ -183,7 +184,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Vendor-namespaced model on NVIDIA must preserve the full "nvidia/..." ID rather than stripping "nvidia/".
-	plan, ge = r.Resolve(context.Background(), "nvidia/nemotron-3.5-super-vl-120b-a12b", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "nvidia/nemotron-3.5-super-vl-120b-a12b", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve nvidia vendor model failed: %v", ge)
 	}
@@ -193,7 +194,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// OpenRouter ":free" model starting with "nvidia/" must route to openrouter without prefix stripping.
-	plan, ge = r.Resolve(context.Background(), "nvidia/nemotron-3.5-super-vl:free", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "nvidia/nemotron-3.5-super-vl:free", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve openrouter :free vendor model failed: %v", ge)
 	}
@@ -203,7 +204,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Preserve the upstream vendor namespace when only NVIDIA advertises the full model ID.
-	plan, ge = r.Resolve(context.Background(), "google/gemma-4-31b-it", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "google/gemma-4-31b-it", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve google/gemma-4-31b-it failed: %v", ge)
 	}
@@ -214,7 +215,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	}
 
 	// Explicit "amd/Gemma-4-31B-IT" prefix strips "amd/" because "Gemma-4-31B-IT" is in amd's catalog.
-	plan, ge = r.Resolve(context.Background(), "amd/Gemma-4-31B-IT", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "amd/Gemma-4-31B-IT", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve amd/Gemma-4-31B-IT failed: %v", ge)
 	}
@@ -236,7 +237,7 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	_ = db.CreateModelRoute(gdb, &models.ModelRoute{
 		ClientModel: "Gemma-4-31B-IT", TargetProvider: "google", TargetModel: "Gemma-4-31B-IT", Priority: 0, IsActive: true,
 	})
-	plan, ge = r.Resolve(context.Background(), "Gemma-4-31B-IT", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "Gemma-4-31B-IT", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("expected inactive google route to fall through to amd catalog, got %v", ge)
 	}
@@ -294,8 +295,8 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 	// Verify bare canonical ID "gemma-4-31b-it" fans out to BOTH nvidia and amd with native IDs.
 	newRouterTestDB(t)
 	reg := newMockRegistry(t)
-	r := New(reg, NewCooldown())
-	plan, ge := r.Resolve(context.Background(), "gemma-4-31b-it", "")
+	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
+	plan, ge := r.Plan(t.Context(), routing.Request{Name: "gemma-4-31b-it", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("canonical resolve failed: %v", ge)
 	}
@@ -309,7 +310,7 @@ func TestClassifyGatewayErrorAndCanonicalCatalogResolution(t *testing.T) {
 func TestPinnedUnavailablePrimary(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
-	r := New(reg, NewCooldown())
+	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: NewCooldown()}}
 	for i, id := range []string{"openrouter", "amd"} {
 		if err := db.CreateModelRoute(gdb, &models.ModelRoute{ClientModel: "shared-model", TargetProvider: id, TargetModel: "shared-model", Priority: i, IsActive: true}); err != nil {
 			t.Fatal(err)
@@ -323,15 +324,15 @@ func TestPinnedUnavailablePrimary(t *testing.T) {
 	if _, err := reg.Catalog().ApplyProviderPatch(primary, provider.RuntimePatchOptions{Enabled: &off}); err != nil {
 		t.Fatal(err)
 	}
-	for _, resolve := range []func(context.Context, string, string) (*Plan, *ir.GatewayError){r.Resolve, r.ResolveEmbedding, r.ResolveRerank} {
-		if plan, ge := resolve(context.Background(), "shared-model", ""); plan != nil || ge == nil || ge.HTTPStatus != 503 {
+	for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank} {
+		if plan, ge := r.Plan(t.Context(), routing.Request{Name: "shared-model", Kind: kind}); len(plan.Candidates) != 0 || ge == nil || ge.HTTPStatus != 503 {
 			t.Fatalf("unavailable pin resolved: plan=%v err=%v", plan, ge)
 		}
 	}
 	if err := db.SetModelPolicy(gdb, "shared-model", models.StrategyFailover); err != nil {
 		t.Fatal(err)
 	}
-	plan, ge := r.Resolve(context.Background(), "shared-model", "")
+	plan, ge := r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "amd" {
 		t.Fatalf("failover: %+v %v", plan, ge)
 	}
@@ -341,7 +342,7 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 	gdb := newRouterTestDB(t)
 	reg := newMockRegistry(t)
 	cd := NewCooldown()
-	r := New(reg, cd)
+	r := routing.Planner{Compiler: routing.NewCompiler(reg), Dependencies: routing.Dependencies{Cooldown: cd}}
 
 	for i, prov := range []string{"deepseek", "amd", "openrouter"} {
 		_ = db.CreateModelRoute(gdb, &models.ModelRoute{
@@ -352,7 +353,7 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 	ds.Keys.MarkFailure("ds-key", 401) // an expired key: the provider itself is not cooling
 	cd.MarkFailure("amd", 500, "boom")
 
-	plan, ge := r.Resolve(context.Background(), "keys-alpha", "")
+	plan, ge := r.Plan(t.Context(), routing.Request{Name: "keys-alpha", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve: %v", ge)
 	}
@@ -371,7 +372,7 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 	or, _ := reg.Get("openrouter")
 	or.Keys.MarkFailure("or-key", 401)
 	cd.MarkFailure("amd", 500, "boom")
-	plan, ge = r.Resolve(context.Background(), "keys-alpha", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "keys-alpha", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("keys cooling everywhere should still resolve: %v", ge)
 	}
@@ -381,14 +382,14 @@ func TestBackendWithEveryKeyCoolingGoesBehindHealthyOnes(t *testing.T) {
 
 	// Catalog discovery applies the same order.
 	// A successful catalog fetch proves the key works and clears its cooldown, so load catalogs first.
-	if _, ge := r.Resolve(context.Background(), "shared-model", ""); ge != nil {
+	if _, ge := r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "", Wait: provider.DefaultCatalogWait}); ge != nil {
 		t.Fatalf("warm catalogs: %v", ge)
 	}
 	ds.Keys.ClearCooldowns()
 	or.Keys.ClearCooldowns()
 	cd.Clear("amd")
 	or.Keys.MarkFailure("or-key", 429)
-	plan, ge = r.Resolve(context.Background(), "shared-model", "")
+	plan, ge = r.Plan(t.Context(), routing.Request{Name: "shared-model", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("catalog resolve: %v", ge)
 	}

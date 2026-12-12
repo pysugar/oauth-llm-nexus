@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"math"
 	"net/http"
@@ -143,7 +144,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	s.writeError(w, errCodec, lastErr)
 }
 
-func (s *Server) attemptEmbedding(r *http.Request, cand router.Candidate, req *embeddingRequest, rawBody []byte, forced bool) (embeddingResult, *ir.GatewayError) {
+func (s *Server) attemptEmbedding(r *http.Request, cand routing.Candidate, req *embeddingRequest, rawBody []byte, forced bool) (embeddingResult, *ir.GatewayError) {
 	if ge := s.checkWorkersModel(r, cand, provider.Embedding); ge != nil {
 		return embeddingResult{}, ge
 	}
@@ -182,7 +183,7 @@ func (s *Server) attemptEmbedding(r *http.Request, cand router.Candidate, req *e
 // buildOpenAIEmbeddingPayload rewrites the upstream model and adapts the gateway `input_type`
 // hint: forwarded (document → passage) for backends that accept it, stripped otherwise because
 // strict OpenAI-compatible APIs reject unknown parameters.
-func buildOpenAIEmbeddingPayload(rawBody []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
+func buildOpenAIEmbeddingPayload(rawBody []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(rawBody, &obj); err != nil {
 		return nil, ir.NewError(400, "invalid_json", err.Error())
@@ -279,7 +280,7 @@ func parseEmbeddingTextInputs(raw json.RawMessage) ([]string, *ir.GatewayError) 
 		"token-array embedding inputs are only supported on OpenAI-compatible backends; send strings instead")
 }
 
-func (s *Server) attemptGeminiEmbedding(r *http.Request, cand router.Candidate, req *embeddingRequest, forced bool) (embeddingResult, *ir.GatewayError) {
+func (s *Server) attemptGeminiEmbedding(r *http.Request, cand routing.Candidate, req *embeddingRequest, forced bool) (embeddingResult, *ir.GatewayError) {
 	texts, ge := parseEmbeddingTextInputs(req.Input)
 	if ge != nil {
 		return embeddingResult{}, ge
@@ -365,7 +366,7 @@ func encodeFloat32Base64(values []float64) string {
 
 // postJSONWithKeys performs a non-streaming POST against cand with per-key rotation, key/provider
 // cooldown bookkeeping and client-cancel detection, returning the 2xx response body.
-func (s *Server) postJSONWithKeys(r *http.Request, cand router.Candidate, proto ir.Protocol, endpoint string, payload []byte, forced bool) ([]byte, *ir.GatewayError) {
+func (s *Server) postJSONWithKeys(r *http.Request, cand routing.Candidate, proto ir.Protocol, endpoint string, payload []byte, forced bool) ([]byte, *ir.GatewayError) {
 	p := cand.Provider
 	maxKeys := 1
 	if p.Keys != nil && p.Keys.Count() > 1 {

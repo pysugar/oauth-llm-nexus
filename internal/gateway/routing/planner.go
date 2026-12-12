@@ -95,7 +95,7 @@ func (q *query) run() *ir.GatewayError {
 	}
 
 	// The legacy resolver selects the cooling probe before any caller filtering.
-	if !q.keep(5, func(c Candidate) string {
+	if !q.out.keep(5, func(c Candidate) string {
 		if !q.allowed(c.Provider.ID) {
 			return "caller_denied"
 		}
@@ -115,7 +115,7 @@ func (q *query) run() *ir.GatewayError {
 		}
 		q.await(cold, "cold")
 		capable := false
-		if !q.keep(4, func(c Candidate) string {
+		if !q.out.keep(4, func(c Candidate) string {
 			reason := q.TextChat(c)
 			capable = capable || reason != "capability"
 			return reason
@@ -131,13 +131,8 @@ func (q *query) run() *ir.GatewayError {
 			return ge
 		}
 	}
-	if q.Input != nil && q.Input.WebSearch != nil && !q.keep(6, func(c Candidate) string {
-		if SupportsWebSearch(c, q.Protocol, q.Input.WebSearch, q.FirstParty, len(q.Input.Tools) > 0) {
-			return ""
-		}
-		return "web_search_unsupported"
-	}) {
-		return ir.NewError(400, "web_search_not_supported", "no available backend for model "+q.Name+" supports web search")
+	if ge := q.out.FilterSearch(q.Input, q.Protocol, q.FirstParty); ge != nil {
+		return ge
 	}
 	Order(q.out, q.Input, q.Session, q.Dependencies, q.DryRun)
 	return nil
@@ -150,16 +145,16 @@ func denied() *ir.GatewayError {
 }
 
 func (q *query) allowed(id string) bool { return q.AllowsProvider == nil || q.AllowsProvider(id) }
-func (q *query) keep(stage int, reject func(Candidate) string) bool {
-	kept := q.out.Candidates[:0]
-	for _, c := range q.out.Candidates {
+func (p *Plan) keep(stage int, reject func(Candidate) string) bool {
+	kept := p.Candidates[:0]
+	for _, c := range p.Candidates {
 		if reason := reject(c); reason != "" {
-			q.out.mark(c, stage, "skipped", reason)
+			p.mark(c, stage, "skipped", reason)
 		} else {
 			kept = append(kept, c)
 		}
 	}
-	q.out.Candidates = kept
+	p.Candidates = kept
 	return len(kept) > 0
 }
 
@@ -244,4 +239,19 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 
 func coolingError() *ir.GatewayError {
 	return ir.NewError(503, "all_backends_cooling_down", "all matched backends are cooling down")
+}
+
+func (p *Plan) FilterSearch(input *ir.Request, proto ir.Protocol, firstParty bool) *ir.GatewayError {
+	if input == nil || input.WebSearch == nil {
+		return nil
+	}
+	if !p.keep(6, func(c Candidate) string {
+		if SupportsWebSearch(c, proto, input.WebSearch, firstParty, len(input.Tools) > 0) {
+			return ""
+		}
+		return "web_search_unsupported"
+	}) {
+		return ir.NewError(400, "web_search_not_supported", "no available backend for model "+p.ClientModel+" supports web search")
+	}
+	return nil
 }

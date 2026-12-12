@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"log"
 	"net/http"
 	"regexp"
@@ -17,7 +18,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -187,7 +187,7 @@ func openAIReasoningFamily(p *provider.Provider, model string) string {
 	return match[1]
 }
 
-func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand router.Candidate) ([]byte, *ir.GatewayError) {
+func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
 	if proto != ir.ProtoOpenAIChat && proto != ir.ProtoOpenAIResp {
 		return payload, nil
 	}

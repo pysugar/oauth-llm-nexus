@@ -120,7 +120,6 @@ docker-compose up -d
 | `HOST` | `127.0.0.1` | 绑定地址。设置为 `0.0.0.0` 可供局域网访问 |
 | `NEXUS_MODE` | - | 设置为 `release` 启用生产模式（默认端口改为 8086） |
 | `NEXUS_ADMIN_PASSWORD` | - | 可选密码，用于保护 Dashboard 和 API 端点 |
-| `NEXUS_ROUTING_SHADOW` | `0` | 设置为 `1`，在旧路由执行前生成只读影子计划。比对结果见 `nexus_route_shadow_total`。 |
 | `NEXUS_VERBOSE` | - | 设置为 `1` 或 `true` 启用详细的请求/响应日志 |
 | `NEXUS_ADMIN_HOSTS` | - | 允许访问 `/ui`、`/api` 的额外主机名（逗号分隔，支持 `*.后缀`）；回环名与 IP 地址始终允许（防 DNS rebinding） |
 | `NEXUS_CORS_ORIGINS` | - | 为 `/v1`、`/v1beta`、`/anthropic` 开启 CORS（如 `http://localhost:*,tauri://localhost`） |

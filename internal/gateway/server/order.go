@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 )
 
@@ -107,33 +106,6 @@ type routingState struct {
 	affinity affinityStore
 	usage    usageTracker
 	rot      sync.Map // client model -> *atomic.Uint64
-}
-
-func supportsWebSearch(c router.Candidate, proto ir.Protocol, ws *ir.WebSearchConfig, firstParty, hasTools bool) bool {
-	return routing.SupportsWebSearch(c, proto, ws, firstParty, hasTools)
-}
-
-func filterWebSearchCandidates(plan *router.Plan, req *ir.Request, clientProto ir.Protocol, firstParty bool) *ir.GatewayError {
-	if plan == nil || req == nil || req.WebSearch == nil {
-		return nil
-	}
-	hasTools := len(req.Tools) > 0
-	filtered := make([]router.Candidate, 0, len(plan.Candidates))
-	for _, c := range plan.Candidates {
-		if supportsWebSearch(c, clientProto, req.WebSearch, firstParty, hasTools) {
-			filtered = append(filtered, c)
-		}
-	}
-	if len(filtered) == 0 {
-		return ir.NewError(400, "web_search_not_supported",
-			"no available backend for model "+plan.ClientModel+" supports web search")
-	}
-	plan.Candidates = filtered
-	return nil
-}
-
-func (s *Server) orderPlan(plan *router.Plan, req *ir.Request, session string) {
-	routing.Order(plan, req, session, s.orderDependencies(), false)
 }
 
 func (s *Server) orderDependencies() routing.Dependencies {

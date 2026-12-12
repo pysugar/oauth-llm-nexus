@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 func TestGeminiFreeFormToolLoop(t *testing.T) {
@@ -156,7 +156,7 @@ func assertSameGeminiJSON(t *testing.T, got, want string) {
 func TestUnspecifiedGeminiEndpointKeepsParameters(t *testing.T) {
 	req := &ir.Request{Model: "g", Tools: []ir.Tool{{Name: "open", Schema: json.RawMessage(`{"type":"object","properties":{"args":{"type":"object"}}}`)}}}
 	p := &provider.Provider{Endpoints: provider.Endpoints{Gemini: "https://mirror.invalid/v1beta"}}
-	payload, ge := buildUpstreamPayload(ir.ProtoOpenAIChat, ir.ProtoGemini, false, false, req, nil, router.Candidate{Provider: p})
+	payload, ge := buildUpstreamPayload(ir.ProtoOpenAIChat, ir.ProtoGemini, false, false, req, nil, routing.Candidate{Provider: p})
 	if ge != nil || bytes.Contains(payload, []byte(`"parametersJsonSchema"`)) || !bytes.Contains(payload, []byte(`"parameters"`)) {
 		t.Fatalf("unexpected schema for a custom endpoint: %s, %v", payload, ge)
 	}

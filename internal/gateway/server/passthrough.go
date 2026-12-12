@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
 )
 
@@ -23,7 +23,7 @@ func (s *Server) servePassthrough(
 	irReq *ir.Request,
 	_ codec.Codec,
 	targetProto ir.Protocol,
-	cand router.Candidate,
+	cand routing.Candidate,
 	apiKey string,
 	searchAdapter string,
 	searchMode string,

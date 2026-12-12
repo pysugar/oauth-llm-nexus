@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -39,8 +40,8 @@ func TestDiscoveryColdExactTakesPrecedenceOverCanonical(t *testing.T) {
 	if _, err := reg.Catalog().Refresh(ctx, canonical); err != nil {
 		t.Fatal(err)
 	}
-	r := New(reg, NewCooldown())
-	plan, ge := r.ResolveScoped(ctx, "shared", "", Scope{Wait: time.Second, AllowProvider: func(id string) bool { return id != "denied" }})
+	r := routing.Planner{Compiler: routing.NewCompiler(reg)}
+	plan, ge := r.Plan(ctx, routing.Request{Name: "shared", Wait: time.Second, AllowsProvider: func(id string) bool { return id != "denied" }})
 	if ge != nil || len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "exact" {
 		t.Fatalf("expected the cold provider's exact match, got %+v %v", plan, ge)
 	}
@@ -87,22 +88,25 @@ func TestProviderPrefixWaitsForColdVendorNamespace(t *testing.T) {
 	if _, err := reg.Catalog().Refresh(ctx, nvidia); err != nil {
 		t.Fatal(err)
 	}
-	r := New(reg, nil)
-	scope := Scope{Wait: time.Second, AllowProvider: func(id string) bool { return id != "denied" }}
-	plan, ge := r.ResolveScoped(ctx, "nvidia/native-model", "", scope)
+	r := (&routing.Planner{Compiler: routing.NewCompiler(reg)})
+	scope := routing.Request{Wait: time.Second, AllowsProvider: func(id string) bool { return id != "denied" }}
+	scope.Name = "nvidia/native-model"
+	plan, ge := r.Plan(ctx, scope)
 	if ge != nil || plan == nil || len(plan.Candidates) != 1 || plan.Candidates[0].Source != "prefix" || openRouterCalls.Load() != 0 {
 		t.Fatalf("expected the known prefix without discovery, got %+v %v", plan, ge)
 	}
 
 	scope.Wait = 20 * time.Millisecond
-	plan, ge = r.ResolveScoped(ctx, model, "", scope)
-	if plan != nil || ge == nil || ge.HTTPStatus != http.StatusServiceUnavailable || ge.Code != "model_catalog_unavailable" {
+	scope.Name = model
+	plan, ge = r.Plan(ctx, scope)
+	if len(plan.Candidates) != 0 || ge == nil || ge.HTTPStatus != http.StatusServiceUnavailable || ge.Code != "model_catalog_unavailable" {
 		t.Fatalf("expected 503 while the allowed catalog is cold, got %+v %v", plan, ge)
 	}
 
 	releaseOpenRouter()
 	scope.Wait = time.Second
-	plan, ge = r.ResolveScoped(ctx, model, "", scope)
+	scope.Name = model
+	plan, ge = r.Plan(ctx, scope)
 	if ge != nil || plan == nil || len(plan.Candidates) != 1 {
 		t.Fatalf("expected the discovered model, got %+v %v", plan, ge)
 	}
@@ -137,8 +141,8 @@ func TestProviderHeaderOnlyWaitsForItsPrefixedCatalog(t *testing.T) {
 				Endpoints: provider.Endpoints{OpenAIChat: "http://mock.openrouter/v1"}}
 			reg := provider.NewRegistryWithProviders(client, nvidia, openRouter)
 			var waits []provider.WaitEvent
-			scope := Scope{Wait: time.Second, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
-			plan, ge := New(reg, nil).ResolveScoped(t.Context(), "nvidia/x", "nvidia", scope)
+			scope := routing.Request{Name: "nvidia/x", ProviderOverride: "nvidia", Wait: time.Second, OnWait: func(event provider.WaitEvent) { waits = append(waits, event) }}
+			plan, ge := (&routing.Planner{Compiler: routing.NewCompiler(reg)}).Plan(t.Context(), scope)
 			if ge != nil || plan == nil || !plan.Forced || len(plan.Candidates) != 1 {
 				t.Fatalf("expected a forced header plan, got %+v %v", plan, ge)
 			}

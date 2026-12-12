@@ -3,13 +3,13 @@ package server
 import (
 	"cmp"
 	"encoding/json"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
 )
 
 type workersContext struct {
@@ -30,7 +30,7 @@ type rankedDocument struct {
 	Document json.RawMessage `json:"document,omitempty"`
 }
 
-func (s *Server) workersRerank(r *http.Request, cand router.Candidate, raw []byte, forced bool) ([]byte, *ir.GatewayError) {
+func (s *Server) workersRerank(r *http.Request, cand routing.Candidate, raw []byte, forced bool) ([]byte, *ir.GatewayError) {
 	if ge := s.checkWorkersModel(r, cand, provider.Rerank); ge != nil {
 		return nil, ge
 	}

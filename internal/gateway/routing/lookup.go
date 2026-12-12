@@ -16,12 +16,6 @@ func (q *query) await(ps []*provider.Provider, reason string) {
 	}
 	cat := q.Compiler.reg.Catalog()
 	if q.Wait <= 0 {
-		for _, p := range ps {
-			if reason == "cold" || cat.WouldWait(p) {
-				q.out.NeedsWait = true
-				break
-			}
-		}
 		return
 	}
 	event := cat.Await(q.ctx, ps, reason, time.Until(q.deadline))
@@ -49,7 +43,7 @@ func (q *query) eligible(kind provider.ModelKind) (cold, warm []*provider.Provid
 	return
 }
 
-func unavailable() *ir.GatewayError {
+func CatalogUnavailable() *ir.GatewayError {
 	return ir.NewError(503, "model_catalog_unavailable", "provider model discovery is still in progress")
 }
 
@@ -97,7 +91,7 @@ func (q *query) discover(kind provider.ModelKind, find func(bool) *ir.GatewayErr
 		return canceled()
 	}
 	if remaining, _ := q.eligible(kind); len(remaining) > 0 {
-		return unavailable()
+		return CatalogUnavailable()
 	}
 	return ir.NewError(404, "model_not_found", "model not found in routes or catalogs")
 }
@@ -176,7 +170,7 @@ func (q *query) resolve() *ir.GatewayError {
 			}
 			prefix, decided = q.prefixEvidence(id, rest)
 			if remain, _ := q.eligible(provider.Chat); !decided && len(remain) > 0 {
-				return unavailable()
+				return CatalogUnavailable()
 			}
 		}
 		if prefix {

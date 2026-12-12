@@ -2,7 +2,6 @@ package provider
 
 import (
 	"slices"
-	"time"
 )
 
 // RoutingView pins immutable indexes. Availability and credentials stay live.
@@ -88,18 +87,6 @@ func (c *Catalog) publishLocked(slot *providerCatalog) {
 	if c.onPublish != nil {
 		c.onPublish()
 	}
-}
-
-// WouldWait mirrors the miss admission checks without scheduling any work.
-func (c *Catalog) WouldWait(p *Provider) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	s := c.slots[p.ID]
-	if s == nil || s.snap == nil || !s.discoverable || c.background.Err() != nil {
-		return false
-	}
-	now := c.now()
-	return now.Sub(s.snap.fetchedAt) >= time.Minute && (s.call != nil || (!now.Before(s.nextRetry) && now.Sub(s.lastMiss) >= time.Minute))
 }
 
 func (v RoutingView) MatchInventory(name string) (string, bool, bool) {
