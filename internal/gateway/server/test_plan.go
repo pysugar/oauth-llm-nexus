@@ -16,6 +16,7 @@ import (
 )
 
 type modelTestPlan struct {
+	call          *callInfo
 	Model         string             `json:"model"`
 	Provider      string             `json:"provider"`
 	UpstreamModel string             `json:"upstream_model"`

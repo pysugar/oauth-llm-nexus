@@ -513,6 +513,9 @@ func TestHandleGatewayTestAcrossThreeProtocols(t *testing.T) {
 			if !got.OK || got.Provider != tc.wantProv || !strings.Contains(got.Text, tc.wantText) {
 				t.Fatalf("unexpected test result for %s: %+v", tc.name, got)
 			}
+			if got.RouteUS == nil || got.CatalogWaitMS != 0 {
+				t.Fatal("missing probe routing timings")
+			}
 			if got.RequestPayload == "" {
 				t.Fatalf("expected RequestPayload populated for %s", tc.name)
 			}

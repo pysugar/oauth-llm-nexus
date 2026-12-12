@@ -44,6 +44,7 @@ func (s *Server) planExecution(w http.ResponseWriter, r *http.Request, kind prov
 		req.Mode = routing.Published
 		req.TextChat = s.textFilter(name, time.Now().UTC().Format(time.DateOnly), view)
 	} else if probe, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
+		probe.call = ci
 		if ge := checkCallerModel(caller, name); ge != nil {
 			noteRoute(r, started, ge)
 			return nil, ge

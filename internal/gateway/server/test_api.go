@@ -35,6 +35,8 @@ type gatewayTestRequest struct {
 }
 
 type gatewayTestResponse struct {
+	RouteUS           *int64 `json:"route_us"`
+	CatalogWaitMS     int64  `json:"catalog_wait_ms"`
 	Kind              string `json:"kind,omitempty"`
 	Code              string `json:"code,omitempty"`
 	OK                bool   `json:"ok"`
@@ -183,6 +185,11 @@ func (s *Server) HandleGatewayTest(w http.ResponseWriter, r *http.Request) {
 		Snippet:           truncateText(strings.TrimSpace(string(rawBody)), 4096),
 	}
 
+	if ci := plan.call; ci != nil && ci.routeDuration != nil {
+		us := ci.routeDuration.Microseconds()
+		res.RouteUS = &us
+		res.CatalogWaitMS = ci.catalogWait.Milliseconds()
+	}
 	if res.Provider == "" {
 		res.Provider = plan.Provider
 	}

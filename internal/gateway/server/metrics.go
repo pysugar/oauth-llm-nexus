@@ -57,7 +57,41 @@ type KeyMetricSnapshot struct {
 }
 
 // MetricsSnapshot summarizes always-on gateway request, latency, and token metrics.
+type TargetSnapshot struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Calls    int64  `json:"calls"`
+	Success  int64  `json:"success"`
+	P50      int64  `json:"p50_ms"`
+}
+
+type targetState struct {
+	TargetSnapshot
+	// Millisecond buckets, capped at ten minutes to bound memory.
+	histogram map[int]int64
+}
+
+func (m *Metrics) recordTarget(ci *callInfo, provider string, duration time.Duration, success bool) {
+	if ci == nil || provider == "" || ci.UpstreamModel == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := [2]string{provider, ci.UpstreamModel}
+	st := m.byTarget[key]
+	if st == nil {
+		st = &targetState{TargetSnapshot: TargetSnapshot{Provider: provider, Model: ci.UpstreamModel}, histogram: make(map[int]int64)}
+		m.byTarget[key] = st
+	}
+	st.Calls++
+	if success {
+		st.Success++
+	}
+	st.histogram[int(min(duration.Milliseconds(), 600000))]++
+}
+
 type MetricsSnapshot struct {
+	Targets         []TargetSnapshot         `json:"targets"`
 	StartedAt       string                   `json:"started_at"`
 	Requests        int64                    `json:"requests"`
 	Success         int64                    `json:"success"`
@@ -126,6 +160,7 @@ type Metrics struct {
 	cachedTokens    int64
 	reasoningTokens int64
 	byProvider      map[string]*providerMetricState
+	byTarget        map[[2]string]*targetState
 	byModel         map[string]*modelMetricState
 	byKey           map[string]*keyMetricState
 }
@@ -135,6 +170,7 @@ func NewMetrics() *Metrics {
 	return &Metrics{
 		startedAt:  time.Now().UTC(),
 		byProvider: make(map[string]*providerMetricState),
+		byTarget:   make(map[[2]string]*targetState),
 		byModel:    make(map[string]*modelMetricState),
 		byKey:      make(map[string]*keyMetricState),
 	}
@@ -279,6 +315,23 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		out.Providers = append(out.Providers, toProviderSnapshot(k, m.byProvider[k]))
 	}
 
+	for _, st := range m.byTarget {
+		row := st.TargetSnapshot
+		bins := make([]int, 0, len(st.histogram))
+		for ms := range st.histogram {
+			bins = append(bins, ms)
+		}
+		sort.Ints(bins)
+		left := (row.Calls + 1) / 2
+		for _, ms := range bins {
+			left -= st.histogram[ms]
+			if left <= 0 {
+				row.P50 = int64(ms)
+				break
+			}
+		}
+		out.Targets = append(out.Targets, row)
+	}
 	modelKeys := make([]string, 0, len(m.byModel))
 	for k := range m.byModel {
 		modelKeys = append(modelKeys, k)
@@ -333,6 +386,7 @@ func (m *Metrics) Reset() {
 	m.cachedTokens = 0
 	m.reasoningTokens = 0
 	m.byProvider = make(map[string]*providerMetricState)
+	m.byTarget = make(map[[2]string]*targetState)
 	m.byModel = make(map[string]*modelMetricState)
 	m.byKey = make(map[string]*keyMetricState)
 }
