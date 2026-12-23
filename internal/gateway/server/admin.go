@@ -273,6 +273,7 @@ func (s *Server) HandleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 
 	if body.ClearCooldown || (body.Enabled != nil && *body.Enabled) || strings.TrimSpace(body.AddAPIKey) != "" {
 		s.Cooldown.Clear(p.ID)
+		s.modelHealth.clear(p.ID)
 		if p.Keys != nil {
 			p.Keys.ClearCooldowns()
 		}
@@ -360,6 +361,7 @@ func (s *Server) HandleClearCooldown(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	provID := strings.ToLower(strings.TrimSpace(body.Provider))
 	s.Cooldown.Clear(provID)
+	s.modelHealth.clear(provID)
 	if s.Registry != nil {
 		if provID != "" {
 			if p, ok := s.Registry.Get(provID); ok && p.Keys != nil {

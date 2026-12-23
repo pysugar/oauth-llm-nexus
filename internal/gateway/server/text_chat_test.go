@@ -14,6 +14,7 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/routingtest"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/modelmeta"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
 
@@ -131,5 +132,108 @@ func TestFullChatCatalogOnlyExtendsPublishedTextChat(t *testing.T) {
 	_, rows = directory(srv.HandleTextChatModelsList, "/v1/policies/text-chat/models", &full)
 	if !slices.ContainsFunc(rows, func(row chatDirectoryModel) bool { return row.ID == "new-chat" && row.Provider == "second" }) {
 		t.Fatalf("the existing grant must cover newly published chat routes: %+v", rows)
+	}
+}
+
+func TestTextChatDirectoryDescribesModels(t *testing.T) {
+	status := http.StatusOK
+	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == http.MethodGet {
+			_, _ = w.WriteString(`{"data":[{"id":"gpt-6.1-terra","type":"chat"},{"id":"glm-5.3:cloud","type":"chat"}]}`)
+			return w.Result(), nil
+		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			_, _ = w.WriteString(`{"error":{"message":"refused"}}`)
+			return w.Result(), nil
+		}
+		_, _ = w.WriteString(`{"id":"test","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}`)
+		return w.Result(), nil
+	})}
+	official := &provider.Provider{ID: "openai", Enabled: true, NoKey: true, IncludeNonChat: true,
+		Native: []ir.Protocol{ir.ProtoOpenAIChat}, Endpoints: provider.Endpoints{OpenAIChat: "https://api.openai.com/v1"}}
+	registry := provider.NewRegistryWithProviders(client, official)
+	db.SetProviderRegistry(registry)
+	t.Cleanup(func() { db.SetProviderRegistry(nil) })
+	database, err := db.InitDB(filepath.Join(t.TempDir(), "directory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := routingtest.Member(database, &models.ModelRoute{
+		ClientModel: "pkm-chat", TargetProvider: "openai", TargetModel: "gpt-6.1-terra", IsActive: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(registry, database, nil)
+	srv.Meta = modelmeta.New(modelmeta.Options{Disabled: true, Overrides: func(_, model string) (modelmeta.Meta, bool) {
+		return modelmeta.Meta{Context: 1000000, MaxOutput: 64000, Reasoning: true, Inputs: []string{"text", "image"},
+			HasPrice: true, Input: 1, Output: 5}, model == "gpt-6.1-terra"
+	}})
+	warmCatalog(t, srv)
+	caller := &clientkey.Caller{Name: "fixture", FullChatCatalog: true, AllowedModels: []string{"pkm-chat"}}
+
+	row := func(id string) chatDirectoryModel {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.HandleTextChatModelsList(w, withCaller(httptest.NewRequest(http.MethodGet, "/v1/policies/text-chat/models", nil), caller))
+		var result struct{ Data []chatDirectoryModel }
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		for _, model := range result.Data {
+			if model.ID == id {
+				return model
+			}
+		}
+		t.Fatalf("%s is not listed: %s", id, w.Body.String())
+		return chatDirectoryModel{}
+	}
+	alias := row("pkm-chat")
+	if alias.UpstreamModel != "gpt-6.1-terra" || alias.Vendor != "OpenAI" || alias.Context != 1000000 || alias.MaxOutput != 64000 ||
+		!alias.Reasoning || !slices.Contains(alias.InputModalities, "image") || alias.Price == nil || alias.Price.Output != 5 {
+		t.Fatalf("alias row lacks the metadata of its backend model: %+v", alias)
+	}
+	bare := row("glm-5.3:cloud")
+	if bare.UpstreamModel != "" || bare.Vendor != "Z.ai" || bare.Context != 0 || bare.Price != nil || bare.State != modelReady {
+		t.Fatalf("unknown metadata must stay absent: %+v", bare)
+	}
+
+	if !alias.FirstPartyAPI || bare.FirstPartyAPI {
+		t.Fatal("only models within the key's own allowlist can use the openai-api policy")
+	}
+	official.Endpoints.OpenAIChat = "https://mirror.invalid/v1"
+	if row("pkm-chat").FirstPartyAPI {
+		t.Fatal("a backend that is not the official OpenAI API must not be marked")
+	}
+
+	send := func(want int) {
+		t.Helper()
+		// Each step checks the model itself, so an earlier refusal must not leave the provider cooling.
+		srv.Cooldown.Clear("openai")
+		w := httptest.NewRecorder()
+		body := `{"model":"glm-5.3:cloud","messages":[{"role":"user","content":"test"}]}`
+		srv.HandleTextChat(w, withCaller(httptest.NewRequest(http.MethodPost, "/v1/policies/text-chat/chat/completions", strings.NewReader(body)), caller))
+		if w.Code != want {
+			t.Fatalf("got %d %s, want %d", w.Code, w.Body.String(), want)
+		}
+	}
+	for _, step := range []struct {
+		status int
+		state  string
+	}{{402, modelNoCredit}, {410, modelRetired}, {500, modelRetired}, {200, modelReady}, {404, modelRetired}} {
+		status = step.status
+		send(step.status)
+		if got := row("glm-5.3:cloud").State; got != step.state {
+			t.Fatalf("after HTTP %d the state is %q, want %q", step.status, got, step.state)
+		}
+		if got := row("pkm-chat").State; got != modelReady {
+			t.Fatalf("a refusal of one model marked another: %q", got)
+		}
+	}
+	srv.modelHealth.clear("openai")
+	if got := row("glm-5.3:cloud").State; got != modelReady {
+		t.Fatalf("clearing the provider kept state %q", got)
 	}
 }

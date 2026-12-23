@@ -3,7 +3,6 @@ package db
 import (
 	"encoding/json"
 	"log"
-	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"gorm.io/gorm"
@@ -151,49 +150,4 @@ func GetClientModelsSet(db *gorm.DB) map[string]bool {
 		set[r.ClientModel] = true
 	}
 	return set
-}
-
-// InferDisplayName generates a human-readable display name from model ID
-func InferDisplayName(modelID string) string {
-	// Special cases that don't follow the general pattern
-	specialCases := map[string]string{
-		"gpt-4o":          "GPT-4o",
-		"gpt-4o-mini":     "GPT-4o Mini",
-		"gpt-3.5-turbo":   "GPT-3.5 Turbo",
-		"gpt-3.5-turbo-16k": "GPT-3.5 Turbo 16K",
-		"o1-preview":      "o1 Preview",
-		"o1-mini":         "o1 Mini",
-		"o3-mini":         "o3 Mini",
-		"o3-pro":          "o3 Pro",
-		"o4-mini":         "o4 Mini",
-		"o4-mini-high":    "o4 Mini High",
-	}
-
-	if name, ok := specialCases[modelID]; ok {
-		return name
-	}
-
-	// General pattern: replace hyphens with spaces and capitalize
-	name := strings.ReplaceAll(modelID, "-", " ")
-	words := strings.Fields(name)
-
-	for i, word := range words {
-		// Check if word contains only digits (version numbers)
-		isNumeric := true
-		for _, r := range word {
-			if !((r >= '0' && r <= '9') || r == '.') {
-				isNumeric = false
-				break
-			}
-		}
-
-		if !isNumeric {
-			// Capitalize first letter
-			if len(word) > 0 {
-				words[i] = strings.ToUpper(word[:1]) + word[1:]
-			}
-		}
-	}
-
-	return strings.Join(words, " ")
 }

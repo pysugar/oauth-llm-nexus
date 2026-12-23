@@ -56,6 +56,7 @@ type Server struct {
 	rejectedReasoning rejectedReasoningCache
 	masking           *maskState
 	chatRules         chatRulesStore
+	modelHealth       modelHealth
 	routingDocs       sync.RWMutex // serialize conditional writes through publication and readback
 
 	pricesMu sync.RWMutex

@@ -77,3 +77,24 @@ func CanonicalModelID(rawID string) string {
 	}
 	return s
 }
+
+// modelVendors maps the family name that starts a model ID to the company that trained it.
+var modelVendors = []struct{ prefix, vendor string }{
+	{"gpt", "OpenAI"}, {"chatgpt", "OpenAI"}, {"o1", "OpenAI"}, {"o3", "OpenAI"}, {"o4", "OpenAI"},
+	{"gemini", "Google"}, {"gemma", "Google"}, {"antigravity", "Google"}, {"deep-research", "Google"},
+	{"claude", "Anthropic"}, {"deepseek", "DeepSeek"}, {"qwen", "Qwen"}, {"glm", "Z.ai"}, {"kimi", "Moonshot"},
+	{"minimax", "MiniMax"}, {"llama", "Meta"}, {"mistral", "Mistral"}, {"magistral", "Mistral"}, {"nemotron", "NVIDIA"},
+	{"grok", "xAI"}, {"step", "StepFun"}, {"hy", "Tencent"}, {"mimo", "Xiaomi"}, {"minicpm", "OpenBMB"},
+	{"granite", "IBM"},
+}
+
+// ModelVendor names the maker of a model from its ID, whichever backend serves it. Unknown families return "".
+func ModelVendor(id string) string {
+	name := strings.ToLower(id[strings.LastIndex(id, "/")+1:])
+	for _, row := range modelVendors {
+		if strings.HasPrefix(name, row.prefix) {
+			return row.vendor
+		}
+	}
+	return ""
+}

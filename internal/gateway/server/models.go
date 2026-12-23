@@ -142,6 +142,46 @@ type chatDirectoryModel struct {
 	DisplayName string `json:"display_name"`
 	Provider    string `json:"provider"`
 	Strategy    string `json:"strategy"`
+	// UpstreamModel is set when the published ID is an alias of the primary backend's model.
+	UpstreamModel   string        `json:"upstream_model,omitempty"`
+	Vendor          string        `json:"vendor,omitempty"`
+	State           string        `json:"state"` // ready | no_credit | retired
+	Context         int           `json:"context,omitempty"`
+	MaxOutput       int           `json:"max_output,omitempty"`
+	Reasoning       bool          `json:"reasoning,omitempty"`
+	InputModalities []string      `json:"input_modalities,omitempty"`
+	Price           *catalogPrice `json:"price,omitempty"`
+	ReleasedOn      string        `json:"released_on,omitempty"`
+	// FirstPartyAPI marks models the openai-api policy accepts from this key.
+	FirstPartyAPI bool `json:"first_party_api,omitempty"`
+}
+
+// chatDirectoryRow describes a published chat model by the backend its plan tries first.
+func (s *Server) chatDirectoryRow(id string, plan *routing.Plan) chatDirectoryModel {
+	first := plan.Candidates[0]
+	row := chatDirectoryModel{
+		ID: id, DisplayName: db.InferDisplayName(id),
+		Provider: first.Provider.ID, Strategy: plan.Strategy,
+		Vendor: provider.ModelVendor(first.UpstreamModel), State: s.modelHealth.planState(plan),
+	}
+	if first.UpstreamModel != id {
+		row.UpstreamModel = first.UpstreamModel
+	}
+	details := s.Registry.Catalog().ModelDetails(first.Provider, first.UpstreamModel)
+	row.InputModalities = details.InputModalities
+	if details.ReleasedOn != nil {
+		row.ReleasedOn = details.ReleasedOn.Date
+	}
+	if meta, ok := s.lookupMeta(first.Provider.ID, first.UpstreamModel); ok {
+		row.Context, row.MaxOutput, row.Reasoning = meta.Context, meta.MaxOutput, meta.Reasoning
+		if len(row.InputModalities) == 0 {
+			row.InputModalities = meta.Inputs
+		}
+		if meta.HasPrice {
+			row.Price = &catalogPrice{Input: meta.Input, Output: meta.Output}
+		}
+	}
+	return row
 }
 
 // HandleTextChatModelsList lists the exact published IDs accepted by the text-chat policy.
@@ -159,6 +199,7 @@ func (s *Server) HandleTextChatModelsList(w http.ResponseWriter, r *http.Request
 		writeJSON(w, ge.HTTPStatus, map[string]any{"error": map[string]string{"type": ge.Type, "code": ge.Code, "message": ge.Message}})
 		return
 	}
+	keyCaller := caller
 	caller = textChatCaller(caller)
 	response["policy"] = "text-chat"
 	response["scope"] = "all"
@@ -176,10 +217,9 @@ func (s *Server) HandleTextChatModelsList(w http.ResponseWriter, r *http.Request
 			}
 			return
 		}
-		data = append(data, chatDirectoryModel{
-			ID: id, DisplayName: db.InferDisplayName(id),
-			Provider: plan.Candidates[0].Provider.ID, Strategy: plan.Strategy,
-		})
+		row := s.chatDirectoryRow(id, plan)
+		row.FirstPartyAPI = row.Provider == "openai" && s.acceptsFirstPartyChat(ctx, id, keyCaller)
+		data = append(data, row)
 	}
 	if selected != "" {
 		add(selected)
