@@ -32,7 +32,8 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     if (!res.ok) throw Error(res.data.error || "HTTP " + res.status);
     return res.data;
   }
-  let groups = [], detail, draft, etag, notice, preview, generation = 0, queryID = 0, timer, saving = false;
+  let groups = [], names = [], detail, draft, etag, notice, preview, generation = 0, saving = false;
+  const opened = new Set();
   const dirty = () => detail && JSON.stringify(detail.config) !== JSON.stringify(draft);
   const canLeave = () => !saving && (!dirty() || confirm(tr("放弃未保存的修改？","Discard unsaved changes?")));
   function open(name) {
@@ -42,26 +43,30 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     route.selected = name;
     setView("routing");
   }
-  function rail(results) {
+  function item(x) {
+    const others = x.providers.length - 1;
+    return el("button", {type:"button",class:"rn-item"+(x.name === route.selected && !route.creating ? " current":""),onClick:() => open(x.name)},
+      el("i", {class:x.problem ? "warn":""}), el("span",{class:"rail-item-name",title:x.name,text:x.name}),
+      el("span",{class:"sub",title:x.providers.join(", "),text:(x.preferred?.provider || "—")+(others > 0 ? " +"+others:"")}));
+  }
+  function rail() {
     const q = search.value.trim().toLowerCase();
-    const visible = results ? [[tr("搜索结果","Results"), results]] :
-      groups.map(([title, rows]) => [title, rows.filter(x => x.name.toLowerCase().includes(q))]);
-    document.querySelector("#routesRailCount").textContent = new Set(visible.flatMap(([,rows]) => rows.map(x => x.name))).size;
-    document.querySelector("#routesRailList").replaceChildren(...visible.map(([title, rows]) =>
-      el("div", null, el("div", {class:"rail-group",text:title+" · "+rows.length}),
-        rows.map(x => el("button", {type:"button",class:"rn-item"+(x.name === route.selected && !route.creating ? " current":""),onClick:() => open(x.name)},
-          el("i", {class:x.problem ? "warn":""}), el("span",{class:"rail-item-name",title:x.name,text:x.name}), small(x.preferred?.provider || "—"))))));
+    const section = (title, rows) => el("div", null, el("div", {class:"rail-group",text:title+" · "+rows.length}), rows.map(item));
+    // Folded sections stay as the reader left them when the list is drawn again.
+    const fold = (id, cls, summary, children) => el("details",{class:cls,open:opened.has(id),
+      onToggle:e => opened[e.currentTarget.open ? "add":"delete"](id)},summary,children);
+    const found = q ? names.filter(x => [x.name,...x.providers].some(value => value.toLowerCase().includes(q))) : names;
+    document.querySelector("#routesRailCount").textContent = found.length;
+    // A name served by several backends is listed under each of them.
+    const backends = [...new Set(names.flatMap(x => x.providers))].sort();
+    document.querySelector("#routesRailList").replaceChildren(...(q ? [section(tr("搜索结果","Results"),found)] : [
+      fold("",null,el("summary",{class:"rail-group",text:tr("全部模型 · 按后端","All models by backend")+" · "+names.length}),backends.map(id => {
+        const rows = names.filter(x => x.providers.includes(id));
+        return fold(id,"rn-backend",el("summary",null,el("b",{text:id}),small(String(rows.length))),rows.map(item));
+      })),
+      ...groups.map(([title, rows]) => section(title,rows))]));
   }
-  function filter() {
-    const q = search.value.trim(), id = ++queryID;
-    clearTimeout(timer);
-    if (Array.from(q).length < 2) return rail();
-    timer = setTimeout(safe(async () => {
-      const data = await read(root+"names?view=all&q="+encodeURIComponent(q));
-      if (queryID === id) rail(data.names);
-    }), 160);
-  }
-  search.oninput = filter;
+  search.oninput = rail;
   function catalog(rows) {
     const foot = document.querySelector("#routesRailFoot");
     const ready = rows.filter(x => x.enabled && ["fresh","stale"].includes(x.state));
@@ -82,15 +87,16 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       pane.replaceChildren(small(tr("加载中…","Loading…")));
     }
     document.querySelector("#newAliasBtn").textContent = tr("+ 新建名字","+ New name");
-    search.placeholder = tr("搜索全部名字…","Search all names…");
+    search.placeholder = tr("搜索模型名或后端…","Search names or backends…");
     const titles = [tr("我的别名","My aliases"),tr("已调整","Adjusted"),tr("多后端","Multiple backends"),tr("有问题","Problems")];
-    const data = await Promise.all(["aliases","auto","multi","problems"].map(view => read(root+"names?view="+view)).concat(read(root+"catalog")));
+    const data = await Promise.all(["aliases","auto","multi","problems","all"].map(view => read(root+"names?view="+view)).concat(read(root+"catalog")));
     if (id !== generation) return;
     groups = titles.map((title,i) => [title,data[i].names]);
-    catalog(data[4].providers);
-    if (route.creating) { filter(); return; }
+    names = data[4].names;
+    catalog(data[5].providers);
+    if (route.creating) return rail();
     route.selected ||= groups.find(([,rows]) => rows.length)?.[1][0].name || "";
-    filter();
+    rail();
     if (!route.selected) return pane.replaceChildren(small(tr("搜索模型或新建名字","Search or create a name")));
     if (detail?.entry.name === route.selected && dirty()) return draw();
     const res = await apiJSON(path(route.selected));

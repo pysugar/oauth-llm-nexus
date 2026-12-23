@@ -1588,6 +1588,10 @@ input:focus, select:focus {
 .rn-item i { flex:none; width:7px; height:7px; background:var(--green); border-radius:50%; }
 .rn-item i.warn { background:var(--amber); }
 .rn-item .rail-item-name { flex:1; }
+.rn-backend { border-bottom:1px solid var(--line-2); }
+.rn-backend summary { padding:9px 14px; cursor:pointer; }
+.rn-backend summary > * { margin-left:6px; }
+.route-rail summary.rail-group { cursor:pointer; }
 #routesRailFoot:not([hidden]) { display:block; overflow:auto; max-height:36vh; }
 #routesRailFoot details[open] ~ .rn-catalog { display:none; }
 .rn-catalog { display:grid; gap:4px; padding:9px 0; border-top:1px solid var(--line); }
@@ -1607,7 +1611,7 @@ input:focus, select:focus {
 .rn-notice { background:var(--green-soft); color:var(--green); padding:12px; border-radius:9px; font-weight:600; }
 .rn-notice.warn { background:var(--amber-soft); color:var(--amber); }
 .rn-scroll { overflow:auto; }
-.rn-table { width:100%; text-align:left; font-size:12px; border-collapse:collapse; }
+.rn-table { width:100%; text-align:left; font-size:12px; border-collapse:collapse; overflow-wrap:normal; word-break:keep-all; }
 .rn-table th, .rn-table td { padding:10px 6px; border-bottom:1px solid var(--line-2); }
 .rn-table th { color:var(--muted); background:var(--card-2); }
 .rn-table td:nth-child(3) { min-width:90px; max-width:245px; overflow-wrap:anywhere; white-space:normal; }

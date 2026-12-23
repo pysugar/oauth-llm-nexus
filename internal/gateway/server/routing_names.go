@@ -111,15 +111,12 @@ type nameSummary struct {
 	Targets   int             `json:"targets"`
 	Preferred *routing.Target `json:"preferred"`
 	Problem   string          `json:"problem"`
+	Providers []string        `json:"providers"`
 }
 
 func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	view, q := query.Get("view"), strings.ToLower(strings.TrimSpace(query.Get("q")))
-	if view == "all" && len([]rune(q)) < 2 {
-		routingError(w, 400, "search requires at least two characters")
-		return
-	}
 	if !slices.Contains([]string{"", "all", "aliases", "auto", "multi", "problems"}, view) {
 		routingError(w, 400, "invalid view")
 		return
@@ -127,10 +124,17 @@ func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 	table := s.Compiler.Latest()
 	out := []nameSummary{}
 	for _, name := range table.AllNames() {
-		if !strings.Contains(strings.ToLower(name), q) {
+		e, _ := table.Lookup(name)
+		providers := []string{}
+		for _, target := range e.Targets {
+			if !slices.Contains(providers, target.Provider) {
+				providers = append(providers, target.Provider)
+			}
+		}
+		matches := func(value string) bool { return strings.Contains(strings.ToLower(value), q) }
+		if !matches(name) && !slices.ContainsFunc(providers, matches) {
 			continue
 		}
-		e, _ := table.Lookup(name)
 		switch view {
 		case "":
 			if e.Origin == routing.Discovered {
@@ -153,14 +157,11 @@ func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 		if view == "problems" && problem == "" {
 			continue
 		}
-		summary := nameSummary{name, e.Mode, e.Explicit, e.Strategy, e.Origin, len(e.Targets), nil, problem}
+		summary := nameSummary{name, e.Mode, e.Explicit, e.Strategy, e.Origin, len(e.Targets), nil, problem, providers}
 		if len(e.Targets) > 0 {
 			summary.Preferred = &e.Targets[0]
 		}
 		out = append(out, summary)
-		if view == "all" && len(out) == 50 {
-			break
-		}
 	}
 	writeJSON(w, 200, map[string]any{"names": out})
 }

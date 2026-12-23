@@ -304,7 +304,7 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /api/gateway/providers` | Internal | List gateway backends, per-key statuses, cooldowns, live stats, and models |
 | `PATCH /api/gateway/providers/{id}` | Internal | Update runtime flags (`enabled`, `free_only`, `include_non_chat`, `prefer`, `key_strategy`), add/remove keys |
 | `POST /api/gateway/providers/{id}/refresh` | Internal | Refresh cached upstream model catalog for a backend |
-| `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. Use `view=all&q=…` to search all names (2+ characters, 50 results max). |
+| `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. `view=all` returns every name; `q` matches a name or its provider. |
 | `GET/PUT/DELETE /api/gateway/routing/names/{name}` | Internal | Read, replace or delete a routing document. Use the GET ETag (also returned on 404) as If-Match for writes. |
 | `POST /api/gateway/routing/preview` | Internal | Preview candidate order and decision trace with optional client key policy, without spending probes. |
 | `GET /api/gateway/routing/catalog` | Internal | Inspect catalog freshness, refresh failures and retry times. |

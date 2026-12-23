@@ -148,15 +148,20 @@ func TestRoutingSimilarAndAllSearch(t *testing.T) {
 	b := &provider.Provider{ID: "two", Enabled: false, StaticModels: []string{"x"}}
 	s := New(provider.NewRegistryWithProviders(nil, a, b), g, nil)
 	h := nameRouter(s)
-	for _, q := range []string{"", "x", "%20x"} {
-		nameCall(t, h, "GET", "?view=all&q="+q, "", "", 400)
+	// The full list is never cut short, and a search matches the name or its provider.
+	for q, want := range map[string]int{"": 63, "DEMO": 60, "x": 3, "ONE": 63, "two": 1} {
+		w := nameCall(t, h, "GET", "?view=all&q="+q, "", "", 200)
+		var list struct{ Names []nameSummary }
+		if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Names) != want {
+			t.Fatal(q, len(list.Names), w.Body.String())
+		}
+		for _, row := range list.Names {
+			if want := map[bool]string{true: "one,two", false: "one"}[row.Name == "x"]; strings.Join(row.Providers, ",") != want {
+				t.Fatal(row.Name, row.Providers)
+			}
+		}
 	}
-	w := nameCall(t, h, "GET", "?view=all&q=DEMO", "", "", 200)
-	var list struct{ Names []nameSummary }
-	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Names) != 50 {
-		t.Fatal(w.Body.String())
-	}
-	w = nameCall(t, h, "GET", "/x", "", "", 200)
+	w := nameCall(t, h, "GET", "/x", "", "", 200)
 	var doc struct {
 		Similar []struct{ Provider, Upstream string }
 	}
