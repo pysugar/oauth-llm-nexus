@@ -6,11 +6,11 @@
 
 ## 通用 SOP
 
-1. 为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量按密钥名统计，调用日志可按密钥名查找。
+1. 为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。「请求与用量」可按密钥名筛选。
 2. 按客户端使用的协议选入口：OpenAI Chat / Responses 用 `http://<nexus-host>:8086/v1`，Anthropic Messages 用 `http://<nexus-host>:8086/anthropic`，Gemini 用 `http://<nexus-host>:8086`（客户端自己拼 `/v1beta/...`）。跨协议使用工具、推理或联网搜索前，请验证所选模型和客户端。
 3. 模型名从 `GET http://<nexus-host>:8086/v1/models` 取，或用「路由」里的公开别名（如 `pkm-chat`），不要在客户端里写死上游模型名；换后端只改路由。
 4. 把 Nexus 作为一个新增提供方加进客户端，保留原有提供方；回退只需切回，不必改回配置。
-5. 先用下方 curl 验证密钥与模型，再在客户端里发一句话，到「调用日志」确认出现该请求、实际后端与上游模型。
+5. 先用下方 curl 验证密钥与模型，再在客户端里发一句话，到「请求与用量」确认出现该请求、实际后端与上游模型。
 6. pn51 走局域网明文 HTTP，密钥会以明文传输：只在可信局域网或 Tailscale 内使用；云端产品（如 Cursor）需要公网 HTTPS 才能访问，不要为此直接暴露端口。
 
 ## 入口速查
@@ -32,7 +32,7 @@
 
 1. 签发名为 claude-code 的密钥。
 2. 把下面的 env 合并进 settings.json；所有模型变量都指向 Nexus 的模型，子代理与后台的小模型调用才不会落到别处。
-3. 重启 Claude Code，运行验证命令，在「调用日志」看到 POST /anthropic/v1/messages。
+3. 重启 Claude Code，运行验证命令，在「请求与用量」看到 POST /anthropic/v1/messages。
 
 **settings.json**
 
@@ -68,7 +68,7 @@ claude -p "回复 OK"
 
 1. 签发名为 codex 的密钥，并在 shell 配置里 export NEXUS_API_KEY。
 2. 在 config.toml 加 [model_providers.nexus] 表并设 model_provider = "nexus"；表与这一行要一起写、一起删，否则 Codex 无法加载配置。
-3. 运行验证命令，在「调用日志」看到 POST /v1/responses。
+3. 运行验证命令，在「请求与用量」看到 POST /v1/responses。
 
 **~/.zshrc**
 
@@ -107,7 +107,7 @@ codex exec "回复 OK"
 
 1. 签发名为 gemini-cli 的密钥。
 2. 写入 .env，把认证方式设为 Gemini API Key，模型设为 Nexus 的模型。
-3. 运行验证命令，在「调用日志」看到 :streamGenerateContent。
+3. 运行验证命令，在「请求与用量」看到 :streamGenerateContent。
 
 **~/.gemini/.env**
 
@@ -188,7 +188,7 @@ opencode run -m nexus/pkm-chat "回复 OK"
 
 1. 为 Hermes 签发命名密钥。每个独立运行的 profile 可用自己的密钥。
 2. 将所需条目合并到 providers，设置 .env，再运行 hermes model 选择 Nexus Chat 或 Nexus Responses。
-3. 发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+3. 发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。
 
 **.env**
 
@@ -235,7 +235,7 @@ hermes chat -q "回复 OK" --oneshot
 
 1. 为 OpenClaw 签发命名密钥，将其写入 OpenClaw Gateway 可读取的 .env。
 2. 将所需条目合并到 models.providers。Chat 用 nexus，Responses 用 nexus-responses。
-3. 用 models set 选择默认模型，再发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+3. 用 models set 选择默认模型，再发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。
 
 **.env**
 
@@ -295,7 +295,7 @@ openclaw agent --agent main --message "回复 OK"
 
 1. 为 Pi 签发命名密钥，在启动 Pi 的 shell 导出 NEXUS_API_KEY。
 2. 将所需条目合并到 providers。在 /model 中选择 Chat 的 nexus 或 Responses 的 nexus-responses。
-3. 发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。
+3. 发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。
 
 **shell**
 
@@ -352,7 +352,7 @@ pi --model 'nexus/pkm-chat' --print "回复 OK"
 
 1. 签发名为 cline（或 roo-code）的密钥。
 2. API Provider 选 OpenAI Compatible，填 Base URL、API Key 与 Model ID。
-3. 在扩展里发一句话，确认「调用日志」出现请求。
+3. 在扩展里发一句话，确认「请求与用量」出现请求。
 
 **Settings**
 

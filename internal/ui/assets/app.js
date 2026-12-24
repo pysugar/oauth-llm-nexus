@@ -7,22 +7,10 @@
       nav_providers: "后端与模型",
       nav_catalog: "模型目录",
       nav_routing: "路由",
+      nav_requests: "请求与用量",
       nav_tester: "模型测试台",
       nav_connect: "客户端接入",
-      nav_logs: "调用日志",
       guide_model: "示例模型",
-      nav_usage: "用量与成本",
-      usage_title: "用量与成本",
-      usage_sub: "持久化账本：每次调用的 token、缓存与按 models.dev / 自定义价格计算的成本（美元）",
-      usage_requests: "请求",
-      usage_errors: "错误",
-      usage_input: "输入",
-      usage_output: "输出",
-      usage_cache: "缓存读/写",
-      usage_cost: "成本",
-      usage_latency: "平均延迟",
-      usage_empty: "所选时间段内没有记录",
-      usage_unpriced: "未定价",
       sync: "同步状态",
       clear_all_cd: "恢复冷却中的后端（{n}）",
       clear_cd_hint: "出错的后端和密钥会被暂时跳过（冷却）。点此让它们立即重新参与路由；密钥过期、余额不足等问题需先修复，否则下次调用会再次冷却。",
@@ -94,38 +82,6 @@
       mode_tools: "工具调用",
       idle_proto_hint: "等待运行测试。",
       wire_inspect: "查看报文详情（Request / Response）",
-      activity_title: "网关调用日志",
-      activity_sub: "记录每次调用的路由、状态与请求报文，重启后保留。关闭后不再写入新记录，已有记录不受影响。",
-      logs_search: "搜索调用方、IP、模型或后端",
-      logs_search_submit: "搜索",
-      logs_source_unknown: "来源未知",
-      logs_peer_ip: "连接来源 IP",
-      logs_upstream: "上游请求",
-      logs_connection_reused: "复用连接",
-      logs_connection_new: "新建连接",
-      logs_connection_ms: "连接获取",
-      logs_first_byte: "请求写完到首字节",
-      logs_body_ms: "首字节到读完响应体",
-      logs_body_partial_ms: "首字节到停止读取",
-      logs_upstream_total: "上游总耗时",
-      logs_routing: "路由 {us} µs · 目录等待 {ms} ms",
-      logs_cancel_stage: "取消于 {stage}",
-      logs_stage_before_upstream: "发起上游请求前",
-      logs_stage_connection: "获取连接",
-      logs_stage_dns: "DNS 解析",
-      logs_stage_tcp_connect: "TCP 建连",
-      logs_stage_tls_handshake: "TLS 握手",
-      logs_stage_request_write: "发送请求",
-      logs_stage_response_first_byte: "等待首字节",
-      logs_stage_response_headers: "读取响应头",
-      logs_stage_response_body: "读取响应体",
-      logs_stage_after_upstream: "读完上游响应后",
-      enable_logging: "开启请求记录",
-      disable_logging: "关闭请求记录",
-      logging_off_hint: "请求记录已关闭：新的调用不会写入，下面是关闭前的记录。",
-      no_logs: "暂无调用记录。",
-      logs_more: "加载更多（已显示 {n} / {total}）",
-      logs_retention: "只保留最近 {n} 天，更早的记录会自动删除。",
       copied: "已复制到剪贴板",
       switched: "已设为首选：{model} → {provider}",
       added_route: "已添加候选：{model} → {provider}",
@@ -161,6 +117,8 @@
       key_models_none: "当前没有匹配的模型，这把密钥的请求都会被拒绝。",
       key_providers: "允许的后端（不选 = 全部）",
       key_full_chat_catalog: "允许完整聊天目录",
+      key_probe: "只用来探活",
+      key_probe_hint: "「请求与用量」默认不显示这把密钥的请求，之前的也一起隐藏；勾选「包含探活」可以看到。",
       key_full_chat_hint: "文本对话接口可使用全部已发布的聊天路由。其他接口继续按原有白名单授权。",
       btn_create_key: "签发密钥",
       key_issued: "密钥「{name}」的明文只显示这一次，请立即保存。下方接入配置已填入该密钥，刷新页面后改为占位符。",
@@ -174,7 +132,7 @@
       key_admin_tag: "旧版",
       key_admin_title: "旧版（Legacy）密钥",
       key_admin_warn: "这把推理密钥可调用所有模型和后端。为每个客户端签发一把命名密钥，再撤销此密钥。",
-      key_admin_in_use: "过去 7 天有 {n} 次调用使用旧版密钥。可到「调用日志」搜索 legacy，查看新记录的连接 IP 和 User-Agent。",
+      key_admin_in_use: "过去 7 天有 {n} 次调用使用旧版密钥。点「看请求」查看这些调用的来源 IP 和 User-Agent。",
       key_legacy_issued: "旧版密钥已轮换。旧密钥已失效，请复制新密钥。",
       confirm_delete_legacy: "删除旧版密钥？使用它的客户端会立即失效。如果没有可用的命名密钥，推理接口会拒绝所有请求。",
       key_disabled: "已停用",
@@ -234,22 +192,10 @@
       nav_providers: "Providers",
       nav_catalog: "Model catalog",
       nav_routing: "Routing",
+      nav_requests: "Requests & Usage",
       nav_tester: "Model Test Bench",
       nav_connect: "Connect",
-      nav_logs: "Logs",
       guide_model: "Example model",
-      nav_usage: "Usage & Cost",
-      usage_title: "Usage & Cost",
-      usage_sub: "Persisted ledger: tokens, cache and cost per call, priced from models.dev or your overrides (USD)",
-      usage_requests: "Requests",
-      usage_errors: "Errors",
-      usage_input: "Input",
-      usage_output: "Output",
-      usage_cache: "Cache R/W",
-      usage_cost: "Cost",
-      usage_latency: "Avg latency",
-      usage_empty: "No records in this range",
-      usage_unpriced: "unpriced",
       sync: "Sync",
       clear_all_cd: "End cooldowns ({n})",
       clear_cd_hint: "Backends and keys that fail are skipped for a while (cooldown). This puts them back into routing now; fix expired keys or exhausted credit first, or the next call cools them down again.",
@@ -321,38 +267,6 @@
       mode_tools: "Tool Call",
       idle_proto_hint: "Ready to test.",
       wire_inspect: "Inspect Wire (Request / Response)",
-      activity_title: "Gateway Call Log",
-      activity_sub: "Each call with its route, status and payloads, kept across restarts. Turning logging off stops new records; existing ones stay.",
-      logs_search: "Search caller, IP, model, or backend",
-      logs_search_submit: "Search",
-      logs_source_unknown: "Unknown caller",
-      logs_peer_ip: "Connection IP",
-      logs_upstream: "Upstream attempts",
-      logs_connection_reused: "Reused connection",
-      logs_connection_new: "New connection",
-      logs_connection_ms: "Connection acquisition",
-      logs_first_byte: "Request sent to first byte",
-      logs_body_ms: "First byte to body read",
-      logs_body_partial_ms: "First byte to read stop",
-      logs_upstream_total: "Upstream total",
-      logs_routing: "Routing {us} µs · Catalog wait {ms} ms",
-      logs_cancel_stage: "Canceled during {stage}",
-      logs_stage_before_upstream: "upstream setup",
-      logs_stage_connection: "connection acquisition",
-      logs_stage_dns: "DNS lookup",
-      logs_stage_tcp_connect: "TCP connect",
-      logs_stage_tls_handshake: "TLS handshake",
-      logs_stage_request_write: "request write",
-      logs_stage_response_first_byte: "first-byte wait",
-      logs_stage_response_headers: "response headers",
-      logs_stage_response_body: "response body read",
-      logs_stage_after_upstream: "gateway processing after the upstream response",
-      enable_logging: "Enable Logging",
-      disable_logging: "Disable Logging",
-      logging_off_hint: "Request logging is off: new calls are not recorded. The records below are from before.",
-      no_logs: "No requests logged yet.",
-      logs_more: "Load more ({n} of {total} shown)",
-      logs_retention: " Only the last {n} days are kept; older records are deleted automatically.",
       copied: "Copied to clipboard",
       switched: "Now first: {model} → {provider}",
       added_route: "Candidate added: {model} → {provider}",
@@ -388,6 +302,8 @@
       key_models_none: "Nothing matches right now, so every request with this key is refused.",
       key_providers: "Allowed backends (none = all)",
       key_full_chat_catalog: "Allow full chat catalog",
+      key_probe: "Only sends health checks",
+      key_probe_hint: "Requests & Usage leaves this key's requests out, earlier ones too, unless you include health checks.",
       key_full_chat_hint: "The text-chat API can use all published chat routes. Other APIs continue to use the key's allowlists.",
       btn_create_key: "Issue key",
       key_issued: "The plaintext of key \"{name}\" is shown only once; store it now. The setup below has it filled in until the page reloads.",
@@ -401,7 +317,7 @@
       key_admin_tag: "legacy",
       key_admin_title: "Legacy key",
       key_admin_warn: "This inference key can call every model and backend. Issue named keys to clients before revoking it.",
-      key_admin_in_use: "{n} calls used the legacy key in the last 7 days. Search for legacy in Logs to see connection IPs and user agents on new records.",
+      key_admin_in_use: "{n} calls used the legacy key in the last 7 days. Open Requests to see where they came from.",
       key_legacy_issued: "Legacy key rotated. The previous key has expired. Copy the new key.",
       confirm_delete_legacy: "Delete the legacy key? Clients using it stop working immediately. Without a usable named key, inference rejects all requests.",
       key_disabled: "Disabled",
@@ -507,15 +423,7 @@
       flavor: "openai-chat",
       lang: "shell",
       apiKey: "", // the legacy key, used by the tester's curl
-      masked: false,
-      loggingEnabled: false,
-      logs: [],
-      logsPage: 0,
-      logsTotal: 0,
-      logsQuery: "",
-      logsRevision: 0,
-      logRetentionDays: 0,
-      expandedLogs: {}
+      masked: false
     },
     keys: {
       list: [],
@@ -539,6 +447,9 @@
     el, apiJSON, chinese: () => state.lang === "zh", togglePill: renderTogglePill
   });
   const routingView = window.createRoutingView({el, apiJSON, state, t, showToast, setView, syncAll, jumpToTester});
+  const requestsView = window.createRequestsView({
+    el, apiJSON, state, t, showToast, setView, viewHash, copyText, prettyJSON, formatUSD, formatCompactNum, jumpToTester
+  });
   const modelCatalog = window.createModelCatalog({
     el, apiJSON, kindLabel, modelDate, chinese: () => state.lang === "zh",
     openTester: (model, provider) => jumpToTester(model, provider, false, true),
@@ -772,9 +683,8 @@
       catalog: t("nav_catalog"),
       routing: t("nav_routing"),
       tester: t("nav_tester"),
-      usage: t("nav_usage"),
-      connect: t("nav_connect"),
-      logs: t("nav_logs")
+      requests: t("nav_requests"),
+      connect: t("nav_connect")
     };
     document.querySelectorAll("#mainNav [data-view]").forEach((btn) => {
       btn.textContent = navMap[btn.dataset.view] || btn.dataset.view;
@@ -799,18 +709,12 @@
       btn.textContent = modeLabels[btn.dataset.tmode] || btn.dataset.tmode;
     });
 
-    $("#usageTitle").textContent = t("usage_title");
-    $("#usageSub").textContent = t("usage_sub");
-    $("#activityTitle").textContent = t("activity_title");
-    $("#activitySub").textContent = activitySubText();
-    $("#logsSearchInput").placeholder = t("logs_search");
-    $("#logsSearchInput").setAttribute("aria-label", t("logs_search"));
-    $("#logsSearchSubmit").textContent = t("logs_search_submit");
     $("#keysRailTitle").textContent = t("keys_title");
     $("#newKeyBtn").textContent = t("btn_new_access");
   }
 
   function viewHash() {
+    if (state.view === "requests") return "#requests" + (requestsView.query() ? "?" + requestsView.query() : "");
     let sel = "";
     if (state.view === "routing" && !state.routing.creating) sel = state.routing.selected;
     if (state.view === "connect" && !state.keys.creating) sel = state.keys.selected;
@@ -819,6 +723,12 @@
   }
 
   function setView(viewName, syncHash = true) {
+    const entered = syncHash || state.view !== "requests";
+    const mark = viewName.indexOf("?");
+    const query = mark > 0 ? viewName.slice(mark + 1) : "";
+    if (mark > 0) viewName = viewName.slice(0, mark);
+    // The nav tab comes back to the filters as they were; an address says exactly what to show.
+    if (viewName === "requests" && (query || !syncHash)) requestsView.open(query);
     const slash = viewName.indexOf("/");
     if (slash > 0) {
       let arg = "";
@@ -836,7 +746,7 @@
         state.keys.guideModel = "";
       }
     }
-    const allowed = ["providers", "routing", "tester", "usage", "connect", "logs", "catalog"];
+    const allowed = ["providers", "routing", "tester", "requests", "connect", "catalog"];
     if (!allowed.includes(viewName)) viewName = "providers";
     state.view = viewName;
     if (syncHash && window.location.hash !== viewHash()) {
@@ -854,12 +764,7 @@
     if (viewName === "connect") {
       loadConnectData();
     }
-    if (viewName === "logs") {
-      loadLogsData();
-    }
-    if (viewName === "usage") {
-      loadUsage();
-    }
+    if (viewName === "requests") entered ? requestsView.reload() : requestsView.render();
   }
 
   function renderCatalogTabs() {
@@ -880,47 +785,6 @@
     if (n === 0) return "$0";
     if (n < 0.01) return "$" + Number(n.toPrecision(2)).toString();
     return "$" + n.toFixed(2);
-  }
-
-  async function loadUsage() {
-    const range = $("#usageRange").value || "24h";
-    const group = $("#usageGroup").value || "provider";
-    const res = await apiJSON("/api/gateway/usage?from=" + encodeURIComponent(range) + "&group_by=" + encodeURIComponent(group));
-    if (!res.ok || !res.data) {
-      showToast((res.data && res.data.error) || "Usage load failed");
-      return;
-    }
-    renderUsage(res.data.summary || {});
-  }
-
-  function renderUsage(sum) {
-    const total = sum.total || {};
-    const tile = (label, value) => el("div", { class: "usage-tile" }, el("span", { class: "sub" }, label), el("strong", {}, value));
-    $("#usageTotals").replaceChildren(
-      tile(t("usage_requests"), formatCompactNum(total.requests)),
-      tile(t("usage_errors"), formatCompactNum(total.errors)),
-      tile(t("usage_input"), formatCompactNum(total.input_tokens)),
-      tile(t("usage_output"), formatCompactNum(total.output_tokens)),
-      tile(t("usage_cache"), formatCompactNum(total.cache_read_tokens) + " / " + formatCompactNum(total.cache_write_tokens)),
-      tile(t("usage_cost"), formatUSD(total.cost_usd))
-    );
-    const rows = sum.rows || [];
-    const head = el("tr", {}, ...["", t("usage_requests"), t("usage_errors"), t("usage_input"), t("usage_output"), t("usage_cache"), t("usage_latency"), t("usage_cost")].map((h) => el("th", {}, h)));
-    if (rows.length === 0) {
-      $("#usageTable").replaceChildren(el("thead", {}, head), el("tbody", {}, el("tr", {}, el("td", { colspan: "8", class: "sub" }, t("usage_empty")))));
-      return;
-    }
-    const body = rows.map((r) => el("tr", {},
-      el("td", { class: "mono" }, r.key || "—"),
-      el("td", {}, formatCompactNum(r.requests)),
-      el("td", {}, formatCompactNum(r.errors)),
-      el("td", {}, formatCompactNum(r.input_tokens)),
-      el("td", {}, formatCompactNum(r.output_tokens)),
-      el("td", {}, formatCompactNum(r.cache_read_tokens) + " / " + formatCompactNum(r.cache_write_tokens)),
-      el("td", {}, (r.avg_latency_ms || 0) + " ms"),
-      el("td", {}, formatUSD(r.cost_usd) + (r.unpriced_requests ? " (" + r.unpriced_requests + " " + t("usage_unpriced") + ")" : ""))
-    ));
-    $("#usageTable").replaceChildren(el("thead", {}, head), el("tbody", {}, ...body));
   }
 
   // Data loading
@@ -1073,6 +937,7 @@
     routingView.render();
     renderTesterResults();
     if (state.view === "connect") renderConnectView();
+    if (state.view === "requests") requestsView.redraw();
   }
 
   // View 1: Providers & Model Catalog
@@ -1281,7 +1146,7 @@
       }
     });
 
-    const headerActions = [refreshBtn];
+    const headerActions = [requestsView.link("provider", p.id), refreshBtn];
     if (cd || hasCoolingKey(p)) {
       headerActions.push(el("button", {
         type: "button",
@@ -1971,138 +1836,7 @@
     await Promise.all(ids.map(runProtocolProbe));
   }
 
-  // The Logs view: request log switch and the saved gateway calls, newest first, a page at a time.
-  const LOGS_PAGE_SIZE = 50;
-  async function loadLogsData(more) {
-    const page = more ? state.connect.logsPage + 1 : 1;
-    const revision = ++state.connect.logsRevision;
-    const params = new URLSearchParams({ page, size: LOGS_PAGE_SIZE, q: state.connect.logsQuery });
-    const [statusRes, logsRes] = await Promise.all([
-      apiJSON("/api/request-logs/status"),
-      apiJSON("/api/request-logs/history?" + params)
-    ]);
-    if (revision !== state.connect.logsRevision) return;
-    if (statusRes.ok) {
-      state.connect.loggingEnabled = !!statusRes.data.enabled;
-      state.connect.logRetentionDays = Number(statusRes.data.retention_days || 0);
-    }
-    if (logsRes.ok) {
-      const rows = logsRes.data.logs || [];
-      state.connect.logs = more ? state.connect.logs.concat(rows) : rows;
-      state.connect.logsPage = page;
-      state.connect.logsTotal = Number(logsRes.data.total || 0);
-    }
-    renderActivityLogs();
-  }
-
-  function activitySubText() {
-    const days = state.connect.logRetentionDays;
-    return t("activity_sub") + (days > 0 ? t("logs_retention", { n: days }) : "");
-  }
-
-  function renderUpstreamTimings(attempts) {
-    if (!attempts?.length) return null;
-    return el("div", { class: "call-timings" },
-      el("strong", { text: t("logs_upstream") }),
-      ...attempts.map((attempt) => {
-        const metrics = [
-          [t("logs_connection_ms"), attempt.connection_ms],
-          ["TCP", attempt.tcp_ms],
-          ["TLS", attempt.tls_ms],
-          [t("logs_first_byte"), attempt.first_byte_ms],
-          [t(attempt.body_fully_read ? "logs_body_ms" : "logs_body_partial_ms"), attempt.response_body_ms],
-          [t("logs_upstream_total"), attempt.total_ms]
-        ];
-        return el("div", { class: "call-timing" },
-          el("span", { class: "tag accent mono", text: attempt.provider + (attempt.status ? " · HTTP " + attempt.status : "") }),
-          typeof attempt.reused === "boolean" ? el("span", { class: "tag", text: t(attempt.reused ? "logs_connection_reused" : "logs_connection_new") }) : null,
-          ...metrics.filter(([, ms]) => Number.isFinite(ms)).map(([label, ms]) =>
-            el("span", { class: "muted-count", text: label + " " + ms + " ms" })
-          ),
-          attempt.cancel_stage ? el("span", { class: "tag err", text: t("logs_cancel_stage", { stage: t("logs_stage_" + attempt.cancel_stage) }) }) : null
-        );
-      })
-    );
-  }
-
-  function renderActivityLogs() {
-    const toggleBtn = $("#toggleLoggingBtn");
-    const box = $("#activityLogsList");
-    if (!box) return;
-    $("#activitySub").textContent = activitySubText();
-    if (toggleBtn) {
-      toggleBtn.textContent = state.connect.loggingEnabled ? t("disable_logging") : t("enable_logging");
-      toggleBtn.className = "btn " + (state.connect.loggingEnabled ? "danger" : "primary");
-    }
-
-    const children = [];
-    if (!state.connect.loggingEnabled) {
-      children.push(el("div", { class: "notice-banner warn", style: "margin-bottom:10px", text: t("logging_off_hint") }));
-    }
-
-    const logs = Array.isArray(state.connect.logs) ? state.connect.logs : [];
-    if (logs.length === 0) {
-      children.push(el("div", { class: "empty-state", text: t("no_logs") }));
-      box.replaceChildren(...children);
-      return;
-    }
-
-    logs.forEach((row) => {
-      const ok = row.status >= 200 && row.status < 300;
-      const expanded = !!state.connect.expandedLogs[row.id];
-      const when = row.timestamp ? new Date(row.timestamp) : null;
-      const ts = !when ? "-" : (when.toDateString() === new Date().toDateString() ? when.toLocaleTimeString() : when.toLocaleString());
-      const modelTxt = row.mapped_model && row.mapped_model !== row.model
-        ? row.model + " → " + row.mapped_model
-        : (row.model || "-");
-      const cancelStage = row.upstream_timings?.at(-1)?.cancel_stage;
-
-      children.push(el("div", { class: "call-row" },
-        el("div", {
-          class: "call-summary",
-          onClick: () => {
-            state.connect.expandedLogs[row.id] = !expanded;
-            renderActivityLogs();
-          }
-        },
-          el("div", { class: "call-left" },
-            el("span", { class: "muted-count", text: ts }),
-            el("span", { class: "tag mono " + (ok ? "ok" : "err"), text: String(row.status) }),
-            el("span", { class: "mono", text: row.method + " " + row.url }),
-            row.provider ? el("span", { class: "tag accent", text: row.provider }) : null,
-            el("span", { class: "mono", text: modelTxt }),
-            el("span", { class: "tag mono", text: row.caller_name || t("logs_source_unknown") }),
-            row.peer_ip ? el("span", { class: "muted-count mono", text: row.peer_ip, title: t("logs_peer_ip") }) : null,
-            cancelStage ? el("span", { class: "tag err", text: t("logs_cancel_stage", { stage: t("logs_stage_" + cancelStage) }) }) : null
-          ),
-          el("div", { class: "call-right" },
-            el("span", { class: "muted-count", text: (row.input_tokens || 0) + " / " + (row.output_tokens || 0) + " tok" }),
-            el("span", { class: "muted-count", text: String(row.duration || 0) + " ms" })
-          )
-        ),
-        expanded ? el("div", { class: "call-body" },
-          row.user_agent ? el("div", { class: "sub call-user-agent", text: "User-Agent: " + row.user_agent }) : null,
-          row.route_us != null ? el("div", { class: "sub", text: t("logs_routing", { us: row.route_us, ms: row.catalog_wait_ms ?? "—" }) }) : null,
-          renderUpstreamTimings(row.upstream_timings),
-          el("pre", { class: "code-block", text: "REQUEST:\n" + prettyJSON(row.request_body || "(not captured)") }),
-          el("pre", { class: "code-block", text: row.error ? ("ERROR:\n" + row.error) : ("RESPONSE:\n" + prettyJSON(row.response_body || "(not captured)")) })
-        ) : null
-      ));
-    });
-    if (logs.length < state.connect.logsTotal) {
-      children.push(el("div", { style: "display:flex;justify-content:center;margin-top:10px" },
-        el("button", {
-          type: "button",
-          class: "btn subtle",
-          text: t("logs_more", { n: logs.length, total: state.connect.logsTotal }),
-          onClick: () => loadLogsData(true)
-        })
-      ));
-    }
-    box.replaceChildren(...children);
-  }
-
-  // View 4: client keys and connect. The rail lists keys; the pane shows the selected key's usage,
+  // View 5: client keys and connect. The rail lists keys; the pane shows the selected key's usage,
   // permissions, spend limits and setup snippets filled in with that key.
   const KEY_STALE_DAYS = 30;
 
@@ -2252,7 +1986,8 @@
         name,
         allowed_providers: c.providers,
         allowed_models: withPendingModels(c),
-        full_chat_catalog: c.fullChatCatalog
+        full_chat_catalog: c.fullChatCatalog,
+        probe: c.probe
       });
       if (!r.ok) return;
       state.keys.secrets[name] = r.data.api_key;
@@ -2284,7 +2019,8 @@
     const ok = await patchClientKey(row, {
       allowed_providers: d.providers,
       allowed_models: withPendingModels(d),
-      full_chat_catalog: d.fullChatCatalog
+      full_chat_catalog: d.fullChatCatalog,
+      probe: d.probe
     });
     if (ok) {
       state.keys.draft = null;
@@ -2552,6 +2288,17 @@
           }
         }), " " + t("key_full_chat_catalog")),
         el("p", { class: "sub", text: t("key_full_chat_hint") })
+      ),
+      el("div", { class: "key-chat-catalog" },
+        el("label", {}, el("input", {
+          type: "checkbox",
+          checked: d.probe,
+          onChange: (ev) => {
+            d.probe = ev.target.checked;
+            rerender();
+          }
+        }), " " + t("key_probe")),
+        el("p", { class: "sub", text: t("key_probe_hint") })
       )
     ];
   }
@@ -2566,7 +2313,7 @@
 
   function renderNewKeyCard() {
     if (!state.keys.create) {
-      state.keys.create = { tool: "", name: "", nameTouched: false, providers: [], models: [], modelInput: "", fullChatCatalog: false };
+      state.keys.create = { tool: "", name: "", nameTouched: false, providers: [], models: [], modelInput: "", fullChatCatalog: false, probe: false };
     }
     const c = state.keys.create;
     const pickTool = (id) => {
@@ -2661,6 +2408,7 @@
         providers: (row.allowed_providers || []).slice(),
         models: (row.allowed_models || []).slice(),
         fullChatCatalog: !!row.full_chat_catalog,
+        probe: !!row.probe,
         modelInput: ""
       };
     }
@@ -2669,7 +2417,7 @@
 
   function draftDirty(row, d) {
     return !sameSet(d.providers, row.allowed_providers || []) || !sameSet(withPendingModels(d), row.allowed_models || []) ||
-      d.fullChatCatalog !== !!row.full_chat_catalog;
+      d.fullChatCatalog !== !!row.full_chat_catalog || d.probe !== !!row.probe;
   }
 
   function renderKeyPermissions(row) {
@@ -2903,6 +2651,7 @@
             el("span", { class: "mono muted-count", text: row.masked_key })
           ),
           el("div", { class: "top-actions" },
+            requestsView.link("caller", row.name),
             el("button", { type: "button", class: "btn sm", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) }),
             el("button", {
               type: "button",
@@ -2938,6 +2687,7 @@
       renderKeyUsageGrid(row),
       el("div", { class: "form-actions" },
         el("button", { type: "button", class: "btn sm primary", text: t("btn_new_access"), onClick: startNewKey }),
+        requestsView.link("caller", row.name),
         el("button", { type: "button", class: "btn sm", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) }),
         el("button", { type: "button", class: "btn sm danger", text: t("btn_delete"), onClick: () => deleteClientKey(row) }))
     )];
@@ -2980,12 +2730,10 @@
       const h = window.location.hash.replace("#", "").trim();
       if (h && "#" + h !== viewHash()) setView(h, false);
     });
-    $("#usageRange").addEventListener("change", loadUsage);
-    $("#usageGroup").addEventListener("change", loadUsage);
-    $("#usageRefreshBtn").addEventListener("click", loadUsage);
 
     $("#syncAllBtn").addEventListener("click", () => {
       if (state.view === "catalog") { modelCatalog.load(); chatCatalog.load(); }
+      if (state.view === "requests") requestsView.reload();
       syncAll();
     });
     $("#clearAllCooldownsBtn").addEventListener("click", () => clearCooldown(""));
@@ -3045,24 +2793,6 @@
 
     // Connect bindings
     $("#newKeyBtn").addEventListener("click", startNewKey);
-    $("#toggleLoggingBtn").addEventListener("click", async () => {
-      const next = !state.connect.loggingEnabled;
-      const r = await apiJSON("/api/request-logs/toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: next })
-      });
-      if (r.ok) {
-        state.connect.loggingEnabled = !!r.data.enabled;
-        loadLogsData();
-      }
-    });
-    $("#refreshLogsBtn").addEventListener("click", () => loadLogsData());
-    $("#logsSearchForm").addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      state.connect.logsQuery = $("#logsSearchInput").value.trim();
-      loadLogsData();
-    });
   }
 
   async function init() {

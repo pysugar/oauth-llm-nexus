@@ -6,7 +6,7 @@
   // o: this instance's origin, k: the client key, m: the example model.
   const SOP = [
     {
-      zh: "为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。用量按密钥名统计，调用日志可按密钥名查找。",
+      zh: "为每个客户端签发一把命名密钥（名称即客户端名，按需限定可用模型与后端）。「请求与用量」可按密钥名筛选。",
       en: "Issue one named key per client, limited to the models and backends it needs. Usage is counted by key name, and request logs can be searched by key name."
     },
     {
@@ -22,8 +22,8 @@
       en: "Add Nexus as one more provider in the client and keep its existing ones, so going back is a switch, not an edit."
     },
     {
-      zh: "先用下方 curl 验证密钥与模型，再在客户端里发一句话，到「调用日志」确认出现该请求、实际后端与上游模型。",
-      en: "Check the key and model with curl first, then send one message from the client and confirm the request, the backend and the upstream model in Logs."
+      zh: "先用下方 curl 验证密钥与模型，再在客户端里发一句话，到「请求与用量」确认出现该请求、实际后端与上游模型。",
+      en: "Check the key and model with curl first, then send one message from the client and confirm the request, the backend and the upstream model in Requests & Usage."
     },
     {
       zh: "pn51 走局域网明文 HTTP，密钥会以明文传输：只在可信局域网或 Tailscale 内使用；云端产品（如 Cursor）需要公网 HTTPS 才能访问，不要为此直接暴露端口。",
@@ -50,7 +50,7 @@
       steps: [
         { zh: "签发名为 claude-code 的密钥。", en: "Issue a key named claude-code." },
         { zh: "把下面的 env 合并进 settings.json；所有模型变量都指向 Nexus 的模型，子代理与后台的小模型调用才不会落到别处。", en: "Merge the env below into settings.json; point every model variable at a Nexus model so subagents and the small background model go there too." },
-        { zh: "重启 Claude Code，运行验证命令，在「调用日志」看到 POST /anthropic/v1/messages。", en: "Restart Claude Code, run the check, and see POST /anthropic/v1/messages in Logs." }
+        { zh: "重启 Claude Code，运行验证命令，在「请求与用量」看到 POST /anthropic/v1/messages。", en: "Restart Claude Code, run the check, and see POST /anthropic/v1/messages in Requests & Usage." }
       ],
       snippets: [
         { label: "settings.json", code: (o, k, m) => JSON.stringify({ env: {
@@ -72,7 +72,7 @@
       steps: [
         { zh: "签发名为 codex 的密钥，并在 shell 配置里 export NEXUS_API_KEY。", en: "Issue a key named codex and export NEXUS_API_KEY in your shell profile." },
         { zh: "在 config.toml 加 [model_providers.nexus] 表并设 model_provider = \"nexus\"；表与这一行要一起写、一起删，否则 Codex 无法加载配置。", en: "Add the [model_providers.nexus] table and model_provider = \"nexus\" together, and remove them together; one without the other stops Codex loading its config." },
-        { zh: "运行验证命令，在「调用日志」看到 POST /v1/responses。", en: "Run the check and see POST /v1/responses in Logs." }
+        { zh: "运行验证命令，在「请求与用量」看到 POST /v1/responses。", en: "Run the check and see POST /v1/responses in Requests & Usage." }
       ],
       snippets: [
         { label: "~/.zshrc", code: (o, k) => 'export NEXUS_API_KEY="' + k + '"' },
@@ -93,7 +93,7 @@
       steps: [
         { zh: "签发名为 gemini-cli 的密钥。", en: "Issue a key named gemini-cli." },
         { zh: "写入 .env，把认证方式设为 Gemini API Key，模型设为 Nexus 的模型。", en: "Write the .env, set the auth type to Gemini API key and the model to a Nexus model." },
-        { zh: "运行验证命令，在「调用日志」看到 :streamGenerateContent。", en: "Run the check and see :streamGenerateContent in Logs." }
+        { zh: "运行验证命令，在「请求与用量」看到 :streamGenerateContent。", en: "Run the check and see :streamGenerateContent in Requests & Usage." }
       ],
       snippets: [
         { label: "~/.gemini/.env", code: (o, k) => 'GOOGLE_GEMINI_BASE_URL=' + o + '\nGEMINI_API_KEY=' + k },
@@ -133,7 +133,7 @@
       steps: [
         { zh: "为 Hermes 签发命名密钥。每个独立运行的 profile 可用自己的密钥。", en: "Issue a named key for Hermes. Independently run profiles can each use their own key." },
         { zh: "将所需条目合并到 providers，设置 .env，再运行 hermes model 选择 Nexus Chat 或 Nexus Responses。", en: "Merge the needed entries into providers, set .env, then run hermes model to select Nexus Chat or Nexus Responses." },
-        { zh: "发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Logs." }
+        { zh: "发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Requests & Usage." }
       ],
       snippets: [
         { label: ".env", code: (o, k) => "NEXUS_API_KEY=" + k },
@@ -157,7 +157,7 @@
       steps: [
         { zh: "为 OpenClaw 签发命名密钥，将其写入 OpenClaw Gateway 可读取的 .env。", en: "Issue a named key for OpenClaw and put it in the .env read by the OpenClaw Gateway." },
         { zh: "将所需条目合并到 models.providers。Chat 用 nexus，Responses 用 nexus-responses。", en: "Merge the needed entries into models.providers. Use nexus for Chat and nexus-responses for Responses." },
-        { zh: "用 models set 选择默认模型，再发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Use models set to choose the default model, then send a test message and confirm the key name, request path, and backend in Logs." }
+        { zh: "用 models set 选择默认模型，再发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。", en: "Use models set to choose the default model, then send a test message and confirm the key name, request path, and backend in Requests & Usage." }
       ],
       snippets: [
         { label: ".env", code: (o, k) => "NEXUS_API_KEY=" + k },
@@ -177,7 +177,7 @@
       steps: [
         { zh: "为 Pi 签发命名密钥，在启动 Pi 的 shell 导出 NEXUS_API_KEY。", en: "Issue a named key for Pi and export NEXUS_API_KEY in the shell running Pi." },
         { zh: "将所需条目合并到 providers。在 /model 中选择 Chat 的 nexus 或 Responses 的 nexus-responses。", en: "Merge the needed entries into providers. Use /model to select nexus for Chat or nexus-responses for Responses." },
-        { zh: "发一条测试消息，在调用日志里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Logs." }
+        { zh: "发一条测试消息，在「请求与用量」里核对密钥名、请求路径和实际后端。", en: "Send a test message and confirm the key name, request path, and backend in Requests & Usage." }
       ],
       snippets: [
         { label: "shell", code: (o, k) => "export NEXUS_API_KEY=" + shellQuote(k) },
@@ -198,7 +198,7 @@
       steps: [
         { zh: "签发名为 cline（或 roo-code）的密钥。", en: "Issue a key named cline (or roo-code)." },
         { zh: "API Provider 选 OpenAI Compatible，填 Base URL、API Key 与 Model ID。", en: "Choose OpenAI Compatible as API Provider and fill in Base URL, API Key and Model ID." },
-        { zh: "在扩展里发一句话，确认「调用日志」出现请求。", en: "Send a message from the extension and confirm the request in Logs." }
+        { zh: "在扩展里发一句话，确认「请求与用量」出现请求。", en: "Send a message from the extension and confirm the request in Requests & Usage." }
       ],
       snippets: [
         { label: "Settings", code: (o, k, m) => "API Provider: OpenAI Compatible\nBase URL:     " + o + "/v1\nAPI Key:      " + k + "\nModel ID:     " + m }
