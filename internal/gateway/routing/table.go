@@ -77,6 +77,12 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 	return out, true
 }
 
+// Provider returns the backend's inventory this table was built from.
+func (t *Table) Provider(id string) (provider.RoutingView, bool) {
+	v, ok := t.byID[id]
+	return v, ok
+}
+
 // AllNames includes configured names which have no routable targets.
 func (t *Table) AllNames() []string { return slices.Sorted(maps.Keys(t.names)) }
 

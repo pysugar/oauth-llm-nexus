@@ -102,6 +102,9 @@ func (s *Server) spend(subject, period string, start time.Time) capSpend {
 	}
 	m := capSpend{usd: usd, tokens: tokens, at: time.Now()}
 	s.caps.mu.Lock()
+	if s.caps.memo == nil {
+		s.caps.memo = map[string]capSpend{}
+	}
 	s.caps.memo[key] = m
 	s.caps.mu.Unlock()
 	return m
@@ -175,12 +178,17 @@ func (s *Server) HandleListCaps(w http.ResponseWriter, _ *http.Request) {
 		s.Ledger.Flush()
 	}
 	s.loadCaps()
-	type capView struct {
-		models.SpendCap
-		SpentUSD    float64 `json:"spent_usd"`
-		SpentTokens int64   `json:"spent_tokens"`
-		ResetsAt    string  `json:"resets_at"`
-	}
+	writeJSON(w, http.StatusOK, map[string]any{"caps": s.capViews()})
+}
+
+type capView struct {
+	models.SpendCap
+	SpentUSD    float64 `json:"spent_usd"`
+	SpentTokens int64   `json:"spent_tokens"`
+	ResetsAt    string  `json:"resets_at"`
+}
+
+func (s *Server) capViews() []capView {
 	var rows []models.SpendCap
 	s.DB.Order("subject, period").Find(&rows)
 	out := make([]capView, 0, len(rows))
@@ -189,7 +197,7 @@ func (s *Server) HandleListCaps(w http.ResponseWriter, _ *http.Request) {
 		sp := s.spend(c.Subject, c.Period, start)
 		out = append(out, capView{SpendCap: c, SpentUSD: sp.usd, SpentTokens: sp.tokens, ResetsAt: reset.Format(time.RFC3339)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"caps": out})
+	return out
 }
 
 // HandlePutCap serves PUT /api/gateway/caps {subject, period, usd, tokens}.
