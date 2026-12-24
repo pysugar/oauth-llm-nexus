@@ -126,6 +126,44 @@ func TestRequestDetailShowsEveryAttempt(t *testing.T) {
 	}
 }
 
+func TestRequestDetailShowsWhatTheGatewayAdded(t *testing.T) {
+	up := newConvUpstream(t)
+	recordRequests(t, up.srv)
+	p, _ := up.srv.Registry.Get("up-openai-chat")
+	p.Preset = "openai"
+	up.reply = func(proto ir.Protocol, _ bool) (int, map[string]string, string) { return 200, nil, convOK[proto] }
+	send := func(body string) requestDetail {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("X-Nexus-Provider", "up-openai-chat")
+		rec := httptest.NewRecorder()
+		up.srv.HandleOpenAIChat(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("got %d: %s", rec.Code, rec.Body)
+		}
+		return requestByID(t, up.srv, rec, true)
+	}
+
+	d := send(`{"model":"gpt-6.1-terra","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"hi"}]}`)
+	got := map[string]string{}
+	for _, c := range d.Log.Conversion {
+		if c.Action != ir.ConversionAdded || c.Reason == "" {
+			t.Fatalf("conversion: %+v", c)
+		}
+		got[c.Field] = c.Value
+	}
+	if got["reasoning.effort"] != up.srv.familyEffort("terra") || !strings.Contains(d.Log.UpstreamBody, `:`+got["max_tokens"]) || len(got) != 2 {
+		t.Fatalf("added %v to %s", got, d.Log.UpstreamBody)
+	}
+	if d.Request.Converted != 0 || d.Request.Route != "passthrough" {
+		t.Fatalf("a setting the gateway added is not a loss: %+v", d.Request)
+	}
+
+	d = send(`{"model":"gpt-6.1-terra","stream":true,"reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`)
+	if len(d.Log.Conversion) != 0 {
+		t.Fatalf("nothing was added: %+v", d.Log.Conversion)
+	}
+}
+
 func TestFailedRequestKeepsUpstreamMessage(t *testing.T) {
 	up := newConvUpstream(t)
 	recordRequests(t, up.srv)

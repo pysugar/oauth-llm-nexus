@@ -10,6 +10,9 @@ import (
 const (
 	ConversionDropped   = "dropped"
 	ConversionRewritten = "rewritten"
+	// ConversionAdded marks a setting the gateway filled in or raised. It is not a loss, so it stays
+	// out of the X-Nexus-Conversion count.
+	ConversionAdded = "added"
 )
 
 // Conversion is one thing in a request that did not reach the upstream as the client wrote it.
@@ -18,6 +21,7 @@ type Conversion struct {
 	Field  string `json:"field"`
 	Action string `json:"action"`
 	Reason string `json:"reason"`
+	Value  string `json:"value,omitempty"` // what an added setting was set to
 }
 
 // Dropped records a part of the request the upstream never gets.

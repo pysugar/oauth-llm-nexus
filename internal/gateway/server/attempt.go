@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -192,8 +193,9 @@ candidates:
 					payload = patched
 				}
 			}
+			effort := ""
 			if buildErr == nil {
-				payload, buildErr = s.applyRequestTransforms(targetProto, payload, cand)
+				payload, effort, buildErr = s.applyRequestTransforms(targetProto, payload, cand)
 			}
 			if buildErr != nil {
 				skip(cand, buildErr)
@@ -213,7 +215,14 @@ candidates:
 			if !passthrough {
 				route, conversion = "translated:"+string(targetProto), effectiveReq.Conversion
 			}
-			s.noteUpstream(r, cand.Provider, route, conversion, payload)
+			var added []ir.Conversion
+			if effort != "" {
+				added = append(added, ir.Conversion{Field: "reasoning.effort", Action: ir.ConversionAdded, Value: effort, Reason: "the client named no reasoning effort, so the default set for this model applies"})
+			}
+			if addRoom {
+				added = append(added, ir.Conversion{Field: "max_tokens", Action: ir.ConversionAdded, Value: strconv.Itoa(room), Reason: "raised above the client's small limit, which thinking alone would use up"})
+			}
+			s.noteUpstream(r, cand.Provider, route, slices.Concat(conversion, added), payload)
 
 			outcome, committed, attemptErr := s.attemptWithKeys(
 				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced, searchAdapter, searchMode,
@@ -638,20 +647,20 @@ func buildUpstreamPayload(
 // applyRequestTransforms applies the provider's declarative transforms to the outgoing body, in
 // the target protocol: the system prompt configured for the upstream model is appended, then
 // extra_body fields fill in (or, written "!name", replace) top-level fields. Both run after
-// masking, so operator-configured text is never masked.
-func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
+// masking, so operator-configured text is never masked. It also returns the default effort it filled in.
+func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, string, *ir.GatewayError) {
 	out := payload
 	if text := cand.Provider.SystemPromptFor(cand.UpstreamModel); text != "" {
 		next, err := codec.AppendSystemPromptJSON(targetProto, out, text)
 		if err != nil {
-			return nil, ir.NewError(400, "invalid_json", "append system prompt: "+err.Error())
+			return nil, "", ir.NewError(400, "invalid_json", "append system prompt: "+err.Error())
 		}
 		out = next
 	}
 	if extra := cand.Provider.GetExtraBody(); len(extra) > 0 {
 		next, err := codec.MergeExtraBodyJSON(out, extra)
 		if err != nil {
-			return nil, ir.NewError(400, "invalid_json", "merge extra_body: "+err.Error())
+			return nil, "", ir.NewError(400, "invalid_json", "merge extra_body: "+err.Error())
 		}
 		out = next
 	}
@@ -659,7 +668,7 @@ func (s *Server) applyRequestTransforms(targetProto ir.Protocol, payload []byte,
 	if cand.Provider.IsWorkersAI() {
 		selected, err := codec.RewriteModelJSON(out, cand.UpstreamModel)
 		if err != nil {
-			return nil, ir.NewError(400, "invalid_json", err.Error())
+			return nil, "", ir.NewError(400, "invalid_json", err.Error())
 		}
 		out = selected
 	}

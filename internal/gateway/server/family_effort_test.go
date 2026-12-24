@@ -82,7 +82,7 @@ func TestFamilyEffortOnUpstreamWire(t *testing.T) {
 		{Provider: &provider.Provider{ID: "openai"}, UpstreamModel: "x-gpt-6.1-terra"},
 	} {
 		body := []byte(`{"temperature":0.3}`)
-		got, err := srv.applyFamilyEffort(ir.ProtoOpenAIChat, body, cand)
+		got, _, err := srv.applyFamilyEffort(ir.ProtoOpenAIChat, body, cand)
 		if err != nil || !bytes.Equal(got, body) {
 			t.Errorf("unexpected effort for %s/%s", cand.Provider.ID, cand.UpstreamModel)
 		}

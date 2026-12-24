@@ -220,7 +220,12 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 		}
 	}
 	if ci := callFrom(r); ci != nil {
-		rec.RequestID, rec.Converted = ci.ID, len(ci.conversion)
+		rec.RequestID = ci.ID
+		for _, c := range ci.conversion {
+			if c.Action != ir.ConversionAdded {
+				rec.Converted++
+			}
+		}
 		rec.Kind, rec.Proto = ci.Kind, string(ci.Proto)
 		rec.UpstreamModel, rec.KeyFP, rec.Route, rec.SessionID = ci.UpstreamModel, ci.KeyFP, ci.Route, ci.Session
 		rec.TTFTMS = ci.TTFT.Milliseconds()

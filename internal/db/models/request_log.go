@@ -33,11 +33,13 @@ type RequestLog struct {
 	CatalogWaitReason string           `json:"catalog_wait_reason,omitempty"`
 }
 
-// Conversion is one part of the request the last attempt dropped or rewrote.
+// Conversion is one part of the request the last attempt dropped or rewrote, or a setting the
+// gateway added to it.
 type Conversion struct {
 	Field  string `json:"field"`
 	Action string `json:"action"`
 	Reason string `json:"reason"`
+	Value  string `json:"value,omitempty"`
 }
 
 // RouteTrace is how the model name was resolved.

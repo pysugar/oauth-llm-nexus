@@ -141,17 +141,22 @@ func (s *Server) defaultEffort(cand routing.Candidate, family string) string {
 	return effort
 }
 
-func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
+// applyFamilyEffort also returns the effort it filled in, "" when the request goes with its own.
+func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, string, *ir.GatewayError) {
 	if proto != ir.ProtoOpenAIChat && proto != ir.ProtoOpenAIResp {
-		return payload, nil
+		return payload, "", nil
 	}
 	family := openAIReasoningFamily(cand.Provider, cand.UpstreamModel)
 	if family == "" {
-		return payload, nil
+		return payload, "", nil
 	}
-	body, err := codec.ApplyOpenAIFamilyEffort(proto, payload, s.defaultEffort(cand, family))
+	effort := s.defaultEffort(cand, family)
+	body, filled, err := codec.ApplyOpenAIFamilyEffort(proto, payload, effort)
 	if err != nil {
-		return nil, ir.NewError(http.StatusBadRequest, "invalid_reasoning", err.Error())
+		return nil, "", ir.NewError(http.StatusBadRequest, "invalid_reasoning", err.Error())
 	}
-	return body, nil
+	if !filled {
+		effort = ""
+	}
+	return body, effort, nil
 }

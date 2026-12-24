@@ -341,7 +341,9 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     "sent as a function with one input string; a grammar is only described, not enforced":"改成只有一个字符串参数的函数；语法规则只写在说明里，不强制执行",
     "sent as a function":"改成普通函数发送",
     "each tool is sent as namespace__tool, without the namespace description":"每个工具改名为「命名空间__工具」，命名空间的说明没有发送",
-    "every deferred tool is listed instead":"改成直接列出全部延迟加载的工具"
+    "every deferred tool is listed instead":"改成直接列出全部延迟加载的工具",
+    "the client named no reasoning effort, so the default set for this model applies":"客户端没有指定推理强度，按这个模型的默认设置补上",
+    "raised above the client's small limit, which thinking alone would use up":"客户端给的回复上限较小，光思考就会用完，所以调高"
   };
   const conversionText = reason => state.lang === "zh" && CONVERSIONS[reason] || reason;
 
@@ -378,12 +380,13 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
         route.skipped?.length ? tr("未选用：", "Left out: ") + route.skipped.map(target).join(tr("；", "; ")) : ""));
     }
     const attempts = log.upstream_timings || [], translated = (req.route || "").startsWith("translated:") && req.route.slice(11);
-    const changes = log.conversion || [];
+    const recorded = log.conversion || [], changes = recorded.filter(c => c.action !== "added"), added = recorded.filter(c => c.action === "added");
+    const change = (kind, label, c) => el("li", null, tag(kind, label), el("code", {text:c.field + (c.value ? " = " + c.value : "")}), el("span", {text:conversionText(c.reason)}));
     const convert = () => step(changes.length ? "warn" : "ok",
       translated ? tr("转换 ", "Translated ") + (PROTO[req.proto] || req.proto) + " → " + (PROTO[translated] || translated) : tr("直接转发，没有转换", "Passed through as sent"),
       !translated ? null : !changes.length ? tr("没有丢掉或改写内容", "Nothing was dropped or rewritten")
-        : el("ul", {class:"rq-changes"}, changes.map(c => el("li", null, tag(c.action === "dropped" ? "err" : "warn", c.action === "dropped" ? tr("✕ 丢掉", "✕ Dropped") : tr("! 改写", "! Rewrote")),
-            el("code", {text:c.field}), el("span", {text:conversionText(c.reason)})))));
+        : el("ul", {class:"rq-changes"}, changes.map(c => c.action === "dropped" ? change("err", tr("✕ 丢掉", "✕ Dropped"), c) : change("warn", tr("! 改写", "! Rewrote"), c))),
+      added.length ? el("ul", {class:"rq-changes"}, added.map(c => change("", tr("+ 网关补充", "+ Added by Nexus"), c))) : null);
     // The body on record is the last target's, so its conversion is shown before the first try there.
     const same = (a, b) => a.provider === b.provider && a.model === b.model && a.proto === b.proto;
     let sent = attempts.length - 1;

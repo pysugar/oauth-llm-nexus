@@ -3,6 +3,7 @@ package codec
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -10,7 +11,7 @@ import (
 
 func TestOpenAIFamilyEffortMerge(t *testing.T) {
 	const original = `{"model":"m","reasoning":{"mode":"pro","summary":"auto"},"input":"test","temperature":0.2,"top_p":1,"top_logprobs":1,"include":["message.output_text.logprobs","reasoning.encrypted_content"],"store":false}`
-	got, err := ApplyOpenAIFamilyEffort(ir.ProtoOpenAIResp, []byte(original), "high")
+	got, _, err := ApplyOpenAIFamilyEffort(ir.ProtoOpenAIResp, []byte(original), "high")
 	var obj map[string]json.RawMessage
 	if err != nil || json.Unmarshal(got, &obj) != nil {
 		t.Fatalf("bad Responses JSON: %s %v", got, err)
@@ -37,9 +38,10 @@ func TestOpenAIFamilyEffortMerge(t *testing.T) {
 		{ir.ProtoOpenAIChat, `{"temperature":0.3}`, "", `{"temperature":0.3}`},
 		{ir.ProtoOpenAIChat, `{"logprobs":true}`, "high", `{"reasoning_effort":"high"}`},
 	} {
-		got, err := ApplyOpenAIFamilyEffort(tc.proto, []byte(tc.in), tc.fallback)
-		if err != nil || string(got) != tc.want {
-			t.Errorf("%s: %s %v", tc.in, got, err)
+		got, filled, err := ApplyOpenAIFamilyEffort(tc.proto, []byte(tc.in), tc.fallback)
+		added := tc.fallback != "" && !strings.Contains(tc.in, `"effort"`) && !strings.Contains(tc.in, "reasoning_effort")
+		if err != nil || string(got) != tc.want || filled != added {
+			t.Errorf("%s: %s filled=%v %v", tc.in, got, filled, err)
 		}
 	}
 }
