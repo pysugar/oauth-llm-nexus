@@ -25,6 +25,9 @@ type upstreamCall struct {
 
 const chatToolRefusal = `{"error":{"type":"invalid_request_error","message":"Function tools with reasoning_effort are not supported for gpt-6.1-terra in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."}}`
 
+// The same refusal as OpenAI worded it on 2026-12-24.
+const chatToolRefusalReworded = `{"error":{"type":"invalid_request_error","message":"On this model, function tools conflict with the requested 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set 'reasoning_effort' to 'none'. For reasoning across tool turns, check whether /v1/responses supports your model and settings."}}`
+
 const chatWeatherTools = `[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]`
 
 // respMock answers Responses (JSON or SSE) and Chat requests, recording each call. refuse makes a
@@ -196,38 +199,40 @@ func TestChatToolRefusalBoundaries(t *testing.T) {
 }
 
 func TestChatToolRetryPreservesToolHistoryAndOptions(t *testing.T) {
-	srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
-	upstream := &respMock{}
-	srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
-		w := httptest.NewRecorder()
-		if r.Method == http.MethodGet {
-			w.WriteString(`{"data":[]}`)
-			return w.Result(), nil
-		}
-		if r.URL.Path == "/v1/chat/completions" {
-			w.WriteHeader(http.StatusBadRequest)
-			w.WriteString(chatToolRefusal)
-			return w.Result(), nil
-		}
-		return upstream.roundTrip(r)
-	})
-	body := `{"model":"gpt-6.1-terra","reasoning_effort":"high","store":true,"tools":` + chatWeatherTools + `,
+	for _, refusal := range []string{chatToolRefusal, chatToolRefusalReworded} {
+		srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
+		upstream := &respMock{}
+		srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			if r.Method == http.MethodGet {
+				w.WriteString(`{"data":[]}`)
+				return w.Result(), nil
+			}
+			if r.URL.Path == "/v1/chat/completions" {
+				w.WriteHeader(http.StatusBadRequest)
+				w.WriteString(refusal)
+				return w.Result(), nil
+			}
+			return upstream.roundTrip(r)
+		})
+		body := `{"model":"gpt-6.1-terra","reasoning_effort":"high","store":true,"tools":` + chatWeatherTools + `,
 		"messages":[{"role":"user","content":"Weather?"},
 		{"role":"assistant","tool_calls":[{"id":"call_weather","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}]},
 		{"role":"tool","tool_call_id":"call_weather","content":"18 C"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-	req.Header.Set("X-Nexus-Provider", "openai")
-	rec := httptest.NewRecorder()
-	srv.HandleOpenAIChat(rec, req)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "answer from mock.openai") {
-		t.Fatalf("Chat response: %d %s", rec.Code, rec.Body.String())
-	}
-	call := upstream.last("mock.openai")
-	reasoning, _ := call.body["reasoning"].(map[string]any)
-	input := inputText(call)
-	if call.path != "/v1/responses" || call.body["store"] != true || reasoning["effort"] != "high" ||
-		!strings.Contains(input, `"type":"function_call_output"`) || !strings.Contains(input, `"output":"18 C"`) || strings.Count(input, `"call_id":"call_weather"`) != 2 {
-		t.Fatalf("Responses retry lost Chat options or tool history: %+v", call)
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("X-Nexus-Provider", "openai")
+		rec := httptest.NewRecorder()
+		srv.HandleOpenAIChat(rec, req)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "answer from mock.openai") {
+			t.Fatalf("Chat response: %d %s", rec.Code, rec.Body.String())
+		}
+		call := upstream.last("mock.openai")
+		reasoning, _ := call.body["reasoning"].(map[string]any)
+		input := inputText(call)
+		if call.path != "/v1/responses" || call.body["store"] != true || reasoning["effort"] != "high" ||
+			!strings.Contains(input, `"type":"function_call_output"`) || !strings.Contains(input, `"output":"18 C"`) || strings.Count(input, `"call_id":"call_weather"`) != 2 {
+			t.Fatalf("Responses retry lost Chat options or tool history: %+v", call)
+		}
 	}
 }
 

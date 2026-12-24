@@ -708,11 +708,12 @@ func isShapeRefusal(ge *ir.GatewayError) bool {
 	return false
 }
 
+// toolsRequireResponses recognizes OpenAI's refusal of tools with reasoning on Chat. It has no code of
+// its own and its wording changes, so only the terms every version names are matched.
 func toolsRequireResponses(ge *ir.GatewayError) bool {
 	message := strings.ToLower(ge.Message)
-	return ge.HTTPStatus == http.StatusBadRequest &&
-		strings.Contains(message, "function tools with reasoning_effort are not supported") &&
-		strings.Contains(message, "use /v1/responses")
+	return ge.HTTPStatus == http.StatusBadRequest && strings.Contains(message, "function tools") &&
+		strings.Contains(message, "reasoning_effort") && strings.Contains(message, "/v1/responses")
 }
 
 func (s *Server) responsesShapeRefused(cand routing.Candidate) bool {
