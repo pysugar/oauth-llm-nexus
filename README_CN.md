@@ -295,10 +295,12 @@ brew services restart oauth-llm-nexus
 | `POST /v1/chat/completions` | OpenAI | 聊天补全 |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | 用普通密钥、预算和公开模型名发起私有问答。仅调用 OpenAI 官方 Chat Completions 端点，强制 `store:false` 并拒绝重定向。 |
 | `POST /v1/responses` | OpenAI | Responses API（支持跨后端 `previous_response_id` 会话桥接） |
+| `POST /v1/responses/compact` | OpenAI | 压缩对话。原样发给模型的首选后端，只支持 OpenAI，其他后端返回 400 `compact_not_supported`。 |
 | `GET /v1/models` | OpenAI | 列出模型 |
 | `GET /v1/policies/text-chat/models` | Nexus | 列出该密钥可见的已发布文本对话模型，附首选 Provider 和路由策略。支持「完整聊天目录」授权和 `?id=` 查询，`hidden` 为聊天目录规则隐藏的数量。 |
 | `POST /v1/policies/text-chat/chat/completions` | OpenAI | 按配置的路由，对合格的已发布模型 ID 执行聊天补全，并执行聊天目录规则。 |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API（亦支持 `POST /v1/messages`） |
+| `POST /anthropic/v1/messages/count_tokens` | Anthropic | 计算消息的输入 Token（亦支持 `POST /v1/messages/count_tokens`）。Anthropic、Gemini 由上游计数，其他后端返回估算值；响应头 `X-Nexus-Token-Count` 为 `upstream` 或 `estimated`。 |
 | `GET /anthropic/v1/models` | Anthropic | 列出 Claude 模型 |
 | `POST /v1/publishers/google/models/{model}:generateContent` | Vertex AI | 透明代理到 Vertex `generateContent` |
 | `POST /v1/publishers/google/models/{model}:streamGenerateContent` | Vertex AI | 透明代理到 Vertex `streamGenerateContent` |

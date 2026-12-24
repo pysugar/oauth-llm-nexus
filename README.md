@@ -295,10 +295,12 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `POST /v1/chat/completions` | OpenAI | Chat completions |
 | `POST /v1/policies/openai-api/chat/completions` | OpenAI | Resolve the public model with normal key and budget checks. Dispatch only to OpenAI's official Chat Completions URL, enforce `store:false` and reject redirects. |
 | `POST /v1/responses` | OpenAI | Responses API (with cross-backend `previous_response_id` bridge) |
+| `POST /v1/responses/compact` | OpenAI | Compact a conversation. Sent as is to the model's first backend, which must be OpenAI; any other answers 400 `compact_not_supported`. |
 | `GET /v1/models` | OpenAI | List models |
 | `GET /v1/policies/text-chat/models` | Nexus | List published text-chat models visible to the key, with the primary Provider, routing strategy, vendor, context, price, modalities and release date when known. `state` is `ready`, `no_credit` (last call got 402) or `retired` (404/410) for up to 24 hours. `first_party_api` marks models the openai-api policy accepts from this key. Supports the Full Chat Catalog grant and `?id=` lookup. `hidden` counts models removed by chat catalog rules. |
 | `POST /v1/policies/text-chat/chat/completions` | OpenAI | Run chat completions on an eligible published model ID using its configured route, with chat catalog rules applied. |
 | `POST /anthropic/v1/messages` | Anthropic | Messages API (also available at `POST /v1/messages`) |
+| `POST /anthropic/v1/messages/count_tokens` | Anthropic | Count a message's input tokens (also at `POST /v1/messages/count_tokens`). Anthropic and Gemini count for themselves; other backends get an estimate. `X-Nexus-Token-Count` says `upstream` or `estimated`. |
 | `GET /anthropic/v1/models` | Anthropic | List available Claude models |
 | `POST /v1/publishers/google/models/{model}:generateContent` | Vertex AI | Transparent proxy to Vertex `generateContent` |
 | `POST /v1/publishers/google/models/{model}:streamGenerateContent` | Vertex AI | Transparent proxy to Vertex `streamGenerateContent` |
