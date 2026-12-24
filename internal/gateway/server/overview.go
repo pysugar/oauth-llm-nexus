@@ -124,7 +124,8 @@ func (s *Server) backendIssues() []issue {
 
 // failureIssues puts the failures of a backend with one status together, because one cause often
 // hits many of its models a few times each. It leaves out what has been dealt with: a lasting answer
-// the model no longer gives, a model hidden from clients, a target its routing name no longer has.
+// the model no longer gives, a model the chat catalog hides, a target its routing name no longer has.
+// Hiding a model does not settle an alias that still goes to it.
 func (s *Server) failureIssues(ctx context.Context, failures []usage.Failure) ([]issue, error) {
 	if len(failures) == 0 {
 		return nil, nil
@@ -148,11 +149,12 @@ func (s *Server) failureIssues(ctx context.Context, failures []usage.Failure) ([
 	at := map[group]int{}
 	var out []issue
 	for _, f := range failures {
-		key := catalogKey{f.Provider, f.Model}
-		if lasting(f.Status) && (f.Working || view.hiddenRows[key]) || rerouted(table, f) {
+		hidden := view.exclude(f.ClientModel, routing.Candidate{Provider: &provider.Provider{ID: f.Provider}, UpstreamModel: f.Model}).Reason != ""
+		e, _ := table.Lookup(f.ClientModel)
+		if lasting(f.Status) && (f.Working || hidden && e.Origin != routing.Alias) || rerouted(table, f) {
 			continue
 		}
-		row := failingModel{Failure: f, Listed: listed[key] != nil}
+		row := failingModel{Failure: f, Listed: listed[catalogKey{f.Provider, f.Model}] != nil && !hidden}
 		if f.Status == http.StatusGone || f.Status == http.StatusNotFound {
 			if v, ok := table.Provider(f.Provider); ok {
 				if id := namedReplacement(f.Error, v); id != f.Model && !broken[catalogKey{f.Provider, id}] {

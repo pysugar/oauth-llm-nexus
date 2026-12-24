@@ -172,6 +172,13 @@ func TestOverviewRules(t *testing.T) {
 	old.TS -= (25 * time.Hour).Milliseconds()
 	probe := fail("busy", 429, "slow down")
 	probe.Test = true
+	hide := func(s *Server) {
+		rec := httptest.NewRecorder()
+		s.HandlePutChatCatalogRules(rec, httptest.NewRequest(http.MethodPut, "/api/gateway/chat-catalog/rules", strings.NewReader(`{"hide":[{"pattern":"*","provider":"alpha"}]}`)))
+		if rec.Code != 200 {
+			t.Fatal(rec.Body)
+		}
+	}
 	for name, c := range map[string]struct {
 		calls []models.UsageRecord
 		logs  func(i int) *models.RequestLog // of call i
@@ -190,6 +197,20 @@ func TestOverviewRules(t *testing.T) {
 			calls: append(times(2, fail("old-1", 410, "Use new-3 instead")), append(times(2, fail("old-2", 410, "Try new-3.")), times(3, fail("new-3", 402, "no credit"))...)...),
 			want:  "err failures alpha 402; err failures alpha 410",
 			check: func(is []issue) bool { return is[1].Models[0].Replace == "" }},
+		"hidden by a chat catalog rule": {
+			calls: append(times(3, fail("old-1", 410, "retired")), times(3, fail("busy", 429, "slow down"))...),
+			setup: hide,
+			want:  "err failures alpha 429",
+			check: func(is []issue) bool { return !is[0].Models[0].Listed }},
+		"an alias goes to a hidden model": {
+			calls: times(3, models.UsageRecord{ClientModel: "assistant", UpstreamModel: "old-1", Provider: "alpha", Status: 410, TS: now}),
+			setup: func(s *Server) {
+				hide(s)
+				if err := routingtest.Member(s.DB, &models.ModelRoute{ClientModel: "assistant", TargetProvider: "alpha", TargetModel: "old-1", IsActive: true}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "err failures alpha 410"},
 		"another backend answered": {
 			calls: times(3, models.UsageRecord{ClientModel: "assistant", UpstreamModel: "b-1", Provider: "beta", Status: 200, Attempts: 2, TS: now}),
 			logs: func(int) *models.RequestLog {

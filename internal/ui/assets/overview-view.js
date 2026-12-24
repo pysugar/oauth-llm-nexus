@@ -63,7 +63,7 @@ window.createOverviewView = function ({el, apiJSON, state, t, showToast, setView
       el("span", {class:"ov-said", text:m.error, title:m.error}),
       el("span", {class:"ov-acts"},
         m.replace ? button(tr("改用 ", "Use ") + m.replace, () => routingView.propose(m.client_model, {provider:is.provider, model:m.model}, m.replace)) : null,
-        is.status === 429 || is.status >= 500 && is.provider ? button(tr("调整路由", "Routing"), () => routingView.open(m.client_model)) : null,
+        is.status === 429 || is.status >= 500 && is.provider || !m.replace && m.model && m.client_model !== m.model ? button(tr("调整路由", "Routing"), () => routingView.open(m.client_model)) : null,
         m.request_id ? button(tr("最近一次", "Latest"), () => requests({id:m.request_id}), "subtle") : null));
     const hideable = [402, 404, 410].includes(is.status) ? is.models.filter((m, i) => m.listed && is.models.findIndex(x => x.model === m.model) === i) : [];
     return row(is, title, advice(is),
