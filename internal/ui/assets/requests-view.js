@@ -344,7 +344,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     "the client named no reasoning effort, so the default set for this model applies":"客户端没有指定推理强度，按这个模型的默认设置补上",
     "raised above the client's small limit, which thinking alone would use up":"客户端给的回复上限较小，光思考就会用完，所以调高"
   };
-  const conversionText = reason => state.lang === "zh" && CONVERSIONS[reason] || reason;
+  const conversionText = reason => state.lang !== "zh" ? reason : CONVERSIONS[reason] || reason.replace(/^Claude takes PDF and plain-text files, not /, "Claude 只收 PDF 和纯文本文件，不收 ");
 
   // whyNext says what the gateway changed between two attempts.
   function whyNext(a, b) {
