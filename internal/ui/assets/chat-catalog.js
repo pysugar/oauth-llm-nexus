@@ -118,8 +118,8 @@ window.createChatCatalog = function ({el, apiJSON, chinese, togglePill}) {
         "* matches any characters, case-insensitive, against both the public and the backend model name. *:free is hidden by default: free endpoints may keep or train on prompts.")}),
       ruleRows(),
       el("p", {class: "sub", text: tr(
-        "要只隐藏某个后端上的某个模型（例如同名模型不想走 ollama），在下方模型目录勾选后点「从聊天目录隐藏」。",
-        "To hide one backend's copy of a model (for example a shared name you don't want served by ollama), select it in the model catalog below and choose \"Hide from chat\".")}),
+        "要只隐藏某个后端上的某个模型（例如同名模型不想走 ollama），填完整模型名，并选那个后端。要整个隐藏，在「模型」里该行的 ⋯ 菜单选「从聊天目录隐藏」。",
+        "To hide one backend's copy of a model (for example a shared name you don't want served by ollama), write its full name and pick that backend. To hide a model altogether, use \"Hide from chat\" in its ⋯ menu under Models.")}),
       el("div", {class: "form-actions"},
         el("button", {type: "button", class: "btn primary", text: saving ? tr("正在保存…", "Saving…") : tr("保存规则", "Save rules"),
           disabled: saving || !dirty, onClick: save}),

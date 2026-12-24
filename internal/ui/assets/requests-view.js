@@ -2,11 +2,11 @@
 "use strict";
 // The Requests view: one set of filters over a chart, a breakdown, the list and a request's detail.
 // The filters and the open request live in the address, so a view of it can be linked and reloaded.
-window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView, viewHash, copyText, prettyJSON, formatUSD, formatCompactNum, jumpToTester}) {
+window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView, viewHash, copyText, prettyJSON, formatUSD, formatCompactNum, openTester}) {
   const $ = id => document.getElementById(id);
   const tr = (zh, en) => state.lang === "zh" ? zh : en;
   const HOUR = 3600e3, PAGE = 50;
-  const KEYS = ["range", "from", "to", "status", "model", "provider", "caller", "q", "converted", "tests", "group", "id"];
+  const KEYS = ["range", "from", "to", "status", "model", "upstream", "provider", "caller", "q", "converted", "tests", "group", "id"];
   const DIMENSIONS = {model:["模型","Model"], provider:["后端","Backend"], caller:["密钥","Client key"], key:["上游密钥","Upstream key"], status:["状态码","Status"], time:["时间","Time"]};
   const PROTO = {"openai-chat":"OpenAI Chat","openai-responses":"OpenAI Responses",anthropic:"Anthropic Messages",gemini:"Gemini"};
 
@@ -24,7 +24,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
   const dayText = d => (d.getMonth() + 1) + "/" + d.getDate();
   const clock = (d, sec) => two(d.getHours()) + ":" + two(d.getMinutes()) + (sec ? ":" + two(d.getSeconds()) : "");
   const when = ms => { const d = new Date(ms); return (d.toDateString() === new Date().toDateString() ? "" : dayText(d) + " ") + clock(d, true); };
-  const put = (box, ...children) => box.replaceChildren(...children.flat().filter(Boolean));
+  const put = (box, ...children) => box.replaceChildren(...children.flat(Infinity).filter(Boolean));
   const button = (text, onClick, cls = "") => el("button", {type:"button", class:"btn sm " + cls, text, onClick});
   const tag = (cls, text, title) => el("span", {class:"tag " + cls, text, title});
 
@@ -84,7 +84,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     const mine = ++revision, wanted = filters(), span = range();
     const query = new URLSearchParams({from:span.from});
     if (span.to) query.set("to", span.to);
-    for (const key of ["status", "model", "provider", "caller", "q", "converted", "tests"]) if (get(key)) query.set(key, get(key));
+    for (const key of ["status", "model", "upstream", "provider", "caller", "q", "converted", "tests"]) if (get(key)) query.set(key, get(key));
     const length = (span.to || Date.now()) - span.from, unit = length > 49 * HOUR ? "day" : "hour";
     const usage = group => "/api/gateway/usage?" + new URLSearchParams([...query, ["group_by", group],
       ["tz", Intl.DateTimeFormat().resolvedOptions().timeZone || ""]]);
@@ -156,10 +156,11 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
       select("model", tr("全部模型", "All models"), facets.models),
       select("provider", tr("全部后端", "All backends"), facets.providers),
       select("caller", tr("全部密钥", "All client keys"), facets.callers),
+      get("upstream") ? button(tr("上游模型 ", "Upstream model ") + get("upstream") + " ✕", () => apply({upstream:""})) : null,
       search,
       check("converted", tr("仅转换有改动", "Changed in translation"), tr("协议转换时有内容被丢掉或改写", "Translation dropped or rewrote something")),
-      check("tests", tr("包含探活", "Health checks") + (facets.tests ? " · " + facets.tests : ""), tr("测试台、X-Nexus-Test 头和标记为探活的密钥发出的请求", "From the test console, X-Nexus-Test or a key marked for health checks")),
-      ["status", "model", "provider", "caller", "q", "converted", "tests", "from"].some(get)
+      check("tests", tr("包含探活", "Health checks") + (facets.tests ? " · " + facets.tests : ""), tr("试用、X-Nexus-Test 头和标记为探活的密钥发出的请求", "From the test console, X-Nexus-Test or a key marked for health checks")),
+      ["status", "model", "upstream", "provider", "caller", "q", "converted", "tests", "from"].some(get)
         ? button(tr("清除筛选", "Clear"), () => { open(get("range") ? "range=" + get("range") : ""); change({}); }, "subtle") : null);
     if (focused >= 0) controls()[focused].focus();
   }
@@ -267,7 +268,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
   function drawList() {
     const box = $("requestsList");
     if (!data.rows.length) {
-      put(box, el("div", {class:"empty-state", text:["status", "model", "provider", "caller", "q", "converted", "from"].some(get)
+      put(box, el("div", {class:"empty-state", text:["status", "model", "upstream", "provider", "caller", "q", "converted", "from"].some(get)
         ? tr("没有符合条件的请求。可以放宽时间范围，或清除筛选。", "No request matches. Try a longer time range or clear the filters.")
         : tr("这段时间没有请求。", "No requests in this time range.")}));
       return;
@@ -287,7 +288,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
             r.converted ? tag("warn", tr("转换改动 " + r.converted + " 处", r.converted + " changed")) : null,
             r.test ? tag("", tr("测试", "Test")) : null),
           r.error ? el("div", {class:"rq-error", text:r.error, title:r.error}) : null),
-        el("td", {class:"rq-caller", text:r.caller || (r.test ? tr("测试台", "Test console") : "—"), title:r.caller || ""}),
+        el("td", {class:"rq-caller", text:r.caller || (r.test ? tr("试用", "Try page") : "—"), title:r.caller || ""}),
         el("td", {class:"r", text:(r.ttft_ms ? seconds(r.ttft_ms) + " / " : "") + seconds(r.latency_ms)}),
         el("td", {class:"r", text:r.input_tokens || r.output_tokens ? tokens(r.input_tokens) + " / " + tokens(r.output_tokens) : "—"}),
         el("td", {class:"r", text:r.cost_usd == null ? "—" : formatUSD(r.cost_usd)}));
@@ -460,7 +461,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
         same ? el("p", {class:"sub", text:tr("发给上游的请求与客户端请求相同。", "The request was sent upstream unchanged.")}) : null,
         log ? payload(tr("回复", "Reply"), detail.reply || log.response_body) : null,
         el("div", {class:"form-actions"},
-          req.kind === "chat" && req.client_model ? button(tr("在测试台试这个模型", "Try this model"), () => jumpToTester(req.client_model, "", false)) : null,
+          req.kind === "chat" && req.client_model ? button(log?.request_body ? tr("换个模型重放", "Send again elsewhere") : tr("试用这个模型", "Try this model"), () => openTester({model:req.client_model, ...(log?.request_body ? {replay:req.request_id, protocol:req.proto} : {})})) : null,
           button(tr("复制链接", "Copy link"), () => copyText(window.location.href))));
     }
     if (focus) { box.scrollTop = 0; close.focus({preventScroll:true}); }

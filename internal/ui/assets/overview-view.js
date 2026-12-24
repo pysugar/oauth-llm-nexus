@@ -37,7 +37,7 @@ window.createOverviewView = function ({el, apiJSON, state, t, showToast, setView
 
   async function hide(models) {
     const names = models.map(m => m.model).join("\n");
-    if (!confirm(tr("从聊天目录隐藏这 " + models.length + " 个模型？以后可以在「模型目录」里恢复。\n\n", "Hide " + plural(models.length, "model") + " from the chat catalog? The Model catalog page can bring them back.\n\n") + names)) return;
+    if (!confirm(tr("从聊天目录隐藏这 " + models.length + " 个模型？以后可以在「模型与后端」里恢复。\n\n", "Hide " + plural(models.length, "model") + " from the chat catalog? The Models page can bring them back.\n\n") + names)) return;
     const res = await apiJSON("/api/gateway/model-catalog/tags", {method:"PATCH", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({models:models.map(m => ({provider_id:m.provider, id:m.model})), add:["chat-hidden"]})});
     showToast(res.ok ? tr("已隐藏 " + models.length + " 个模型", plural(models.length, "model") + " hidden") : res.data.error || "HTTP " + res.status);

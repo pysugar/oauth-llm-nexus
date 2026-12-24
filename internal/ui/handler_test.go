@@ -31,18 +31,16 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		want string
 	}{
 		{path: "/ui/app.css", want: "--seg-track"},
-		{path: "/ui/app.css", want: ".runtime-controls"},
-		{path: "/ui/app.css", want: ".key-pills"},
-		{path: "/ui/app.js", want: "/api/gateway/test"},
-		{path: "/ui/app.js", want: "/api/gateway/stats"},
-		{path: "/ui/app.js", want: "/api/gateway/stats/reset"},
+		{path: "/ui/tester-view.js", want: "/api/gateway/test"},
+		{path: "/ui/model-facts.js", want: "/api/gateway/model-checks"},
+		{path: "/ui/models-view.js", want: "/api/gateway/routing/names/"},
 		{path: "/ui/app.js", want: "/api/gateway/models/matrix"},
 		{path: "/ui/routing-view.js", want: "createRoutingView"},
 		{path: "/ui/requests-view.js", want: "/api/gateway/requests"},
 		{path: "/ui/overview-view.js", want: "/api/gateway/overview"},
 		{path: "/ui/command-palette.js", want: "createCommandPalette"},
-		{path: "/ui/model-catalog.js", want: "/api/gateway/model-catalog/tags"},
-		{path: "/ui/app.js", want: `"PATCH"`},
+		{path: "/ui/models-view.js", want: "/api/gateway/model-catalog/tags"},
+		{path: "/ui/backend-settings.js", want: `"PATCH"`},
 		{path: "/ui/app.js", want: "/api/gateway/keys"},
 		{path: "/ui/app.js", want: "/rotate"},
 		{path: "/ui/app.css", want: ".chip-input"},
@@ -68,7 +66,7 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
 	body := rec.Body.String()
 	var order []string
-	for _, view := range []string{"overview", "providers", "routing", "tester", "requests", "connect", "catalog"} {
+	for _, view := range []string{"overview", "requests", "models", "routing", "tester", "connect"} {
 		i := strings.Index(body, `data-view="`+view+`"`)
 		if i < 0 {
 			t.Fatalf("nav has no %q tab", view)

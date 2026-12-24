@@ -1,7 +1,7 @@
 (() => {
 "use strict";
 // Cmd+K: one search box over the pages, model names, backends, client keys and a few actions.
-window.createCommandPalette = function ({el, apiJSON, state, setView, jumpToTester, openProvider, actions}) {
+window.createCommandPalette = function ({el, apiJSON, state, setView, openTester, openProvider, actions}) {
   const tr = (zh, en) => state.lang === "zh" ? zh : en;
   const MAX = 12;
   let hits = [], at = 0;
@@ -19,7 +19,7 @@ window.createCommandPalette = function ({el, apiJSON, state, setView, jumpToTest
     }
     for (const m of state.matrix) {
       const id = m.primary_model || m.canonical_id;
-      if (m.active_provider && !saved.has(id)) out.push([id, tr("模型 · ", "Model · ") + m.active_provider + tr(" · 在测试台打开", " · open in the tester"), () => jumpToTester(id, "", false)]);
+      if (m.active_provider && !saved.has(id)) out.push([id, tr("模型 · ", "Model · ") + m.active_provider + tr(" · 试用", " · try it"), () => openTester({model:id})]);
     }
     for (const p of state.providers) out.push([p.display_name || p.id, tr("后端", "Backend"), () => openProvider(p.id), p.id]);
     for (const k of state.keys.list) if (k.name) out.push([k.name, tr("客户端密钥", "Client key"), () => setView("connect/" + encodeURIComponent(k.name))]);

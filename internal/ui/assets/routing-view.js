@@ -1,6 +1,6 @@
 (() => {
 "use strict";
-window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView, syncAll, jumpToTester}) {
+window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView, syncAll, openTester, facts, parts, formatCompactNum}) {
   const root = "/api/gateway/routing/", route = state.routing;
   const pane = document.querySelector("#routeDetailPane");
   const search = document.querySelector("#routingSearchInput");
@@ -91,6 +91,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     const titles = [tr("我的别名","My aliases"),tr("已调整","Adjusted"),tr("多后端","Multiple backends"),tr("有问题","Problems")];
     const data = await Promise.all(["aliases","auto","multi","problems","all"].map(view => read(root+"names?view="+view)).concat(read(root+"catalog")));
     if (id !== generation) return;
+    facts.load().then(fresh => { if (fresh && detail && state.view === "routing" && !route.creating) draw(); });
     groups = titles.map((title,i) => [title,data[i].names]);
     names = data[4].names;
     catalog(data[5].providers);
@@ -106,6 +107,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
   });
   function load(res) {
     detail = res.data;
+    route.selected = detail.entry.name; // the name asked for may be another spelling of it
     etag = res.etag;
     draft = structuredClone(detail.config);
     preview = null;
@@ -262,7 +264,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       const trace = health.find(d => d.outcome === "skipped") || health.at(-1);
       const adjustments = decisions.filter(d => d.stage >= 9 && d.stage <= 11 &&
         ["demoted", "promoted"].includes(d.outcome));
-      const stat = state.stats?.targets?.find(y => pair(y) === pair(x));
+      const week = facts.week(x.provider,model);
       const opts = detail.effort_options[x.provider]?.[model];
       const cell = (...items) => el("td",null,items);
       const pin = () => { insert(draft,x,0,mode); draw(); };
@@ -294,7 +296,10 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       cell(line(el("span",{class:"tag"+(trace?.reason === "healthy"?" ok":""),text:trace?.reason || "—",title:trace?.detail}),
         adjustments.map(d => el("span",{class:"tag",title:d.detail,
           text:(d.outcome === "demoted" ? tr("降级：","Demoted: ") : tr("提升：","Promoted: "))+d.reason})))),
-      cell(stat ? stat.calls+" · "+Math.round(100*stat.success/stat.calls)+"% · "+stat.p50_ms+" ms":"—"),
+      cell(week ? el("button",{type:"button",class:"link-num",title:tr("看这些请求","Open these requests"),
+        onClick:() => setView("requests?"+new URLSearchParams({range:"7d",provider:x.provider,upstream:model})),
+        text:formatCompactNum(week.requests)+" · "+Math.floor(100*(week.requests-week.errors)/week.requests)+"% · "+parts.seconds(week.avg_latency_ms)}) : "—"),
+      cell(facts.checkTag([[x.provider,model]]) || "—"),
       cell(m && opts ? select([["",tr("默认","Default")],...opts.filter(Boolean)],m.reasoning_effort,value => {m.reasoning_effort=value;draw();}) : m?.reasoning_effort || "—"),
       cell(line(button(tr("固定在前","Pin first"),pin),m ? button(tr("移除成员","Remove"),remove) :
         !draft.members.some(y => y.provider === x.provider) && button(tr("排除","Exclude"),remove))));
@@ -302,7 +307,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     }
     return el("div",{class:"rn-scroll"},el("table",{class:"rn-table"},
       el("thead",null,el("tr",null,["#",tr("后端","Backend"),tr("上游模型","Upstream"),tr("来源","Source"),tr("状态","Status"),
-        tr("调用 / 成功率 / p50 · 自启动以来","Calls / OK / p50 · since startup"),tr("推理强度","Effort"),tr("操作","Actions")].map(text => el("th",{text})))),
+        tr("7 天请求 · 成功率 · 平均耗时","7 days: requests · OK · average time"),tr("体检","Checkup"),tr("推理强度","Effort"),tr("操作","Actions")].map(text => el("th",{text})))),
       el("tbody",null,rows.map(row))));
   }
   function draw() {
@@ -329,7 +334,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     const suggestions = (detail.similar || []).filter(x => !draft.members.some(m => pair(m) === pair(x)));
     const header = line(el("h2",{class:"mono",text:name}),el("span",{class:"tag",text:mode === "auto"?tr("自动","Auto"):tr("手动","Manual")}),
       select(strategies,draft.strategy,value => {draft.strategy=value;draw();}),el("span",{style:"flex:1"}),
-      button(tr("测试","Test"),() => jumpToTester(name,"",false)),
+      button(tr("试用","Try"),() => openTester({model:name})),
       button(tr("预演","Preview"),() => {preview=preview?null:previewPanel();draw();},"primary"),entry.origin !== "discovered" && menu);
     const banner = first ? el("div",{class:"rn-notice",text:tr("正常 · 请求先到 #1 ","First target · #1 ")+label(first)}) : alert(errorText(error));
     const panel = el("section",{class:"card panel rn-panel"},header,notice && alert(notice),banner,
@@ -339,7 +344,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       orderTable(),draft.excludes.length > 0 ? line(small(tr("已排除","Excluded")),draft.excludes.map((id,i) =>
         button(id+" · "+tr("恢复","Restore"),() => {draft.excludes.splice(i,1);draw();}))) : null,
       toggle(autoText(),mode === "auto",on => {draft.discovery=on?"auto":"manual";draw();}),
-      !entry.targets?.some(x => x.source === "catalog") && small(customText()),
+      !entry.spellings?.length && !entry.targets?.some(x => x.source === "catalog") && small(customText()),
       el("details",null,el("summary",{text:tr("添加成员","Add member")}),memberInputs("","",x => {
         insert(draft,x,draft.members.length,mode);draw();
       },tr("加入","Add"))),
