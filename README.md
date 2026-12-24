@@ -171,9 +171,19 @@ Pass provider credentials to the service environment. Set `NEXUS_PROVIDERS_FILE`
 
 ## 📖 Usage
 
-Open `/ui`, configure a registered provider under **Providers**, and choose a text model exposed by `GET /v1/models`. For Gemini, add an official Developer API key to the `gemini` provider or set `NEXUS_GEMINI_API_KEY` before startup. In **Connect**, issue a client key and copy it into your SDK configuration.
+Open `/ui`, add a key to a backend under **Models & backends**, and choose a text model exposed by `GET /v1/models`. For Gemini, add an official Developer API key to the `gemini` backend or set `NEXUS_GEMINI_API_KEY` before startup. In **Connect**, issue a client key and copy it into your SDK configuration.
 
-Open **Model catalog** at `/ui#catalog` to look up a public alias. Combine task filters to find models suited to every selected use. For example, selecting general Q&A, complex analysis and chart interpretation includes the official GPT-6.2 Astra. Expand its row to see the basis for each use, its model card and the manual selection policy on `pkm-astra`. Capabilities, input/output modalities, PKM workflow assignments, selection policy, backend state, lifecycle and custom tags each have their own filter. Editing a tag persists it against the exact provider and model in SQLite. Catalog filters do not affect routing.
+**Models & backends** (`/ui#models`) has one row per model, most used in the last 7 days first. Dated snapshots and models that cannot chat are hidden until you ask for them. Pick a backend on the left for its keys and settings. The row menu runs a checkup, opens its requests, adds an alias, hides the model from the chat catalog and edits its tags. Tags are stored per backend and model in SQLite and do not affect routing, except `chat-hidden`.
+
+### One model from several backends
+
+When two or more backends list the same chat or embedding model, Nexus treats it as one model with one name and one routing document. `glm-5.3-flash`, `z-ai/glm-5.3-flash` and `glm-5.3-flash:cloud` all follow the same choice, and `GET /v1/models` lists the model once. Expand its row to compare price, context, recent failures, latency and checkup results, and set each backend to **In use**, **Backup** or **Off**.
+
+- Until you choose, the order is automatic. A change applies to the next request; only a tool call already in progress stays on its backend.
+- An embedding model goes to a single backend and never fails over, because vectors from different backends may not match. Rebuild your index after changing it.
+- To force one backend for a request, send `X-Nexus-Provider` or write the model as `<backend>/<model>`.
+
+**Try** (`/ui#tester`) sends one message to one or two models side by side and can replay a logged request. Its checkup runs text, tool, image, JSON Schema and custom tool requests through each client protocol and keeps the results. Both call the real backend and are billed.
 
 ### Configure Clients
 
@@ -221,7 +231,7 @@ See full SOP: [docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.m
 
 ## Model routing
 
-Open `/ui#routing` to inspect aliases, adjusted auto names, multiple backends and problems. Search the full catalog with at least two characters for up to 50 names. Reorder, pin, exclude and edit reasoning effort in a draft, then save once. Preview the saved plan with an optional client key. The catalog can add a member or prefer a backend. Tester cards show `route_us` and `catalog_wait_ms`.
+Open `/ui#routing` to inspect aliases, adjusted names, multiple backends and problems. Search the full catalog with at least two characters for up to 50 names. Reorder, pin, exclude and edit reasoning effort in a draft, then save once. Preview the saved plan with an optional client key. Each target shows its 7-day requests, failures and checkup result.
 
 A route binds a client-facing alias to an upstream model. Create it in `/ui`, or seed a fresh database with `config/model_routes.yaml`. Use a model ID available to your provider account.
 
@@ -275,8 +285,8 @@ If you're running in an air-gapped or firewall-restricted environment:
 
 | Endpoint | Protocol | Description |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway Console UI (Overview, Providers, Routing and Preview, Tester, Requests & Usage, Connect, Catalog) |
-| `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags |
+| `GET /ui` | - | Gateway console (Overview, Requests & Usage, Models & backends, Routing, Try, Connect) |
+| `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags. `snapshot_of` names the undated release of a snapshot, `shared` the common name of a model several backends list; the top-level `shared` map gives each such name its strategy and targets in order. |
 | `PATCH /api/gateway/model-catalog/tags` | Admin | Apply `add` and `remove` tag lists to `models: [{provider_id, id}]` atomically |
 | `GET /api/gateway/chat-catalog` | Admin | Chat catalog rules, and for each published text-chat model whether it is listed and which rule drops each route |
 | `PUT /api/gateway/chat-catalog/rules` | Admin | Set `disabled_providers` and `hide: [{pattern, provider?}]` (`*` wildcard; default hides `*:free`). A field left out is kept. The `chat-hidden` catalog tag hides one backend model. Only the text-chat policy uses these rules. |
@@ -310,18 +320,20 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `GET /api/gateway/routing/catalog` | Internal | Inspect catalog freshness, refresh failures and retry times. |
 | `POST /api/gateway/routing/cleanup` | Internal | Remove members and exclusions for deleted backends. Returns total and per-name row counts. |
 | `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |
-| `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset always-on per-provider / per-model usage & latency counters |
+| `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | Internal | Read or reset in-memory per-provider / per-model usage & latency counters, which restart with the process. Use the ledger below for history. |
 | `GET /api/gateway/models/matrix` | Internal | List supporting backends grouped by canonical model ID |
 | `POST /api/gateway/cooldown/clear` | Internal | Clear backend and per-key cooldown timers |
+| `GET /api/gateway/usage` | Internal | Usage ledger summary. `group_by=target` groups by backend and its own model name; `upstream` filters by that name, here and in `/api/gateway/requests`. |
 | `GET /api/gateway/test/plan?model=…&provider=…` | Internal | Resolve a backend, native model, model kind and available tests |
-| `POST /api/gateway/test` | Internal | Run an applicable chat, embedding or reranking probe, optionally selected with `protocol` |
+| `POST /api/gateway/test` | Internal | Send one real request through the gateway: `model`, `provider`, `protocol`, `prompt`, `system`, `image` (data URL), `effort`, `tool` (`function` or `custom`), `stream`. `replay` sends the logged body of a request ID again. `check` runs one checkup item and keeps its result. |
+| `GET /api/gateway/model-checks` | Internal | Checkup items with the protocols they apply to, and the latest result of each |
 | `GET /monitor` | Internal | Request monitor dashboard |
 
 ### Backend catalog and model tests
 
 Provider listings and catalog refreshes return `model_entries` and a `models` ID list in the same order. The display groups chat, embedding, rerank, image, audio, video, moderation and other models. Within each group the order is active, scheduled for retirement, unknown and retired. Each group sorts by backend listing date or vendor release date, newest first with missing dates last, then by natural ID order and exact ID. Routing uses its configured priorities.
 
-The test bench checks four protocols for chat models, two indexed vectors for embeddings, and the ordering and scores of two documents for rerankers. Aliases resolve to a single backend and native model for each test. Send `{"model":"my-search","protocol":"auto"}` to select a probe. Inapplicable protocols and modes return HTTP 422 with `not_applicable`. Set `model_capabilities: {internal-v2: [embedding]}` in the corresponding provider entry to declare a private model's operations.
+A checkup covers four protocols for chat models. Embedding models are tested with two indexed vectors, rerankers with the ordering and scores of two documents. Aliases resolve to a single backend and native model for each test. Send `{"model":"my-search","protocol":"auto"}` to select a probe. Inapplicable protocols and modes return HTTP 422 with `not_applicable`. Set `model_capabilities: {internal-v2: [embedding]}` in the corresponding provider entry to declare a private model's operations.
 
 `released_on`, `listed_on` and `retires_on` carry a date and its source. A date can have month precision or an earliest-date qualification. Missing dates are omitted. OpenRouter endpoint deprecation has its own label. Published schedules match the API host and exact model ID. [Google model calendar](https://aistudio.google.com/docs/deprecations) · [Anthropic model fields](https://platform.claude.com/docs/en/api/models/list) · [OpenRouter model fields](https://openrouter.ai/docs/guides/overview/models)
 

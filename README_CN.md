@@ -171,9 +171,19 @@ NEXUS_VERBOSE=1 ./nexus
 
 ## 📖 使用方法
 
-打开 `/ui`，在「后端」中配置已注册的 Provider，再从 `GET /v1/models` 选一个对话模型。使用 Gemini 时，可为 `gemini` 后端添加官方 Developer API 密钥，或在启动前设置 `NEXUS_GEMINI_API_KEY`。在「接入」中创建客户端密钥，供 SDK 使用。
+打开 `/ui`，在「模型与后端」中为后端添加密钥，再从 `GET /v1/models` 选一个对话模型。使用 Gemini 时，可为 `gemini` 后端添加官方 Developer API 密钥，或在启动前设置 `NEXUS_GEMINI_API_KEY`。在「接入」中创建客户端密钥，供 SDK 使用。
 
-「模型目录」位于 `/ui#catalog`。搜索公共别名可以看到实际承接它的后端模型。可组合筛选用途、模型类型、输入与输出模态、后端状态、生命周期和自定义标签。勾选一行或多行即可添加或移除标签。标签按后端和原始模型 ID 保存在 SQLite，目录刷新和服务重启后继续有效。展开模型可查看用途、别名和有来源的日期。
+「模型与后端」（`/ui#models`）一个模型一行，最近 7 天用得多的排在前面。带日期的快照和不能对话的模型默认隐藏，勾选后显示。点左侧的后端可管理密钥和设置。行菜单可以做体检、看请求、取别名、从聊天目录隐藏和改标签。标签按后端和原始模型 ID 保存在 SQLite，除 `chat-hidden` 外不影响路由。
+
+### 多家后端提供同一个模型
+
+两家以上后端都列出同一个对话或向量模型时，Nexus 把它当成一个模型，只有一个名字和一份路由配置。`glm-5.3-flash`、`z-ai/glm-5.3-flash`、`glm-5.3-flash:cloud` 都按同一个选择走，`GET /v1/models` 里只列一次。展开这一行可以比较各家的价格、上下文、近期失败、耗时和体检结果，并把每家设为「使用中」「备用」或「停用」。
+
+- 没选过时由 Nexus 自动排序。修改后从下一个请求起生效，只有正在进行的工具调用留在原后端。
+- 向量模型只走一家，失败时也不换后端，因为不同后端算出的向量可能对不上。换后端后要重建索引。
+- 某个请求要强制走某一家时，带上 `X-Nexus-Provider`，或把模型写成 `<后端>/<模型>`。
+
+「试用」（`/ui#tester`）把一条消息发给一个或两个模型并排比较，也能重放日志里的请求。其中的协议体检用各种客户端协议测试文字、工具、图片、JSON Schema 和自定义工具，并保存结果。两者都会真的调用后端并计费。
 
 ### 配置客户端
 
@@ -221,7 +231,7 @@ export GEMINI_API_KEY="sk-your-nexus-key"
 
 ## 模型路由
 
-在 `/ui#routing` 按名字查看别名、已调整的自动发现名、多后端和问题名。输入至少两个字符可搜索全部目录，最多返回 50 个名字。拖动、固定、排除和推理强度修改先进入草稿，一次保存。预演使用已保存的配置，可选择客户端密钥检查权限和实际顺序。目录页可以加入路由或设为首选，测试台显示 `route_us` 和 `catalog_wait_ms`。
+在 `/ui#routing` 按名字查看别名、已调整的名字、多后端和问题名。输入至少两个字符可搜索全部目录，最多返回 50 个名字。拖动、固定、排除和推理强度修改先进入草稿，一次保存。预演使用已保存的配置，可选择客户端密钥检查权限和实际顺序。每个目标显示最近 7 天的请求、失败和体检结果。
 
 路由把客户端别名绑定到上游模型。可在 `/ui` 创建绑定，或用 `config/model_routes.yaml` 初始化新库。将示例中的目标替换为当前后端实际提供的模型 ID。
 
@@ -275,8 +285,8 @@ brew services restart oauth-llm-nexus
 
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway 控制台 UI（总览、后端与模型、名字路由与预演、模型测试台、请求与用量、客户端接入、模型目录） |
-| `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
+| `GET /ui` | - | 网关控制台（总览、请求与用量、模型与后端、路由、试用、接入） |
+| `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签。`snapshot_of` 是快照对应的正式名，`shared` 是多家共有模型的统一名字；顶层 `shared` 给出每个统一名字的策略和目标顺序。 |
 | `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
 | `GET /api/gateway/chat-catalog` | 管理 | 聊天目录规则，以及每个已发布文本对话模型是否列出、各后端路由被哪条规则剔除 |
 | `PUT /api/gateway/chat-catalog/rules` | 管理 | 设置 `disabled_providers` 和 `hide: [{pattern, provider?}]`（`*` 通配，默认隐藏 `*:free`），未提供的字段保持不变。模型目录标签 `chat-hidden` 隐藏单个后端模型。规则只作用于文本对话策略接口。 |
@@ -310,11 +320,13 @@ brew services restart oauth-llm-nexus
 | `GET /api/gateway/routing/catalog` | 内部 | 查看目录新鲜度、刷新失败和下次重试时间。 |
 | `POST /api/gateway/routing/cleanup` | 内部 | 清理已删除后端的成员与排除项，返回总行数和每个名字的删除行数。 |
 | `GET /api/gateway/routing/inputs` | 内部 | 导出路由输入（后端顺序、目录模型 ID 与类型、绑定、策略），不含 Key、URL 和请求头，用于路由等价测试 |
-| `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | 内部 | 查询或重置常驻多维度请求 / 延迟 / Token 统计 |
+| `GET /api/gateway/stats` / `POST /api/gateway/stats/reset` | 内部 | 查询或重置内存里的请求 / 延迟 / Token 计数，重启后清零。历史数据用下面的账本接口。 |
 | `GET /api/gateway/models/matrix` | 内部 | 按归一化模型 ID 聚合列出所有支持的后端矩阵 |
 | `POST /api/gateway/cooldown/clear` | 内部 | 清除后端及每把 Key 的冷却状态 |
+| `GET /api/gateway/usage` | 内部 | 用量账本汇总。`group_by=target` 按后端和它自己的模型名分组；`upstream` 按该模型名过滤，`/api/gateway/requests` 同样支持。 |
 | `GET /api/gateway/test/plan?model=…&provider=…` | 内部 | 解析可用后端与原始模型 ID，返回类型和适用测试 |
-| `POST /api/gateway/test` | 内部 | 按模型选择对话、向量或重排测试。可用 `protocol` 指定其中一项 |
+| `POST /api/gateway/test` | 内部 | 经网关发一次真实请求：`model`、`provider`、`protocol`、`prompt`、`system`、`image`（data URL）、`effort`、`tool`（`function` 或 `custom`）、`stream`。`replay` 重发某个请求 ID 的日志报文，`check` 执行一项体检并保存结果。 |
+| `GET /api/gateway/model-checks` | 内部 | 体检项目、各项适用的协议和最近一次结果 |
 | `GET /monitor` | 内部 | 请求监控面板 |
 
 ### 后端目录与模型测试

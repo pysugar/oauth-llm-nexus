@@ -148,6 +148,7 @@ Declarative per-provider edits of the outgoing inference body (`internal/gateway
    - `failover`: Orders healthy non-cooled candidates first, placing candidates in cooldown after healthy ones so traffic fails over immediately when keys/rates degrade.
 4. **Catalog Discovery (`HasExactModel` + `CanonicalModelID` Fallback)**: If no explicit DB `ModelRoute` exists (or a non-pinned alias has only unregistered bindings), checks `internal/gateway/provider/catalog.go` (pre-warmed in background at startup, singleflight-deduplicated per provider) first for exact model ID matches, and when none match verbatim, falls back to canonical matches via `CanonicalModelID` (e.g., `deepseek-r1` matching `deepseek-reasoner`, `DeepSeek-R1`, `deepseek/deepseek-r1:free`).
    - **OpenRouter Free-Only Filtering**: By default (`free_only: true` in `openrouter` preset & `config/providers.yaml`), OpenRouter catalog discovery retains only zero-cost text models (e.g. `openrouter/free` and models with `0` prompt/completion/request/reasoning pricing and `"text"` output modality). Toggle at runtime via `PATCH /api/gateway/providers/openrouter`, `/ui`, or `NEXUS_OPENROUTER_FREE_ONLY=false` (explicit `ModelRoute` entries and `openrouter/<model>` prefixes continue to work regardless).
+   - **Shared models**: When two or more backends list the same chat or embedding model (equal `CanonicalModelID`), the routing table holds one entry for it and every spelling points there. One routing document therefore orders, backs up or excludes its backends for all spellings, and client model lists show one name. An embedding model without a saved choice keeps a single target, since vectors from different backends may not match.
 5. **No eligible backend.** An unknown model or explicitly named unregistered provider returns 404. An unavailable registered provider or unusable pinned binding returns 503. Saved unregistered bindings remain visible in the console. [Router](../../internal/gateway/router/router.go)
 
 ### Key Rotation & Failure Handling
@@ -188,10 +189,11 @@ The `/api/gateway/*` endpoints (protected by `NEXUS_ADMIN_PASSWORD` when set) ex
 | `POST /api/gateway/models/{client}/failover` | Materialize all discovered supporting backends for `{client}` into priority-ordered failover DB routes |
 | `PUT /api/gateway/policy` / `PUT /api/gateway/models/{client}/policy` | Set per-model strategy: `"failover"`, `"pinned"`, `"rotate"`, `"usage"` (least used) or `"fastest"` |
 | `POST /api/gateway/cooldown/clear` | Clear cooldowns (provider-level and per-key) for one provider or all providers |
-| `POST /api/gateway/test` | Execute a live protocol compatibility probe (`openai-chat`, `openai-responses`, `anthropic`, `gemini`, supporting `stream` & `tools`) with optional pinned `provider` |
+| `POST /api/gateway/test` | Send one real request through the gateway, with an optional pinned `provider`, `system`, `image`, `effort`, `tool` and `stream`; `replay` sends a logged request again, `check` runs one checkup item and keeps its result |
+| `GET /api/gateway/model-checks` | Checkup items, the protocols each applies to, and the latest results per backend and model |
 | `GET /api/gateway/overview` | What needs attention (repeated failures, cooldowns, refused keys, unreadable model lists, broken routes, content lost in translation, spend caps from 80%), usage per day, backends with their state and the costliest models: `from`, `tz` |
-| `GET /api/gateway/usage` | Usage ledger summary with costs, failures and first-token p50/p95: `group_by=provider\|model\|caller\|key\|status\|day\|hour` (`tz` = IANA zone for `day` and `hour`), plus the filters of `/requests` |
-| `GET /api/gateway/requests` | Requests from the ledger, newest first: `from`, `to`, `status` (`ok`, `err` or a code), `model`, `provider`, `caller`, `q`, `converted`, `tests` (health checks are left out without it), `limit`, `before`; the first page also returns the filter choices |
+| `GET /api/gateway/usage` | Usage ledger summary with costs, failures and first-token p50/p95: `group_by=provider\|model\|target\|caller\|key\|status\|day\|hour` (`target` = backend and its own model name; `tz` = IANA zone for `day` and `hour`), plus the filters of `/requests` |
+| `GET /api/gateway/requests` | Requests from the ledger, newest first: `from`, `to`, `status` (`ok`, `err` or a code), `model`, `upstream`, `provider`, `caller`, `q`, `converted`, `tests` (health checks are left out without it), `limit`, `before`; the first page also returns the filter choices |
 | `GET /api/gateway/requests/{id}` | One request by its `X-Nexus-Request-Id`: ledger row, routing, every upstream attempt, conversion changes and masked payloads (while the request log keeps them) |
 | `GET/PUT/DELETE /api/gateway/prices` | Model price overrides (USD per 1M tokens); `?provider=&model=` shows effective metadata |
 | `GET/PUT/DELETE /api/gateway/caps` | Spend caps: `subject` = `caller:<key name>` or `key:<provider>#<fp>`, `period` day\|month, `usd`, `tokens` |
@@ -226,10 +228,12 @@ curl -s -X DELETE localhost:8080/api/gateway/keys/pkm-app                       
 ```
 
 The standalone Magpie-inspired console at **`GET /ui`** (`internal/ui/`) consumes these endpoints alongside `/api/model-routes`, `/api/config/apikey`, and `/api/request-logs` (the switch and retention) to provide:
-- Split-pane **Providers & Catalog** inspection with per-key health pills, `round-robin` / `sticky` key relay switch, live `Enabled` / `Free Only` / `Include Non-Chat` switches, preferred protocol selector, inline `+ Add` / `×` key management, real-time telemetry tiles, and inline model probing
-- **Routing & Model Matrix** with dedicated `Model Matrix` tab listing all supporting backends per canonical model (`TargetModel`, native protocols, EWMA latency), one-click primary switching, and `⚡ Sync Failover Group`
-- **4-Protocol Compatibility Tester** (`OpenAI Chat Completions`, `OpenAI Responses`, `Anthropic Messages`, and `Google Gemini`) across `Sync JSON`, `Stream SSE`, and `Tool Call` modes with full wire request/response inspection
-- **Connect & Activity** with copyable `Shell` / `curl` / `Python SDK` snippets (including `@google/genai` & Gemini CLI) and expandable recent request logs
+- **Overview**: what needs attention, 7-day usage and spend
+- **Requests & Usage**: the ledger with filters, and one request with every upstream attempt and conversion
+- **Models & backends**: one row per model with its backends compared and set to in use, backup or off; backend keys and settings; chat catalog rules
+- **Routing**: aliases and adjusted names, edited as a draft, with a preview
+- **Try**: one message to one or two models, replay of a logged request, and the protocol checkup
+- **Connect**: setup snippets per client tool
 - **Client Keys** panel (Connect view, backed by `/api/gateway/keys`): issue keys with provider toggle pills and model aliases, one-time plaintext reveal with "use in snippets", inline allowlist editing, enable/disable, delete, and per-key request/error/token counters
 
 v1.2.1 also mounts an account dashboard at `/`. The supported Provider management surface for this phase is `/ui`.
