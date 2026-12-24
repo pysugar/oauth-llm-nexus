@@ -103,7 +103,7 @@ func (q *query) split() (string, string) {
 }
 
 func (q *query) binding(name, id string) models.ModelRoute {
-	for _, r := range q.table.routes[name].Members {
+	for _, r := range q.table.routes[q.table.Doc(name)].Members {
 		if r.TargetProvider == id {
 			return r
 		}
@@ -125,8 +125,16 @@ func (q *query) exact(v provider.RoutingView, name string) bool {
 	return ok
 }
 
+// shared returns the backend's own name for a model several backends serve, "" when it is not one.
+func (q *query) shared(name, id string) string {
+	if e := q.table.entry(name); e != nil {
+		return e.picks[id]
+	}
+	return ""
+}
+
 func (q *query) prefixEvidence(id, rest string) (bool, bool) {
-	if e := q.table.names[q.Name]; e != nil && (e.configuredTargets() || e.Origin == StaleFallback) {
+	if e := q.table.entry(q.Name); e != nil && (e.configuredTargets() || e.Origin == StaleFallback) {
 		return false, true
 	}
 	if q.binding(rest, id).TargetModel != "" {
@@ -137,6 +145,9 @@ func (q *query) prefixEvidence(id, rest string) (bool, bool) {
 		return false, true
 	}
 	if q.exact(v, rest) {
+		return true, true
+	}
+	if q.shared(rest, id) != "" {
 		return true, true
 	}
 	if q.tierAvailable() {
@@ -180,7 +191,7 @@ func (q *query) resolve() *ir.GatewayError {
 			return q.explicit(id, rest, "prefix")
 		}
 	}
-	e := q.table.names[q.Name]
+	e := q.table.entry(q.Name)
 	if e != nil {
 		q.out.Strategy = e.Strategy
 		if e.configuredTargets() {
@@ -199,7 +210,7 @@ func (q *query) resolve() *ir.GatewayError {
 			return noBackend()
 		}
 		if e.Origin == StaleFallback {
-			for _, r := range q.table.routes[q.Name].Members {
+			for _, r := range q.table.routes[q.table.Doc(q.Name)].Members {
 				q.out.Trace = append(q.out.Trace, Decision{Target: Target{Provider: r.TargetProvider, Upstream: r.TargetModel, RouteID: r.ID, Source: "db"}, Stage: 2, Outcome: "skipped", Reason: "not_registered"})
 			}
 		}
@@ -230,6 +241,9 @@ func (q *query) explicit(id, bare, source string) *ir.GatewayError {
 		if prefix, rest := q.split(); bare == q.Name && prefix == id && !q.exact(v, q.Name) && q.exact(v, rest) {
 			bare = rest
 		}
+		if own := q.shared(bare, id); own != "" && !q.exact(v, bare) {
+			bare = own
+		}
 		upstream = v.P.MapModel(bare)
 	}
 	q.out.Strategy = models.StrategyPinned
@@ -244,7 +258,8 @@ func (q *query) explicit(id, bare, source string) *ir.GatewayError {
 
 // An exact match on a disabled backend must not suppress canonical fallback.
 func (q *query) tierAvailable() bool {
-	if q.Mode == Inventory {
+	e := q.table.entry(q.Name)
+	if q.Mode == Inventory && (e == nil || !e.Shared()) {
 		for _, v := range q.table.providers {
 			if q.exact(v, q.Name) {
 				return true
@@ -252,7 +267,6 @@ func (q *query) tierAvailable() bool {
 		}
 		return false
 	}
-	e := q.table.names[q.Name]
 	if e == nil || e.Mode == Manual {
 		return false
 	}
@@ -265,7 +279,20 @@ func (q *query) tierAvailable() bool {
 }
 
 func (q *query) chatTier(isExact bool) *ir.GatewayError {
-	if isExact && q.Mode == Inventory {
+	e := q.table.entry(q.Name)
+	if e != nil && e.Kind == provider.Embedding {
+		if q.Kind == provider.Chat && q.Mode != Inventory {
+			return nil
+		}
+		// Vectors of two backends may not match, so nothing but a saved choice changes the backend.
+		for _, m := range e.Targets {
+			if p := q.table.byID[m.Provider].P; p.Available() && p.SupportsEmbeddings() {
+				return q.targets([]Target{m}, false)
+			}
+		}
+		return nil
+	}
+	if isExact && q.Mode == Inventory && (e == nil || !e.Shared()) {
 		var ts []Target
 		for _, v := range q.table.providers {
 			if q.exact(v, q.Name) {
@@ -276,7 +303,7 @@ func (q *query) chatTier(isExact bool) *ir.GatewayError {
 	}
 	if isExact {
 		if q.tierAvailable() {
-			return q.targets(q.table.names[q.Name].Targets, false)
+			return q.targets(e.Targets, false)
 		}
 		return nil
 	}

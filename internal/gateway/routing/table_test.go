@@ -174,3 +174,78 @@ func TestDiscoveryModesAndExclusions(t *testing.T) {
 		}
 	}
 }
+
+// A model listed by several backends is one entry under all its names.
+func TestSharedModel(t *testing.T) {
+	auto, manual := Auto, Manual
+	a, b := backend("a", "z-ai/glm-5.3-flash", "glm-5.1"), backend("b", "GLM-5.3-Flash", "GLM-5.3-Flash:free", "glm-5.1:free", "z-ai/GLM-5.1")
+	c := backend("c")
+	for _, p := range []*provider.Provider{a, b, c} {
+		p.StaticModels = append(p.StaticModels, map[string]string{"a": "qwen/qwen3-embedding-8b", "b": "Qwen3-Embedding-8B", "c": "qwen3-embedding-8b"}[p.ID])
+		p.Endpoints.OpenAIChat = "https://example.invalid"
+	}
+	configs := map[string]db.ModelRouting{}
+	planner := func() Planner {
+		compiler := NewCompiler(provider.NewRegistryWithProviders(nil, a, b, c), nil)
+		compiler.publishLocked(configs, 1)
+		return Planner{Compiler: compiler}
+	}
+	check := func(kind provider.ModelKind, names []string, want string) {
+		t.Helper()
+		p := planner()
+		for _, name := range names {
+			plan, ge := p.Plan(t.Context(), Request{Name: name, Kind: kind, DryRun: true})
+			got := ""
+			for _, x := range plan.Candidates {
+				got += x.Provider.ID + "=" + x.UpstreamModel + " "
+			}
+			if got != want {
+				t.Fatalf("%s: got %q, want %q (%v)", name, got, want, ge)
+			}
+		}
+	}
+	flash := []string{"glm-5.3-flash", "z-ai/glm-5.3-flash", "GLM-5.3-Flash", "GLM-5.3-FLASH"}
+	check(provider.Chat, flash, "a=z-ai/glm-5.3-flash b=GLM-5.3-Flash ")
+	check(provider.Chat, []string{"glm-5.1"}, "a=glm-5.1 b=z-ai/GLM-5.1 ")
+	// A backend's free variant stays apart, and naming a backend goes only there.
+	check(provider.Chat, []string{"GLM-5.3-Flash:free"}, "b=GLM-5.3-Flash:free ")
+	check(provider.Chat, []string{"b/glm-5.3-flash"}, "b=GLM-5.3-Flash ")
+	p := planner()
+	if plan, ge := p.Plan(t.Context(), Request{Name: "glm-5.3-flash", ProviderOverride: "b"}); ge != nil || plan.Candidates[0].UpstreamModel != "GLM-5.3-Flash" {
+		t.Fatal(plan, ge)
+	}
+	names := p.Compiler.Load().Names()
+	if !slices.Contains(names, "glm-5.3-flash") || slices.Contains(names, "GLM-5.3-Flash") || slices.Contains(p.Compiler.Load().AllNames(), "z-ai/glm-5.3-flash") {
+		t.Fatal(names)
+	}
+
+	// One choice covers every name, and a backend turned off is never used.
+	pick := func(id, model string) []models.ModelRoute {
+		return []models.ModelRoute{{TargetProvider: id, TargetModel: model}}
+	}
+	configs["glm-5.3-flash"] = db.ModelRouting{Discovery: &auto, Members: pick("b", "GLM-5.3-Flash")}
+	check(provider.Chat, flash, "b=GLM-5.3-Flash a=z-ai/glm-5.3-flash ")
+	configs["glm-5.3-flash"] = db.ModelRouting{Discovery: &auto, Members: pick("b", "GLM-5.3-Flash"), Excludes: map[string]bool{"a": true}}
+	check(provider.Chat, flash, "b=GLM-5.3-Flash ")
+	// So does one saved before the names were joined.
+	delete(configs, "glm-5.3-flash")
+	configs["z-ai/glm-5.3-flash"] = db.ModelRouting{Members: pick("b", "GLM-5.3-Flash")}
+	check(provider.Chat, flash, "b=GLM-5.3-Flash ")
+	if doc := planner().Compiler.Load().Doc("glm-5.3-flash"); doc != "z-ai/glm-5.3-flash" {
+		t.Fatal(doc)
+	}
+
+	// An embedding model keeps to one backend until someone chooses another.
+	embed := []string{"qwen3-embedding-8b", "Qwen3-Embedding-8B", "qwen/qwen3-embedding-8b"}
+	check(provider.Embedding, embed, "c=qwen3-embedding-8b ")
+	check(provider.Chat, embed, "")
+	configs["qwen3-embedding-8b"] = db.ModelRouting{Discovery: &manual, Members: pick("a", "qwen/qwen3-embedding-8b")}
+	check(provider.Embedding, embed, "a=qwen/qwen3-embedding-8b ")
+
+	// A key allowed one of the names may use the model.
+	table := planner().Compiler.Load()
+	only := func(name string) bool { return name == "GLM-5.3-Flash" }
+	if !table.Allows(only, "glm-5.3-flash") || table.Allows(only, "glm-5.1") {
+		t.Fatal("allowlist")
+	}
+}

@@ -73,7 +73,7 @@ func (p *Planner) Plan(ctx context.Context, r Request) (*Plan, *ir.GatewayError)
 }
 
 func (q *query) run() *ir.GatewayError {
-	if q.AllowsModel != nil && !q.AllowsModel(q.Name) {
+	if !q.table.Allows(q.AllowsModel, q.Name) {
 		return denied()
 	}
 	q.Name = q.out.ClientModel

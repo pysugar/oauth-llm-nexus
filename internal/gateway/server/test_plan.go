@@ -27,7 +27,7 @@ type modelTestPlan struct {
 
 func (s *Server) modelTestPlan(ctx context.Context, model, pin string, native bool, candidateID uint) (*modelTestPlan, *ir.GatewayError) {
 	caller := clientkey.FromContext(ctx)
-	if ge := checkCallerModel(caller, model); ge != nil {
+	if ge := s.checkCallerModel(caller, model); ge != nil {
 		return nil, ge
 	}
 	var selected models.ModelRoute

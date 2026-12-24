@@ -202,14 +202,14 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 		t.Fatalf("expected nvidia/nemotron-3.5-super-vl:free on openrouter, got %+v", plan.Candidates)
 	}
 
-	// Preserve the upstream vendor namespace when only NVIDIA advertises the full model ID.
+	// The backend using the name as written keeps its vendor namespace; the other one serving the same model backs it up.
 	plan, ge = r.Plan(t.Context(), routing.Request{Name: "google/gemma-4-31b-it", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
 		t.Fatalf("resolve google/gemma-4-31b-it failed: %v", ge)
 	}
-	if len(plan.Candidates) != 1 ||
+	if len(plan.Candidates) != 2 ||
 		plan.Candidates[0].Provider.ID != "nvidia" ||
-		plan.Candidates[0].UpstreamModel != "google/gemma-4-31b-it" {
+		plan.Candidates[0].UpstreamModel != "google/gemma-4-31b-it" || plan.Candidates[1].UpstreamModel != "Gemma-4-31B-IT" {
 		t.Fatalf("expected google/gemma-4-31b-it on nvidia, got %+v", plan)
 	}
 
@@ -238,10 +238,10 @@ func TestRouterPrecedenceCooldownAndPolicy(t *testing.T) {
 	})
 	plan, ge = r.Plan(t.Context(), routing.Request{Name: "Gemma-4-31B-IT", ProviderOverride: "", Wait: provider.DefaultCatalogWait})
 	if ge != nil {
-		t.Fatalf("expected inactive google route to fall through to amd catalog, got %v", ge)
+		t.Fatalf("expected inactive google route to fall through to the catalogs, got %v", ge)
 	}
-	if len(plan.Candidates) != 1 || plan.Candidates[0].Provider.ID != "amd" {
-		t.Fatalf("expected amd catalog candidate when google OAuth unavailable, got %+v", plan)
+	if len(plan.Candidates) != 2 || plan.Candidates[0].Provider.ID != "nvidia" || plan.Candidates[1].Provider.ID != "amd" {
+		t.Fatalf("expected the catalog candidates when google OAuth unavailable, got %+v", plan)
 	}
 }
 

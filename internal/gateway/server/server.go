@@ -137,7 +137,7 @@ func (s *Server) HandleGeminiModels(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ir.NewError(status, code, "native Gemini actions require the gemini provider"))
 			return
 		}
-		if ge := checkCallerDirect(clientkey.FromContext(r.Context()), "gemini", modelID); ge != nil {
+		if ge := s.checkCallerDirect(clientkey.FromContext(r.Context()), "gemini", modelID); ge != nil {
 			s.recordError(r, "", modelID, ge.HTTPStatus, 0, ge.Message) // denied before any upstream: not a provider error
 			s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 			return
@@ -478,7 +478,7 @@ func parseGeminiModelsPath(method, path string) (model string, action string, is
 func (s *Server) handleGeminiModelGet(w http.ResponseWriter, r *http.Request, modelID string) {
 	ctx := r.Context()
 	caller := clientkey.FromContext(ctx)
-	if ge := checkCallerModel(caller, modelID); ge != nil {
+	if ge := s.checkCallerModel(caller, modelID); ge != nil {
 		s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 		return
 	}

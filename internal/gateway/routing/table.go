@@ -47,7 +47,16 @@ type Entry struct {
 	Origin   Origin   `json:"origin"`
 	Targets  []Target `json:"targets"`
 	Stale    []uint   `json:"stale,omitempty"`
+	// Spellings are the names backends list a shared model under. Each of them reaches this entry.
+	Spellings []string `json:"spellings,omitempty"`
+	// Kind is set for a shared model.
+	Kind  provider.ModelKind `json:"kind,omitempty"`
+	doc   string             // the name its saved configuration is under
+	picks map[string]string  // backend to its own name for a shared model
 }
+
+// Shared tells whether the entry stands for one model under all its names.
+func (e Entry) Shared() bool { return len(e.Spellings) > 0 }
 
 type InputStamp struct {
 	Routes, Catalog uint64
@@ -65,7 +74,7 @@ type Table struct {
 }
 
 func (t *Table) Lookup(name string) (Entry, bool) {
-	e := t.names[name]
+	e := t.entry(name)
 	if e == nil {
 		return Entry{}, false
 	}
@@ -77,16 +86,99 @@ func (t *Table) Lookup(name string) (Entry, bool) {
 	return out, true
 }
 
+// entry finds a name, or the shared model that name is another way of writing.
+func (t *Table) entry(name string) *Entry {
+	if e := t.names[name]; e != nil {
+		return e
+	}
+	if e := t.names[provider.CanonicalModelID(name)]; e != nil && e.Shared() {
+		return e
+	}
+	return nil
+}
+
+// Doc is the name the routing configuration of name is saved under.
+func (t *Table) Doc(name string) string {
+	if e := t.entry(name); e != nil {
+		return e.doc
+	}
+	return name
+}
+
+// Allows applies a client key's model allowlist, which may write a shared model any way.
+func (t *Table) Allows(allowed func(string) bool, name string) bool {
+	if allowed == nil || allowed(name) {
+		return true
+	}
+	e := t.entry(name)
+	return e != nil && e.Shared() && (allowed(e.Name) || slices.ContainsFunc(e.Spellings, allowed))
+}
+
 // Provider returns the backend's inventory this table was built from.
 func (t *Table) Provider(id string) (provider.RoutingView, bool) {
 	v, ok := t.byID[id]
 	return v, ok
 }
 
-// AllNames includes configured names which have no routable targets.
-func (t *Table) AllNames() []string { return slices.Sorted(maps.Keys(t.names)) }
+// AllNames includes configured names which have no routable targets, and a shared model once.
+func (t *Table) AllNames() []string {
+	names := make([]string, 0, len(t.names))
+	for name, e := range t.names {
+		if name == e.Name {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
 
 func (t *Table) Names() []string { return slices.Clone(t.listed) }
+
+// sharedModels finds the chat and embedding models listed by several backends, by canonical ID. A
+// saved configuration covers every name of its model, even while a single backend lists it. The
+// result is keyed by each name in use.
+func sharedModels(views []provider.RoutingView, routes map[string]db.ModelRouting) map[string]*Entry {
+	out := map[string]*Entry{}
+	for _, kind := range []provider.ModelKind{provider.Chat, provider.Embedding} {
+		picks := map[string]map[string]string{}
+		for _, v := range views {
+			for id := range v.RangeKind(kind) {
+				name := provider.CanonicalModelID(id)
+				if picks[name] == nil {
+					picks[name] = map[string]string{}
+				} else if picks[name][v.P.ID] != "" {
+					continue
+				}
+				// A backend takes part with one model. Its other variants, such as a free tier next
+				// to the paid one, stay names of their own.
+				if own, _, ok := v.Match(name, kind); ok {
+					picks[name][v.P.ID] = own
+				}
+			}
+		}
+		for name, own := range picks {
+			_, configured := routes[name]
+			spellings := slices.Compact(slices.Sorted(maps.Values(own)))
+			if out[name] != nil || len(own) == 0 || len(own) < 2 && (!configured || spellings[0] == name) {
+				continue
+			}
+			e := &Entry{Name: name, Kind: kind, doc: name, Mode: Auto, Strategy: models.StrategyFailover, Origin: Discovered, Spellings: spellings, picks: own}
+			if !configured {
+				for _, id := range spellings {
+					if _, ok := routes[id]; ok {
+						e.doc = id // configured before the names were joined
+						break
+					}
+				}
+			}
+			out[name] = e
+			for _, id := range spellings {
+				out[id] = e
+			}
+		}
+	}
+	return out
+}
 
 // compile consumes an immutable routing configuration ordered by priority and row ID.
 func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, stamp InputStamp) *Table {
@@ -105,8 +197,19 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 		t.byID[v.P.ID] = v
 		t.stamp.Generations[v.P.ID] = v.Generation
 	}
+	shared := sharedModels(views, routes)
+	for name, e := range shared {
+		t.names[name] = e
+	}
 	for name, cfg := range routes {
-		e := &Entry{Name: name, Strategy: cfg.Strategy, Origin: PolicyOnly, Mode: Auto, Explicit: cfg.Discovery != nil, Excludes: cfg.Excludes}
+		e := &Entry{Name: name, doc: name}
+		if s := shared[name]; s != nil {
+			if s.doc != name {
+				continue
+			}
+			e = s
+		}
+		e.Strategy, e.Origin, e.Mode, e.Explicit, e.Excludes = cfg.Strategy, PolicyOnly, Auto, cfg.Discovery != nil, cfg.Excludes
 		if cfg.Discovery != nil {
 			e.Mode = *cfg.Discovery
 		} else if len(cfg.Members) > 0 {
@@ -117,7 +220,7 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 		} else if len(cfg.Members) > 0 {
 			e.Origin = Mixed
 		}
-		t.names[name] = e
+		t.names[e.Name] = e
 		if len(cfg.Members) == 0 {
 			continue
 		}
@@ -137,17 +240,32 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 			e.Mode = Auto
 			e.Targets = nil
 		} else {
-			t.listed = append(t.listed, name)
+			t.listed = append(t.listed, e.Name)
 		}
 	}
 	slices.Sort(t.listed)
 	for _, v := range views {
+		for name, e := range shared {
+			own := e.picks[v.P.ID]
+			if e.Kind != provider.Embedding || name != e.Name || own == "" || e.Mode == Manual {
+				continue
+			}
+			target := Target{Provider: v.P.ID, Upstream: v.P.MapModel(own), Source: "catalog"}
+			if e.Excludes[v.P.ID] {
+				e.excluded = append(e.excluded, target)
+			} else if !slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Provider == target.Provider }) {
+				e.Targets = append(e.Targets, target)
+			}
+		}
 		for id := range v.RangeModels {
 			e := t.names[id]
+			if e != nil && e.Shared() && (e.Kind != provider.Chat || e.picks[v.P.ID] != id) {
+				continue
+			}
 			if e == nil {
 				e = &entries[0]
 				entries = entries[1:]
-				*e = Entry{Name: id, Mode: Auto, Strategy: models.StrategyFailover, Origin: Discovered, Targets: targets[:0:1]}
+				*e = Entry{Name: id, doc: id, Mode: Auto, Strategy: models.StrategyFailover, Origin: Discovered, Targets: targets[:0:1]}
 				targets = targets[1:]
 				t.names[id] = e
 			}
@@ -159,13 +277,25 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 				e.excluded = append(e.excluded, target)
 				continue
 			}
-			if e.Origin == Mixed && slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Provider == target.Provider && m.Upstream == target.Upstream }) {
+			if e.Origin == Mixed && slices.ContainsFunc(e.Targets, func(m Target) bool {
+				return m.Provider == target.Provider && (e.Shared() || m.Upstream == target.Upstream)
+			}) {
 				continue
 			}
 			if len(e.Targets) == 0 {
-				t.listed = append(t.listed, id)
+				t.listed = append(t.listed, e.Name)
 			}
 			e.Targets = append(e.Targets, target)
+		}
+	}
+	for name, e := range shared {
+		if name != e.Name || slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Source == "db" }) {
+			continue
+		}
+		// Until someone chooses, the backend that uses the plain name goes first.
+		if i := slices.IndexFunc(e.Targets, func(m Target) bool { return e.picks[m.Provider] == name }); i > 0 {
+			first := e.Targets[i]
+			e.Targets = slices.Insert(slices.Delete(e.Targets, i, i+1), 0, first)
 		}
 	}
 	return t
@@ -275,7 +405,9 @@ func (c *Compiler) Start(ctx context.Context) {
 }
 
 // Bindings returns saved members in priority order, including disabled and stale entries.
-func (t *Table) Bindings(name string) db.ModelRouting {
+func (t *Table) Bindings(name string) db.ModelRouting { return t.saved(t.Doc(name)) }
+
+func (t *Table) saved(name string) db.ModelRouting {
 	cfg := t.routes[name]
 	if cfg.Strategy == "" {
 		cfg.Strategy = models.StrategyFailover
@@ -291,7 +423,7 @@ func (t *Table) Bindings(name string) db.ModelRouting {
 func (t *Table) Config() map[string]db.ModelRouting {
 	out := make(map[string]db.ModelRouting, len(t.routes))
 	for name := range t.routes {
-		out[name] = t.Bindings(name)
+		out[name] = t.saved(name)
 	}
 	return out
 }

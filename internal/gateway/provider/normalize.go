@@ -6,6 +6,7 @@ import (
 )
 
 var canonicalVendorPrefixes = []string{
+	"@cf/", // Cloudflare Workers AI
 	"deepseek/",
 	"deepseek-ai/",
 	"google/",
@@ -18,6 +19,7 @@ var canonicalVendorPrefixes = []string{
 	"nvidia/",
 	"microsoft/",
 	"z-ai/",
+	"zai-org/",
 	"thudm/",
 	"01-ai/",
 	"cohere/",
@@ -25,6 +27,7 @@ var canonicalVendorPrefixes = []string{
 	"stepfun-ai/",
 	"moonshotai/",
 	"minimax/",
+	"minimaxai/",
 	"x-ai/",
 	"perplexity/",
 	"nousresearch/",
@@ -38,7 +41,11 @@ var canonicalTierSuffixes = []string{
 	":exacto",
 	":nitro",
 	":extended",
+	":cloud", // Ollama's hosted models
 }
+
+// taggedCloud matches Ollama's hosted models with a size: gpt-oss:120b-cloud.
+var taggedCloud = regexp.MustCompile(`:(\d+b)-cloud$`)
 
 // CanonicalModelID normalizes vendor namespaces, routing suffixes (e.g. :free), casing,
 // and well-known official aliases so equivalent models across providers group cleanly.
@@ -59,6 +66,8 @@ func CanonicalModelID(rawID string) string {
 		}
 		s = trimmed
 	}
+
+	s = taggedCloud.ReplaceAllString(s, "-$1")
 
 	// Strip known vendor or catalog namespaces iteratively.
 	for {

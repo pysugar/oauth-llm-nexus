@@ -112,6 +112,8 @@ type nameSummary struct {
 	Preferred *routing.Target `json:"preferred"`
 	Problem   string          `json:"problem"`
 	Providers []string        `json:"providers"`
+	// Spellings are the names backends list a shared model under.
+	Spellings []string `json:"spellings,omitempty"`
 }
 
 func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +159,7 @@ func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 		if view == "problems" && problem == "" {
 			continue
 		}
-		summary := nameSummary{name, e.Mode, e.Explicit, e.Strategy, e.Origin, len(e.Targets), nil, problem, providers}
+		summary := nameSummary{name, e.Mode, e.Explicit, e.Strategy, e.Origin, len(e.Targets), nil, problem, providers, e.Spellings}
 		if len(e.Targets) > 0 {
 			summary.Preferred = &e.Targets[0]
 		}
@@ -191,6 +193,7 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	database := s.DB.WithContext(r.Context())
+	doc := s.Compiler.Latest().Doc(name)
 	if r.Method != http.MethodGet {
 		match := r.Header.Get("If-Match")
 		if match == "" {
@@ -216,7 +219,7 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 		}
 		s.routingDocs.Lock()
 		defer s.routingDocs.Unlock()
-		err := db.ReplaceRoutingName(database, name, match[1:17], cfg)
+		err := db.ReplaceRoutingName(database, doc, match[1:17], cfg)
 		if errors.Is(err, db.ErrRoutingRevision) {
 			routingError(w, 412, err.Error())
 			return
@@ -225,6 +228,12 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 			routingError(w, 500, "could not save routing document")
 			return
 		}
+		table := s.Compiler.Latest()
+		saved, _ := table.Lookup(name)
+		s.routing.affinity.release(func(model string) bool {
+			e, ok := table.Lookup(model)
+			return model == name || ok && e.Name == saved.Name
+		})
 		if r.Method == http.MethodDelete {
 			w.WriteHeader(204)
 			return
@@ -236,7 +245,7 @@ func (s *Server) HandleRoutingName(w http.ResponseWriter, r *http.Request) {
 	var rev string
 	err := database.Transaction(func(tx *gorm.DB) error {
 		var err error
-		rev, err = db.RoutingRevision(tx, name)
+		rev, err = db.RoutingRevision(tx, doc)
 		return err
 	})
 	if err != nil {

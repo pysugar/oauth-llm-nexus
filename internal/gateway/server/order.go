@@ -3,6 +3,7 @@ package server
 import (
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,6 +67,19 @@ func (a *affinityStore) put(key string, st stick) {
 		}
 	}
 	a.entries[key] = st
+}
+
+// release lets conversations with the matching models leave their backend at the next turn: its
+// cached prompt no longer holds them, only a tool call in progress does.
+func (a *affinityStore) release(matches func(model string) bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, st := range a.entries {
+		if matches(key[strings.LastIndex(key, "|")+1:]) {
+			st.cacheTokens = 0
+			a.entries[key] = st
+		}
+	}
 }
 
 // usageTracker keeps exponentially decayed token counts per provider (for StrategyUsage).

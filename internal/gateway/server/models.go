@@ -46,7 +46,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 	seen := make(map[string]aggregatedModel)
 	order := make([]string, 0)
 	add := func(id, ownedBy, providerID, native string) {
-		if id == "" || !caller.AllowsModel(id) {
+		if id == "" {
 			return
 		}
 		if _, ok := seen[id]; ok {
@@ -72,7 +72,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 		}
 	}
 	for _, name := range table.Names() {
-		if !caller.AllowsModel(name) {
+		if !table.Allows(caller.AllowsModel, name) {
 			continue
 		}
 		entry, _ := table.Lookup(name)
@@ -83,7 +83,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 			}
 			owned := p.ID
 			if target.Source == "catalog" {
-				if owner := cat.ModelDetails(p, name).OwnedBy; owner != "" {
+				if owner := cat.ModelDetails(p, target.Upstream).OwnedBy; owner != "" {
 					owned = owner
 				}
 			}
@@ -94,7 +94,8 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 	if geminiList && caller.AllowsProvider("gemini") {
 		if p, ok := s.Registry.Get("gemini"); ok && p.Available() && p.Endpoints.Gemini != "" {
 			for _, m := range cat.EmbeddingModels(ctx, p) {
-				if e, _ := table.Lookup(m.ID); e.Mode != routing.Manual && !e.Excludes[p.ID] {
+				if e, _ := table.Lookup(m.ID); caller.AllowsModel(m.ID) && !e.Excludes[p.ID] &&
+					(e.Mode != routing.Manual || e.Shared() && slices.ContainsFunc(e.Targets, func(t routing.Target) bool { return t.Provider == p.ID })) {
 					add(m.ID, p.ID, p.ID, p.MapModel(m.ID))
 				}
 			}

@@ -17,8 +17,8 @@ func callerDenied(msg string) *ir.GatewayError {
 }
 
 // checkCallerModel rejects client model aliases outside the caller's model allowlist.
-func checkCallerModel(c *clientkey.Caller, model string) *ir.GatewayError {
-	if c.AllowsModel(model) {
+func (s *Server) checkCallerModel(c *clientkey.Caller, model string) *ir.GatewayError {
+	if s.Compiler.Latest().Allows(c.AllowsModel, model) {
 		return nil
 	}
 	return callerDenied(fmt.Sprintf("API key %q is not allowed to use model %q", c.Name, model))
@@ -26,8 +26,8 @@ func checkCallerModel(c *clientkey.Caller, model string) *ir.GatewayError {
 
 // checkCallerDirect gates gateway paths that bypass the router and always hit providerID
 // (e.g. Gemini countTokens/embedContent forwarding).
-func checkCallerDirect(c *clientkey.Caller, providerID, model string) *ir.GatewayError {
-	if ge := checkCallerModel(c, model); ge != nil {
+func (s *Server) checkCallerDirect(c *clientkey.Caller, providerID, model string) *ir.GatewayError {
+	if ge := s.checkCallerModel(c, model); ge != nil {
 		return ge
 	}
 	if !c.AllowsProvider(providerID) {

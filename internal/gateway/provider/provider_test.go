@@ -361,6 +361,11 @@ func TestGeminiAPIKeysLoadingRoundRobinAndCanonicalModelID(t *testing.T) {
 		"models/gemini-4-hydrogen":      "gemini-4-hydrogen",
 		"nvidia/nemotron-3.5:free":      "nemotron-3.5",
 		"meta-llama/llama-3.3-70b:free": "llama-3.3-70b",
+		"@cf/qwen/qwen3.8-27b":          "qwen3.8-27b",
+		"@cf/zai-org/glm-4.7-flash":     "glm-4.7-flash",
+		"glm-5.3-flash:cloud":           "glm-5.3-flash",
+		"gpt-oss:120b-cloud":            "gpt-oss-120b",
+		"gemma4:e2b":                    "gemma4:e2b",
 	}
 	for raw, want := range cases {
 		if got := CanonicalModelID(raw); got != want {

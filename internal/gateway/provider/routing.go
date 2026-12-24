@@ -28,6 +28,24 @@ func (v RoutingView) RangeModels(yield func(string) bool) {
 		}
 	}
 }
+
+// RangeKind yields the backend's models of one kind.
+func (v RoutingView) RangeKind(kind ModelKind) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		if v.snap == nil {
+			return
+		}
+		models := v.snap.models
+		if kind != Chat {
+			models = v.snap.aux[kind]
+		}
+		for _, m := range models {
+			if m.Kind == kind && !yield(m.ID) {
+				return
+			}
+		}
+	}
+}
 func (v RoutingView) Inventory() []ModelInfo {
 	if v.snap == nil {
 		return nil

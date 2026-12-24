@@ -45,7 +45,7 @@ func (s *Server) planExecution(w http.ResponseWriter, r *http.Request, kind prov
 		req.TextChat = s.textFilter(name, time.Now().UTC().Format(time.DateOnly), view)
 	} else if probe, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
 		probe.call = ci
-		if ge := checkCallerModel(caller, name); ge != nil {
+		if ge := s.checkCallerModel(caller, name); ge != nil {
 			noteRoute(r, started, ge)
 			return nil, ge
 		}
@@ -67,7 +67,7 @@ func (s *Server) planExecution(w http.ResponseWriter, r *http.Request, kind prov
 	}
 	plan, ge := s.planner().Plan(r.Context(), req)
 	if ge != nil && ge.Code == "forbidden_by_key_policy" {
-		if modelError := checkCallerModel(caller, name); modelError != nil {
+		if modelError := s.checkCallerModel(caller, name); modelError != nil {
 			ge = modelError
 		} else {
 			var denied []string
