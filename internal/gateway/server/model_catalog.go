@@ -39,8 +39,9 @@ type catalogModel struct {
 	Tags           []string               `json:"tags,omitempty"`
 	// SnapshotOf is the undated name the same backend lists for this dated release.
 	SnapshotOf string `json:"snapshot_of,omitempty"`
-	// Canonical groups the same model served by several backends; the console merges rows by it.
-	Canonical string        `json:"canonical"`
+	Canonical  string `json:"canonical"`
+	// Shared is the one name of a model that several backends list; the console merges rows by it.
+	Shared    string        `json:"shared,omitempty"`
 	Context   int           `json:"context,omitempty"`
 	MaxOutput int           `json:"max_output,omitempty"`
 	Price     *catalogPrice `json:"price,omitempty"`
@@ -148,6 +149,7 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 		}
 		row.classifyUses(p)
 		row.Canonical = provider.CanonicalModelID(row.ID)
+		row.Shared = table.SharedName(row.ProviderID, row.ID)
 		if meta, ok := s.lookupMeta(row.ProviderID, row.ID); ok {
 			row.Context, row.MaxOutput = meta.Context, meta.MaxOutput
 			if meta.HasPrice {
@@ -182,7 +184,20 @@ func (s *Server) HandleModelCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(a.ProviderID, b.ProviderID)
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"models": out, "stale_providers": stale})
+	// Where each shared model goes: its backends in the order they are used. One left out is off.
+	type sharedModel struct {
+		Configured bool             `json:"configured"`
+		Strategy   string           `json:"strategy"`
+		Targets    []routing.Target `json:"targets"`
+	}
+	shared := map[string]sharedModel{}
+	table := s.Compiler.Latest()
+	for _, row := range out {
+		if e, ok := table.Lookup(row.Shared); ok && row.Shared != "" {
+			shared[row.Shared] = sharedModel{e.Origin != routing.Discovered, e.Strategy, slices.Concat([]routing.Target{}, e.Eligible())}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": out, "shared": shared, "stale_providers": stale})
 }
 
 func normalizeCatalogTags(input []string) ([]string, error) {

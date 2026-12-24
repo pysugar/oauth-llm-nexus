@@ -97,6 +97,14 @@ func (t *Table) entry(name string) *Entry {
 	return nil
 }
 
+// SharedName is the name under which the backend's model takes part in a shared one, "" when it does not.
+func (t *Table) SharedName(providerID, model string) string {
+	if e := t.names[model]; e != nil && e.picks[providerID] == model {
+		return e.Name
+	}
+	return ""
+}
+
 // Doc is the name the routing configuration of name is saved under.
 func (t *Table) Doc(name string) string {
 	if e := t.entry(name); e != nil {

@@ -143,11 +143,11 @@ func (s *Server) HandleRoutingNames(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		case "aliases":
-			if e.Mode != routing.Manual {
+			if e.Mode != routing.Manual || e.Shared() {
 				continue
 			}
 		case "auto":
-			if e.Mode != routing.Auto || e.Origin == routing.Discovered {
+			if e.Mode != routing.Auto && !e.Shared() || e.Origin == routing.Discovered {
 				continue
 			}
 		case "multi":

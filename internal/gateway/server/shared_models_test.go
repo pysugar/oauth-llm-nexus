@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 )
@@ -15,6 +16,9 @@ import (
 // Choosing the backend of a shared model covers every name of it, and conversations follow at once.
 func TestChooseBackendOfSharedModel(t *testing.T) {
 	_, g := setupTestServer(t, &mockUpstreamBehavior{})
+	if err := g.AutoMigrate(&models.ModelTag{}); err != nil {
+		t.Fatal(err)
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
@@ -52,9 +56,33 @@ func TestChooseBackendOfSharedModel(t *testing.T) {
 	if len(list.Names) != 1 || list.Names[0].Name != "glm-5.3-flash" || list.Names[0].Preferred.Provider != "b" || len(list.Names[0].Spellings) != 2 {
 		t.Fatalf("%+v", list.Names)
 	}
+	// A saved choice is an adjusted name, not an alias, whichever discovery mode it uses.
+	for view, want := range map[string]int{"auto": 1, "aliases": 0} {
+		if err := json.Unmarshal(nameCall(t, h, "GET", "?view="+view, "", "", 200).Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Names) != want {
+			t.Fatalf("view=%s: %+v", view, list.Names)
+		}
+	}
+	// The catalog tells the console which rows are the same model.
+	rec := httptest.NewRecorder()
+	s.HandleModelCatalog(rec, httptest.NewRequest("GET", "/api/gateway/model-catalog", nil))
+	var catalog struct {
+		Shared map[string]struct {
+			Configured bool
+			Targets    []struct{ Provider string }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalog.Shared["glm-5.3-flash"]; !got.Configured || len(got.Targets) != 2 || got.Targets[0].Provider != "b" {
+		t.Fatalf("%+v", catalog.Shared)
+	}
 	// Clients see one name, also with a key whose allowlist writes the model another way.
-	models, _, _ := s.collectModelsForCaller(t.Context(), false, &clientkey.Caller{Name: "k", AllowedModels: []string{"z-ai/glm-5.3-flash"}})
-	if len(models) != 1 || models[0].ID != "glm-5.3-flash" || models[0].Provider != "b" {
-		t.Fatalf("%+v", models)
+	listed, _, _ := s.collectModelsForCaller(t.Context(), false, &clientkey.Caller{Name: "k", AllowedModels: []string{"z-ai/glm-5.3-flash"}})
+	if len(listed) != 1 || listed[0].ID != "glm-5.3-flash" || listed[0].Provider != "b" {
+		t.Fatalf("%+v", listed)
 	}
 }
