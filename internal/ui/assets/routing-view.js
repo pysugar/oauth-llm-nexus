@@ -154,12 +154,12 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
         return submit(member({provider:backend.value,model:input.value.trim()}));
       }),"primary"));
   }
-  function create(provider = "", model = "") {
+  function create(provider = "", model = "", named = "") {
     if (!canLeave()) return;
     route.creating = true;
     detail = draft = null;
     setView("routing");
-    const name = el("input",{placeholder:tr("自定义名字","Custom name")});
+    const name = el("input",{placeholder:tr("自定义名字","Custom name"),value:named});
     let discovery = "manual";
     pane.replaceChildren(el("section",{class:"card panel rn-panel"},el("h2",{text:tr("新建名字","New name")}),
       field(tr("名字","Name"), name),memberInputs(provider,model,async m => {
@@ -183,6 +183,22 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
     if (!first && cfg.members.some(m => pair(m) === pair(x))) return open(name);
     insert(cfg,x,first ? 0 : cfg.members.length,res.data.entry.mode);
     await save(name,cfg,res.etag);
+  });
+  // propose opens name with the target from exchanged for another model of its backend, as an unsaved draft.
+  const propose = safe(async (name, from, model) => {
+    if (!canLeave()) return;
+    const res = await apiJSON(path(name));
+    if (res.status === 404) return create(from.provider,model,name);
+    if (!res.ok) throw Error(res.data.error);
+    route.creating = false;
+    route.selected = name;
+    notice = "";
+    load(res);
+    const targets = (detail.entry.targets || []).map(x => pair(x) === pair(from) ? {provider:from.provider,model} : x);
+    draft.members = targets.filter((x,i) => targets.findIndex(y => pair(y) === pair(x)) === i).map(member);
+    draft.discovery = "manual";
+    draw();
+    setView("routing");
   });
   const autoText = () => tr("自动加入目录中新出现的同名后端","Automatically include new same-name backends");
   const customText = () => tr("自定义名字默认只使用手动添加的成员。","Custom names use manual members by default.");
@@ -335,6 +351,6 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       button(tr("保存","Save"),() => save(name,draft,etag),"primary")));
     if (preview) pane.append(preview);
   }
-  return {render,addToRoute,open};
+  return {render,addToRoute,open,propose};
 };
 })();

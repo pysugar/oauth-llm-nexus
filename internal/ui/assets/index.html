@@ -21,7 +21,7 @@
 <body>
   <header class="top">
     <div class="top-left">
-      <a href="/ui#providers" class="brand">
+      <a href="/ui#overview" class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="4" width="18" height="6" rx="1.8"/>
@@ -39,7 +39,8 @@
     </div>
 
     <nav class="seg nav-seg" id="mainNav" aria-label="Main navigation">
-      <button type="button" class="seg-btn on" data-view="providers"></button>
+      <button type="button" class="seg-btn on" data-view="overview"></button>
+      <button type="button" class="seg-btn" data-view="providers"></button>
       <button type="button" class="seg-btn" data-view="routing"></button>
       <button type="button" class="seg-btn" data-view="tester"></button>
       <button type="button" class="seg-btn" data-view="requests"></button>
@@ -48,16 +49,31 @@
     </nav>
 
     <div class="top-actions">
-      <button type="button" class="btn subtle" id="clearAllCooldownsBtn" hidden></button>
-      <button type="button" class="btn subtle" id="syncAllBtn" title="Refresh all gateway state">↻ <span id="syncBtnLabel"></span></button>
-      <button type="button" class="btn subtle mono" id="langToggleBtn">中 / EN</button>
-      <button type="button" class="btn subtle" id="themeToggleBtn">Theme</button>
+      <button type="button" class="btn" id="findBtn"><span id="findBtnLabel"></span> <kbd>⌘K</kbd></button>
+      <details class="top-menu" id="topMenu">
+        <summary class="btn">⋯</summary>
+        <div>
+          <button type="button" class="btn subtle" id="syncAllBtn">↻ <span id="syncBtnLabel"></span></button>
+          <button type="button" class="btn subtle mono" id="langToggleBtn">中 / EN</button>
+          <button type="button" class="btn subtle" id="themeToggleBtn">Theme</button>
+        </div>
+      </details>
     </div>
   </header>
 
   <main class="workspace">
+    <!-- What needs attention, and the last seven days -->
+    <section class="view" id="view-overview" data-view-panel="overview">
+      <div class="card panel" id="overviewIssues"></div>
+      <div class="card panel" id="overviewWeek"></div>
+      <div class="ov-pair">
+        <div class="card panel" id="overviewBackends"></div>
+        <div class="card panel" id="overviewModels" hidden></div>
+      </div>
+    </section>
+
     <!-- View 1: Providers & Available Models -->
-    <section class="view" id="view-providers" data-view-panel="providers">
+    <section class="view" id="view-providers" data-view-panel="providers" hidden>
       <div class="split-layout">
         <aside class="rail card">
           <div class="rail-head">
@@ -233,6 +249,8 @@
   <script src="/ui/connect-guide.js"></script>
   <script src="/ui/routing-view.js"></script>
   <script src="/ui/requests-view.js"></script>
+  <script src="/ui/overview-view.js"></script>
+  <script src="/ui/command-palette.js"></script>
   <script src="/ui/app.js"></script>
 </body>
 </html>

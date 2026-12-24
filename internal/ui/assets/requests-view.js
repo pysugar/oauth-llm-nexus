@@ -166,18 +166,18 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
 
   // ---- totals and chart
 
-  function drawTotals() {
-    const total = data.series.total;
+  // totals draws the headline numbers; links has what opens when one is picked.
+  function totals(box, total, links) {
     const stat = (label, value, sub, onClick) => el(onClick ? "button" : "div", {class:"rq-stat", type:onClick ? "button" : null, onClick},
       el("span", {text:label}), el("strong", {text:value}), sub ? el("em", {text:sub}) : null);
     const rate = total.requests ? (total.errors / total.requests * 100).toFixed(total.errors / total.requests < .1 ? 1 : 0) + "%" : "";
-    $("requestsTotals").replaceChildren(
-      stat(tr("请求", "Requests"), formatCompactNum(total.requests)),
-      stat(tr("失败", "Failed"), formatCompactNum(total.errors), total.errors ? rate : "", total.errors && !get("status") ? () => change({status:"err"}) : null),
-      stat(tr("花费", "Cost"), formatUSD(total.cost_usd), total.unpriced_requests ? tr(total.unpriced_requests + " 次没有价格", total.unpriced_requests + " unpriced") : ""),
+    box.replaceChildren(
+      stat(tr("请求", "Requests"), formatCompactNum(total.requests), "", links.requests),
+      stat(tr("失败", "Failed"), formatCompactNum(total.errors), total.errors ? rate : "", total.errors ? links.failed : null),
+      stat(tr("花费", "Cost"), formatUSD(total.cost_usd), total.unpriced_requests ? tr(total.unpriced_requests + " 次没有价格", total.unpriced_requests + " unpriced") : "", links.cost),
       stat(tr("Token 入 / 出", "Tokens in / out"), tokens(total.input_tokens) + " / " + tokens(total.output_tokens),
-        total.cache_read_tokens && total.input_tokens ? tr("缓存 ", "cached ") + Math.round(total.cache_read_tokens / total.input_tokens * 100) + "%" : ""),
-      stat(tr("首字 p50 / p95", "First token p50 / p95"), total.ttft_p50_ms ? seconds(total.ttft_p50_ms) + " / " + seconds(total.ttft_p95_ms) : "—"));
+        total.cache_read_tokens && total.input_tokens ? tr("缓存 ", "cached ") + Math.round(total.cache_read_tokens / total.input_tokens * 100) + "%" : "", links.tokens),
+      stat(tr("首字 p50 / p95", "First token p50 / p95"), total.ttft_p50_ms ? seconds(total.ttft_p50_ms) + " / " + seconds(total.ttft_p95_ms) : "—", "", links.ttft));
   }
 
   const bucketText = (row, unit) => {
@@ -185,9 +185,8 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     return unit === "day" ? dayText(d) : (d.toDateString() === new Date().toDateString() ? "" : dayText(d) + " ") + clock(d) + "–" + clock(new Date(row.start + HOUR));
   };
 
-  function drawChart() {
-    const box = $("requestsChart"), rows = data.series.rows, unit = data.unit;
-    if (data.single || !data.series.total.requests) { box.replaceChildren(); return; }
+  // chart draws the requests of each hour or day; pick gets the first and last millisecond of a chosen one.
+  function chart(box, rows, unit, pick) {
     const peak = Math.max(...rows.map(r => r.requests));
     const step = [1, 2, 5].map(n => n * 10 ** Math.floor(Math.log10(Math.max(1, peak)))).find(n => peak <= n) || 10 ** Math.ceil(Math.log10(peak));
     const top = Math.max(2, step), tip = el("div", {class:"rq-tip", hidden:true, role:"status"});
@@ -196,7 +195,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
       const ok = r.requests - r.errors, name = bucketText(r, unit);
       const text = tr(ok + " 成功 · " + r.errors + " 失败 · ", ok + " succeeded · " + r.errors + " failed · ") + formatUSD(r.cost_usd);
       const column = el("button", {type:"button", class:"rq-col", disabled:!r.requests, "aria-label":name + "：" + text,
-        onClick:() => change({from:String(r.start), to:String((rows[i + 1]?.start || nextStart(r.start, unit)) - 1)})},
+        onClick:() => pick(r.start, (rows[i + 1]?.start || nextStart(r.start, unit)) - 1)},
         el("span", {class:"rq-bars"},
           r.errors ? el("i", {class:"err", style:"height:" + r.errors / top * 100 + "%"}) : null,
           ok ? el("i", {class:"ok", style:"height:" + ok / top * 100 + "%"}) : null),
@@ -468,7 +467,11 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
   }
 
   function draw() {
-    drawFilters(); drawTotals(); drawChart(); drawGroups(); drawList(); drawLogging();
+    drawFilters(); drawGroups();
+    totals($("requestsTotals"), data.series.total, {failed:get("status") ? null : () => change({status:"err"})});
+    if (data.single || !data.series.total.requests) $("requestsChart").replaceChildren();
+    else chart($("requestsChart"), data.series.rows, data.unit, (from, to) => change({from:String(from), to:String(to)}));
+    drawList(); drawLogging();
     if (detail) drawDetail();
   }
 
@@ -478,6 +481,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
 
   return {
     open, render,
+    parts:{totals, chart, tokens, seconds, statusText, conversionText, rowProps, put, button, tag},
     query:() => params.toString(),
     reload:() => { shown = null; render(); },
     redraw:() => { if (data) draw(); },

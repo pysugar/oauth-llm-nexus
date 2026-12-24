@@ -4,6 +4,7 @@
 
   const TEXT = {
     zh: {
+      nav_overview: "总览",
       nav_providers: "后端与模型",
       nav_catalog: "模型目录",
       nav_routing: "路由",
@@ -12,11 +13,14 @@
       nav_connect: "客户端接入",
       guide_model: "示例模型",
       sync: "同步状态",
-      clear_all_cd: "恢复冷却中的后端（{n}）",
+      menu: "语言、主题和同步",
+      find: "搜索",
+      palette_action: "操作",
+      palette_lang: "Switch to English",
+      palette_theme: "切换主题",
       clear_cd_hint: "出错的后端和密钥会被暂时跳过（冷却）。点此让它们立即重新参与路由；密钥过期、余额不足等问题需先修复，否则下次调用会再次冷却。",
       providers_title: "可用后端",
       ready_count: "{n}/{total} 个后端可用",
-      ready_stats: "{n}/{total} 可用 · {req} 次 · {tok} tok",
       free_only_hint: "OpenRouter 已默认开启仅免费模型过滤（free_only）。",
       refresh_models: "刷新模型",
       clear_cd: "立即恢复",
@@ -189,6 +193,7 @@
       key_placeholder: "<{name} 的密钥>"
     },
     en: {
+      nav_overview: "Overview",
       nav_providers: "Providers",
       nav_catalog: "Model catalog",
       nav_routing: "Routing",
@@ -197,11 +202,14 @@
       nav_connect: "Connect",
       guide_model: "Example model",
       sync: "Sync",
-      clear_all_cd: "End cooldowns ({n})",
+      menu: "Language, theme and sync",
+      find: "Search",
+      palette_action: "Action",
+      palette_lang: "切换到中文",
+      palette_theme: "Switch theme",
       clear_cd_hint: "Backends and keys that fail are skipped for a while (cooldown). This puts them back into routing now; fix expired keys or exhausted credit first, or the next call cools them down again.",
       providers_title: "Backends",
       ready_count: "{n}/{total} ready",
-      ready_stats: "{n}/{total} ready · {req} req · {tok} tok",
       free_only_hint: "OpenRouter defaults to free models only (free_only).",
       refresh_models: "Refresh Models",
       clear_cd: "End cooldown",
@@ -456,6 +464,17 @@
     onTagsChanged: () => chatCatalog.load(),
     addToRoute: routingView.addToRoute
   });
+  const overviewView = window.createOverviewView({
+    el, apiJSON, state, t, showToast, setView, syncAll, formatUSD, formatCompactNum, parts: requestsView.parts, routingView, clearCooldown, openProvider
+  });
+  const palette = window.createCommandPalette({
+    el, apiJSON, state, setView, jumpToTester, openProvider,
+    actions: () => [
+      [t("sync"), t("palette_action"), refreshPage],
+      [t("palette_lang"), t("palette_action"), toggleLang],
+      [t("palette_theme"), t("palette_action"), cycleTheme]
+    ]
+  });
   let toastTimer = null;
 
   function readPref(key, fallback) {
@@ -679,6 +698,7 @@
 
   function applyStaticTranslations() {
     const navMap = {
+      overview: t("nav_overview"),
       providers: t("nav_providers"),
       catalog: t("nav_catalog"),
       routing: t("nav_routing"),
@@ -689,6 +709,11 @@
     document.querySelectorAll("#mainNav [data-view]").forEach((btn) => {
       btn.textContent = navMap[btn.dataset.view] || btn.dataset.view;
     });
+    overviewView.draw();
+    $("#findBtnLabel").textContent = t("find");
+    $("#findBtn kbd").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+    $("#topMenu summary").setAttribute("aria-label", t("menu"));
+    $("#topMenu summary").title = t("menu");
     $("#syncBtnLabel").textContent = t("sync");
     $("#langToggleBtn").textContent = state.lang === "zh" ? "中 / EN" : "EN / 中";
 
@@ -746,18 +771,20 @@
         state.keys.guideModel = "";
       }
     }
-    const allowed = ["providers", "routing", "tester", "requests", "connect", "catalog"];
-    if (!allowed.includes(viewName)) viewName = "providers";
+    const allowed = ["overview", "providers", "routing", "tester", "requests", "connect", "catalog"];
+    if (!allowed.includes(viewName)) viewName = "overview";
     state.view = viewName;
     if (syncHash && window.location.hash !== viewHash()) {
       window.location.hash = viewHash();
     }
     document.querySelectorAll("#mainNav [data-view]").forEach((btn) => {
       btn.classList.toggle("on", btn.dataset.view === viewName);
+      btn.setAttribute("aria-current", btn.dataset.view === viewName ? "page" : "false");
     });
     document.querySelectorAll("[data-view-panel]").forEach((sec) => {
       sec.hidden = sec.dataset.viewPanel !== viewName;
     });
+    if (viewName === "overview") overviewView.enter();
     if (viewName === "routing") routingView.render();
     if (viewName === "catalog") { renderCatalogTabs(); modelCatalog.load(); chatCatalog.load(); }
     if (viewName === "tester") loadTesterPlan();
@@ -826,6 +853,7 @@
       populateModelDatalist();
       renderGlobalStatus();
       renderAll();
+      overviewView.load();
       if (state.view === "tester") loadTesterPlan();
     } finally {
       if (syncBtn) syncBtn.disabled = false;
@@ -871,28 +899,12 @@
   function renderGlobalStatus() {
     const total = state.providers.length;
     const ready = state.providers.filter((p) => p.available && !(p.cooldown && p.cooldown.cooling_down) && !allKeysCooling(p)).length;
-    const coolingCount = state.providers.filter((p) => (p.cooldown && p.cooldown.cooling_down) || hasCoolingKey(p)).length;
-    const cooling = coolingCount > 0;
+    const cooling = state.providers.some((p) => (p.cooldown && p.cooldown.cooling_down) || hasCoolingKey(p));
     const dot = $("#globalStatusPill .dot");
     if (dot) {
       dot.className = "dot " + (ready > 0 ? (cooling ? "warn" : "ok") : "err");
     }
-    const st = state.stats;
-    if (st && st.requests > 0) {
-      const tok = Number(st.input_tokens || 0) + Number(st.output_tokens || 0);
-      $("#globalStatusText").textContent = t("ready_stats", {
-        n: ready,
-        total,
-        req: formatCompactNum(st.requests),
-        tok: formatCompactNum(tok)
-      });
-    } else {
-      $("#globalStatusText").textContent = t("ready_count", { n: ready, total });
-    }
-    const clearBtn = $("#clearAllCooldownsBtn");
-    clearBtn.hidden = !cooling;
-    clearBtn.textContent = t("clear_all_cd", { n: coolingCount });
-    clearBtn.title = t("clear_cd_hint");
+    $("#globalStatusText").textContent = t("ready_count", { n: ready, total });
   }
 
   function populateProviderSelects() {
@@ -938,6 +950,20 @@
     renderTesterResults();
     if (state.view === "connect") renderConnectView();
     if (state.view === "requests") requestsView.redraw();
+    overviewView.draw();
+  }
+
+  function openProvider(id) {
+    state.selectedProviderId = id;
+    renderProvidersRail();
+    renderProviderDetail();
+    setView("providers");
+  }
+
+  function refreshPage() {
+    if (state.view === "catalog") { modelCatalog.load(); chatCatalog.load(); }
+    if (state.view === "requests") requestsView.reload();
+    syncAll();
   }
 
   // View 1: Providers & Model Catalog
@@ -2731,12 +2757,14 @@
       if (h && "#" + h !== viewHash()) setView(h, false);
     });
 
-    $("#syncAllBtn").addEventListener("click", () => {
-      if (state.view === "catalog") { modelCatalog.load(); chatCatalog.load(); }
-      if (state.view === "requests") requestsView.reload();
-      syncAll();
+    $("#syncAllBtn").addEventListener("click", refreshPage);
+    $("#findBtn").addEventListener("click", palette.open);
+    // The menu closes like a menu: on a click elsewhere, or Escape.
+    const menu = $("#topMenu");
+    document.addEventListener("click", (ev) => { if (!menu.contains(ev.target)) menu.open = false; });
+    menu.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && menu.open) { menu.open = false; menu.firstElementChild.focus(); }
     });
-    $("#clearAllCooldownsBtn").addEventListener("click", () => clearCooldown(""));
     $("#langToggleBtn").addEventListener("click", toggleLang);
     $("#themeToggleBtn").addEventListener("click", cycleTheme);
 
@@ -2799,7 +2827,7 @@
     applyTheme();
     applyStaticTranslations();
     wireStaticEvents();
-    const initialView = window.location.hash.replace("#", "").trim() || "providers";
+    const initialView = window.location.hash.replace("#", "").trim() || "overview";
     setView(initialView, false);
     await syncAll();
   }

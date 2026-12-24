@@ -39,6 +39,8 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		{path: "/ui/app.js", want: "/api/gateway/models/matrix"},
 		{path: "/ui/routing-view.js", want: "createRoutingView"},
 		{path: "/ui/requests-view.js", want: "/api/gateway/requests"},
+		{path: "/ui/overview-view.js", want: "/api/gateway/overview"},
+		{path: "/ui/command-palette.js", want: "createCommandPalette"},
 		{path: "/ui/model-catalog.js", want: "/api/gateway/model-catalog/tags"},
 		{path: "/ui/app.js", want: `"PATCH"`},
 		{path: "/ui/app.js", want: "/api/gateway/keys"},
@@ -66,7 +68,7 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui", nil))
 	body := rec.Body.String()
 	var order []string
-	for _, view := range []string{"providers", "routing", "tester", "requests", "connect", "catalog"} {
+	for _, view := range []string{"overview", "providers", "routing", "tester", "requests", "connect", "catalog"} {
 		i := strings.Index(body, `data-view="`+view+`"`)
 		if i < 0 {
 			t.Fatalf("nav has no %q tab", view)
