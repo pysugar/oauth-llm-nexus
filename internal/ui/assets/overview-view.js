@@ -26,7 +26,8 @@ window.createOverviewView = function ({el, apiJSON, state, t, showToast, setView
       401:["上游密钥无效或已过期。", "The upstream key is invalid or has expired."],
       402:["当前套餐或余额不能用这些模型。可以升级或充值，或者不再让客户端看到它们。", "The plan or balance does not cover these models. Upgrade, top up, or stop offering them to clients."],
       403:["上游密钥没有权限。", "The upstream key has no access."],
-      404:["后端说没有这个模型，可能改名或下线了。", "The backend knows no such model; it may have been renamed or retired."],
+      404:is.models.every(m => m.no_access) ? ["后端列出了这个模型，但你的账号没有开通。", "The backend lists this model, but your account has no access to it."]
+        : ["后端说没有这个模型，可能改名或下线了。", "The backend knows no such model; it may have been renamed or retired."],
       410:["厂商已经停掉这些模型，请求不会再成功。", "The vendor has shut these models down; they will not come back."],
       429:["后端限流。可以在路由里把它往后排，或者再加一把密钥。", "The backend limits the rate. Move it back in the routing, or add another key."],
       503:is.provider ? null : ["请求到达时，能接它的后端都在冷却或不可用。", "Every backend that could take the request was cooling down or unavailable."]

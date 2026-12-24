@@ -49,8 +49,9 @@ type issue struct {
 
 type failingModel struct {
 	usage.Failure
-	Listed  bool   `json:"listed,omitempty"`  // clients see it, so it can be hidden from them
-	Replace string `json:"replace,omitempty"` // the model of the same backend its error names instead
+	Listed   bool   `json:"listed,omitempty"`    // clients see it, so it can be hidden from them
+	Replace  string `json:"replace,omitempty"`   // the model of the same backend its error names instead
+	NoAccess bool   `json:"no_access,omitempty"` // the error says the account cannot use it
 }
 
 // lasting tells the answers that stay the same until someone changes something.
@@ -156,6 +157,7 @@ func (s *Server) failureIssues(ctx context.Context, failures []usage.Failure) ([
 		}
 		row := failingModel{Failure: f, Listed: listed[catalogKey{f.Provider, f.Model}] != nil && !hidden}
 		if f.Status == http.StatusGone || f.Status == http.StatusNotFound {
+			row.NoAccess = noAccess.MatchString(f.Error)
 			if v, ok := table.Provider(f.Provider); ok {
 				if id := namedReplacement(f.Error, v); id != f.Model && !broken[catalogKey{f.Provider, id}] {
 					row.Replace = id
@@ -188,6 +190,9 @@ func rerouted(table *routing.Table, f usage.Failure) bool {
 	}
 	return !slices.ContainsFunc(e.Targets, func(t routing.Target) bool { return t.Provider == f.Provider && t.Upstream == f.Model })
 }
+
+// noAccess matches a refusal that names the account: the model exists, but not for this key.
+var noAccess = regexp.MustCompile(`(?i)\bnot found for account\b|\b(account|project|organization)\b.*\bdoes not have access\b`)
 
 var replacementHint = regexp.MustCompile("(?i)\\b(?:try|use|to|with|by|is)\\s+(?:the\\s+)?[`'\"]?([a-z0-9][a-z0-9._:/@-]*[a-z0-9])")
 
