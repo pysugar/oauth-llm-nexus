@@ -148,7 +148,7 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 		}
 	}
 	if req != nil && deps.Meta != nil {
-		est := estimateTokens(req)
+		est := EstimateTokens(req)
 		images := hasImages(req)
 		rank := func(c Candidate) int {
 			meta, ok := deps.Meta(c.Provider.ID, c.UpstreamModel)
@@ -217,12 +217,15 @@ func IsMidToolTurn(req *ir.Request) bool {
 	return req != nil && len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == ir.RoleTool
 }
 
-// estimateTokens approximates the prompt size: text bytes/4 plus ~1200 per image.
-func estimateTokens(req *ir.Request) int {
+// EstimateTokens approximates the prompt size: text bytes/4 plus ~1200 per image.
+func EstimateTokens(req *ir.Request) int {
 	if req.InputTokenHint > 0 {
 		return req.InputTokenHint
 	}
 	n := 0
+	for _, p := range req.System {
+		n += len(p.Text)
+	}
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {
 			n += len(p.Text) + len(p.Args) + len(p.Result)

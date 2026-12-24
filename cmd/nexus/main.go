@@ -265,7 +265,9 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Post("/policies/text-chat/chat/completions", gatewayServer.HandleTextChat)
 		r.Get("/models", gatewayServer.HandleOpenAIModelsList)
 		r.Post("/responses", gatewayServer.HandleOpenAIResponses)
+		r.Post("/responses/compact", gatewayServer.HandleCompactResponses)
 		r.Post("/messages", gatewayServer.HandleAnthropicMessages)
+		r.Post("/messages/count_tokens", gatewayServer.HandleCountTokens)
 		r.Post("/embeddings", gatewayServer.HandleOpenAIEmbeddings)
 		r.Post("/rerank", gatewayServer.HandleRerank)
 		if gatewayRegistry.Has("vertex") {
@@ -305,6 +307,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Use(middleware.APIKeyAuth(database))
 		r.Route("/v1", func(r chi.Router) {
 			r.Post("/messages", gatewayServer.HandleAnthropicMessages)
+			r.Post("/messages/count_tokens", gatewayServer.HandleCountTokens)
 			r.Get("/models", gatewayServer.HandleAnthropicModelsList)
 		})
 	})

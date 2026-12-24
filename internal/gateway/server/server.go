@@ -187,7 +187,7 @@ func geminiActionUsage(action string, body, response []byte) ir.Usage {
 	if action != "embedContent" && action != "batchEmbedContents" {
 		return ir.Usage{}
 	}
-	// Older embedding responses omit usage. Approximate text as in routing.estimateTokens,
+	// Older embedding responses omit usage. Approximate text as in routing.EstimateTokens,
 	// rounding up per input. Binary parts have no reliable local token estimate.
 	type embedding struct {
 		Content struct {
