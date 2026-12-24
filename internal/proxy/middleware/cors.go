@@ -8,7 +8,7 @@ import (
 // DefaultCORSPathPrefixes limits cross-origin access to inference APIs; admin (/api, /ui) stays same-origin.
 var DefaultCORSPathPrefixes = []string{"/v1/", "/v1beta/", "/anthropic/"}
 
-const corsExposeHeaders = "X-Nexus-Provider, X-Nexus-Upstream-Model, X-Nexus-Route, X-Nexus-Route-Source"
+const corsExposeHeaders = "X-Nexus-Provider, X-Nexus-Upstream-Model, X-Nexus-Route, X-Nexus-Route-Source, X-Nexus-Conversion, Retry-After"
 
 // ParseCORSOrigins splits a comma/space separated origin allowlist such as
 // "http://localhost:*,tauri://localhost,https://app.example.com" (or "*").

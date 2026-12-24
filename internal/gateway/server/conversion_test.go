@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -310,5 +311,210 @@ func TestRetryAfterReachesTheClient(t *testing.T) {
 				t.Errorf("%s to %s: %d Retry-After=%q %s", c.name, client, rec.Code, rec.Header().Get("Retry-After"), rec.Body)
 			}
 		}
+	}
+}
+
+// convCall is a reply that calls one tool, its arguments cut into pieces of size characters.
+func convCall(proto ir.Protocol, name, args string, size int) string {
+	runes := []rune(args)
+	var pieces []string
+	for at := 0; at < len(runes); at += size {
+		pieces = append(pieces, jsonOf(string(runes[at:min(at+size, len(runes))])))
+	}
+	var evs []string
+	switch proto {
+	case ir.ProtoOpenAIChat:
+		evs = append(evs, `{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":`+jsonOf(name)+`,"arguments":""}}]}}]}`)
+		for _, p := range pieces {
+			evs = append(evs, `{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":`+p+`}}]}}]}`)
+		}
+		evs = append(evs, `{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`)
+	case ir.ProtoOpenAIResp:
+		item := func(args string) string {
+			return `"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":` + jsonOf(name) + `,"arguments":` + jsonOf(args) + `}`
+		}
+		evs = append(evs, `{"type":"response.output_item.added","output_index":0,`+item("")+`}`)
+		for _, p := range pieces {
+			evs = append(evs, `{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":`+p+`}`)
+		}
+		evs = append(evs, `{"type":"response.output_item.done","output_index":0,`+item(args)+`}`, `{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`)
+	case ir.ProtoAnthropic:
+		evs = append(evs, `{"type":"message_start","message":{"id":"msg_1","model":"m",`+convUsage+`}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":`+jsonOf(name)+`,"input":{}}}`)
+		for _, p := range pieces {
+			evs = append(evs, `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":`+p+`}}`)
+		}
+		evs = append(evs, `{"type":"content_block_stop","index":0}`, `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}`, `{"type":"message_stop"}`)
+	case ir.ProtoGemini:
+		evs = append(evs, `{"candidates":[{"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call_1","name":`+jsonOf(name)+`,"args":`+args+`}}]},"finishReason":"STOP"}]}`)
+	}
+	return sseEvents(evs...)
+}
+
+// replyItems are the finished tool calls in a client's reply, streamed or not.
+func replyItems(t *testing.T, client ir.Protocol, stream bool, body string) []map[string]any {
+	t.Helper()
+	var out struct {
+		Output  []map[string]any
+		Choices []struct {
+			Message struct {
+				Calls []map[string]any `json:"tool_calls"`
+			}
+		}
+	}
+	if !stream {
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatal(err)
+		}
+		if client == ir.ProtoOpenAIResp {
+			return out.Output
+		}
+		return out.Choices[0].Message.Calls
+	}
+	var items []map[string]any
+	deltas := ""
+	for _, line := range strings.Split(body, "\n") {
+		var ev struct {
+			Type, Delta string
+			Item        map[string]any
+			Choices     []struct {
+				Delta struct {
+					Calls []map[string]any `json:"tool_calls"`
+				}
+			}
+		}
+		raw, isData := strings.CutPrefix(line, "data: ")
+		if !isData || json.Unmarshal([]byte(raw), &ev) != nil && client == ir.ProtoOpenAIResp {
+			continue
+		}
+		switch {
+		case ev.Type == "response.custom_tool_call_input.delta":
+			deltas += ev.Delta
+		case ev.Type == "response.output_item.done":
+			items = append(items, ev.Item)
+			if ev.Item["type"] == "custom_tool_call" && ev.Item["input"] != deltas {
+				t.Errorf("deltas %q do not add up to the input %q", deltas, ev.Item["input"])
+			}
+		}
+		for _, c := range ev.Choices {
+			for _, call := range c.Delta.Calls {
+				if call["id"] != nil {
+					items = append(items, call)
+				} else if more, ok := call["custom"].(map[string]any); ok {
+					custom := items[len(items)-1]["custom"].(map[string]any)
+					custom["input"] = custom["input"].(string) + more["input"].(string)
+				}
+			}
+		}
+	}
+	return items
+}
+
+// A tool that went upstream as a plain function must come back the way the client declared it.
+func TestClientToolsComeBackAsDeclared(t *testing.T) {
+	up := newConvUpstream(t)
+	patch := "*** Begin Patch\n+a \"b\" <c> \\n 中文\n*** End Patch"
+	for _, c := range []struct {
+		name     string
+		client   ir.Protocol
+		tools    string
+		upstream string // the name the model calls
+		args     string
+		want     string
+	}{
+		{name: "custom", client: ir.ProtoOpenAIResp, tools: `[{"type":"custom","name":"apply_patch"}]`, upstream: "apply_patch", args: ir.CustomArgs(patch),
+			want: `{"type":"custom_tool_call","call_id":"call_1","name":"apply_patch","input":` + jsonOf(patch) + `,"status":"completed"}`},
+		{name: "custom, wrong key", client: ir.ProtoOpenAIResp, tools: `[{"type":"custom","name":"apply_patch"}]`, upstream: "apply_patch", args: `{"patch":` + jsonOf(patch) + `}`,
+			want: `{"type":"custom_tool_call","call_id":"call_1","name":"apply_patch","input":` + jsonOf(patch) + `,"status":"completed"}`},
+		{name: "namespace", client: ir.ProtoOpenAIResp, tools: `[{"type":"namespace","name":"mcp__docs","tools":[{"type":"function","name":"read"}]}]`, upstream: "mcp__docs__read", args: `{"a":1}`,
+			want: `{"type":"function_call","call_id":"call_1","namespace":"mcp__docs","name":"read","arguments":"{\"a\":1}","encrypted_function_args":[],"status":"completed"}`},
+		{name: "Codex functions", client: ir.ProtoOpenAIResp, tools: `[{"type":"namespace","name":"functions","tools":[{"type":"function","name":"read"}]}]`, upstream: "read", args: `{"a":1}`,
+			want: `{"type":"function_call","call_id":"call_1","name":"read","arguments":"{\"a\":1}","status":"completed"}`},
+		{name: "local shell", client: ir.ProtoOpenAIResp, tools: `[{"type":"local_shell"}]`, upstream: "local_shell", args: `{"command":["ls","-l"],"timeout_ms":5}`,
+			want: `{"type":"local_shell_call","call_id":"call_1","action":{"type":"exec","command":["ls","-l"],"timeout_ms":5},"status":"completed"}`},
+		{name: "local shell, one line", client: ir.ProtoOpenAIResp, tools: `[{"type":"local_shell"}]`, upstream: "local_shell", args: `{"command":"ls -l"}`,
+			want: `{"type":"local_shell_call","call_id":"call_1","action":{"type":"exec","command":["bash","-lc","ls -l"]},"status":"completed"}`},
+		{name: "tool search", client: ir.ProtoOpenAIResp, tools: `[{"type":"tool_search","execution":"client","parameters":{"type":"object","properties":{"query":{"type":"string"}}}}]`, upstream: "tool_search", args: `{"query":"q"}`,
+			want: `{"type":"tool_search_call","call_id":"call_1","execution":"client","arguments":{"query":"q"},"status":"completed"}`},
+		{name: "Chat custom", client: ir.ProtoOpenAIChat, tools: `[{"type":"custom","custom":{"name":"apply_patch"}}]`, upstream: "apply_patch", args: ir.CustomArgs(patch),
+			want: `{"type":"custom","id":"call_1","custom":{"name":"apply_patch","input":` + jsonOf(patch) + `}}`},
+	} {
+		body := map[string]any{"tools": json.RawMessage(c.tools)}
+		for k, v := range convHello[c.client] {
+			body[k] = v
+		}
+		var want map[string]any
+		_ = json.Unmarshal([]byte(c.want), &want)
+		for _, target := range convProtocols {
+			if target == c.client {
+				continue
+			}
+			for _, size := range []int{1, 7, 1000} {
+				up.reply = func(ir.Protocol, bool) (int, map[string]string, string) {
+					return 200, nil, convCall(target, c.upstream, c.args, size)
+				}
+				for _, stream := range []bool{true, false} {
+					rec := up.call(c.client, target, stream, body)
+					items := replyItems(t, c.client, stream, rec.Body.String())
+					if len(items) != 1 {
+						t.Errorf("%s via %s (stream=%v): %d %s", c.name, target, stream, rec.Code, rec.Body)
+						continue
+					}
+					got := items[0]
+					delete(got, "index")
+					if c.client == ir.ProtoOpenAIResp {
+						delete(got, "id")
+					}
+					if g, w := jsonOf(got), jsonOf(want); g != w {
+						t.Errorf("%s via %s (stream=%v, pieces of %d):\n got %s\nwant %s", c.name, target, stream, size, g, w)
+					}
+				}
+			}
+		}
+	}
+}
+
+func jsonOf(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// A continued Responses conversation is replayed from the store in the same forms.
+func TestStoredTurnsKeepCustomCalls(t *testing.T) {
+	up := newConvUpstream(t)
+	up.reply = func(ir.Protocol, bool) (int, map[string]string, string) {
+		return 200, nil, convCall(ir.ProtoAnthropic, "apply_patch", ir.CustomArgs("PATCHIN"), 100)
+	}
+	tools := json.RawMessage(`[{"type":"custom","name":"apply_patch"}]`)
+	first := up.call(ir.ProtoOpenAIResp, ir.ProtoAnthropic, false, map[string]any{"input": "U1", "tools": tools})
+	var reply struct{ ID string }
+	if err := json.Unmarshal(first.Body.Bytes(), &reply); err != nil || reply.ID == "" {
+		t.Fatalf("no response id: %s", first.Body)
+	}
+	up.reply = nil
+	next := map[string]any{"previous_response_id": reply.ID, "tools": tools, "input": json.RawMessage(
+		`[{"type":"custom_tool_call_output","call_id":"call_1","output":"PATCHOUT"},{"role":"developer","content":"LATESYS"}]`)}
+	if rec := up.call(ir.ProtoOpenAIResp, ir.ProtoAnthropic, false, next); rec.Code != 200 ||
+		!regexp.MustCompile(`U1.*PATCHIN.*PATCHOUT.*LATESYS`).Match(up.sent) || strings.Contains(string(up.sent), ir.MissingToolResult) {
+		t.Fatalf("%d %s\nsent %s", rec.Code, rec.Body, up.sent)
+	}
+}
+
+func TestLargeIntegersSurviveGeminiToolResults(t *testing.T) {
+	up := newConvUpstream(t)
+	body := map[string]any{"messages": json.RawMessage(`[{"role":"user","content":"U1"},` + mCall + `,{"role":"tool","tool_call_id":"c1","content":"{\"id\":9007199254740993}"}]`)}
+	if up.call(ir.ProtoOpenAIChat, ir.ProtoGemini, false, body); !strings.Contains(string(up.sent), "9007199254740993") {
+		t.Fatalf("the id changed: %s", up.sent)
+	}
+}
+
+func TestUnconvertibleToolTriesTheNextBackend(t *testing.T) {
+	up := newConvUpstream(t)
+	model := "shared"
+	for i, target := range []ir.Protocol{ir.ProtoAnthropic, ir.ProtoOpenAIResp} {
+		_ = routingtest.Member(up.srv.DB, &models.ModelRoute{ClientModel: model, TargetProvider: "up-" + string(target), TargetModel: convModels[target], Priority: i, IsActive: true})
+	}
+	rec := httptest.NewRecorder()
+	up.srv.HandleOpenAIResponses(rec, httptest.NewRequest(http.MethodPost, "/v1/responses",
+		strings.NewReader(`{"model":"shared","stream":true,"input":"hi","tools":[{"type":"file_search"}]}`)))
+	if rec.Code != 200 || rec.Header().Get("X-Nexus-Provider") != "up-"+string(ir.ProtoOpenAIResp) {
+		t.Fatalf("expected the Responses backend to take it, got %d %q %s", rec.Code, rec.Header().Get("X-Nexus-Provider"), rec.Body)
 	}
 }

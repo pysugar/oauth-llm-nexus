@@ -111,6 +111,7 @@ func (s *Server) serveTranslated(
 
 		setProvenanceHeaders(w, cand, routeLabel)
 		setSearchHeaders(w, searchAdapter, searchMode)
+		setConversionHeader(w, irReq, routeLabel)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(outBytes)
@@ -135,6 +136,7 @@ func (s *Server) serveTranslated(
 
 	setProvenanceHeaders(w, cand, routeLabel)
 	setSearchHeaders(w, searchAdapter, searchMode)
+	setConversionHeader(w, irReq, routeLabel)
 	sse.SetHeaders(w)
 	w.WriteHeader(http.StatusOK)
 	if cs != nil {
@@ -202,6 +204,14 @@ func (s *Server) serveTranslated(
 		}
 	}
 	return outcome, true, nil
+}
+
+// setConversionHeader tells how many parts of a translated request were dropped or rewritten, and
+// which. A passthrough reply has none.
+func setConversionHeader(w http.ResponseWriter, req *ir.Request, routeLabel string) {
+	if routeLabel != "passthrough" {
+		w.Header().Set("X-Nexus-Conversion", req.ConversionSummary())
+	}
 }
 
 // probeNonSSEJSONError catches upstream relays that return HTTP 200 with a raw JSON error payload

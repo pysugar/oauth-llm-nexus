@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -123,6 +125,21 @@ candidates:
 				effectiveReq = irReq.CloneWithMessages(combined)
 			}
 
+			if !passthrough {
+				if len(effectiveReq.NativeTools) > 0 && targetProto != clientProto {
+					if lastErr == nil { // an earlier backend's own failure says more
+						lastErr = errToolNotConvertible(effectiveReq, cand, targetProto)
+					}
+					if plan.Forced {
+						return attemptOutcome{ProviderID: cand.Provider.ID}, lastErr
+					}
+					continue candidates
+				}
+				effectiveReq = effectiveReq.ForAttempt()
+				codec.NoteUnparsed(effectiveReq, rawBody)
+				codec.NoteUnsupported(effectiveReq, targetProto, cand.UpstreamModel, cand.Provider.Quirks)
+			}
+
 			// Translated mode always calls upstream in streaming mode to avoid duplicate non-stream decoders.
 			// Passthrough providers with Quirks.StreamFirst also stream upstream when the client asks for
 			// stream=false, preventing header timeouts while still honoring passthrough semantics.
@@ -209,6 +226,20 @@ candidates:
 		lastErr = ir.NewError(502, "all_attempts_failed", "all backend candidates failed")
 	}
 	return attemptOutcome{ProviderID: lastProvider}, lastErr
+}
+
+// errToolNotConvertible refuses a request whose tool only the client's own protocol can carry: the
+// model would answer without a tool the client counts on, and nothing would say so.
+func errToolNotConvertible(req *ir.Request, cand routing.Candidate, target ir.Protocol) *ir.GatewayError {
+	names := make([]string, 0, len(req.NativeTools))
+	for _, t := range req.NativeTools {
+		if !slices.Contains(names, t.Name) {
+			names = append(names, t.Name)
+		}
+	}
+	return ir.NewError(400, "tool_not_convertible", fmt.Sprintf(
+		"%s serves %s through %s, which has no form for the %s tool(s) %s; remove them or use a backend that serves %s itself",
+		cand.Provider.ID, cand.UpstreamModel, target, req.Source, strings.Join(names, ", "), req.Source))
 }
 
 // plainRequest is the client's request before masking, parsed on first use: for providers that
