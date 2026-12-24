@@ -189,6 +189,7 @@ The `/api/gateway/*` endpoints (protected by `NEXUS_ADMIN_PASSWORD` when set) ex
 | `PUT /api/gateway/policy` / `PUT /api/gateway/models/{client}/policy` | Set per-model strategy: `"failover"`, `"pinned"`, `"rotate"`, `"usage"` (least used) or `"fastest"` |
 | `POST /api/gateway/cooldown/clear` | Clear cooldowns (provider-level and per-key) for one provider or all providers |
 | `POST /api/gateway/test` | Execute a live protocol compatibility probe (`openai-chat`, `openai-responses`, `anthropic`, `gemini`, supporting `stream` & `tools`) with optional pinned `provider` |
+| `GET /api/gateway/overview` | What needs attention (repeated failures, cooldowns, refused keys, unreadable model lists, broken routes, content lost in translation, spend caps from 80%), usage per day, backends with their state and the costliest models: `from`, `tz` |
 | `GET /api/gateway/usage` | Usage ledger summary with costs, failures and first-token p50/p95: `group_by=provider\|model\|caller\|key\|status\|day\|hour` (`tz` = IANA zone for `day` and `hour`), plus the filters of `/requests` |
 | `GET /api/gateway/requests` | Requests from the ledger, newest first: `from`, `to`, `status` (`ok`, `err` or a code), `model`, `provider`, `caller`, `q`, `converted`, `tests` (health checks are left out without it), `limit`, `before`; the first page also returns the filter choices |
 | `GET /api/gateway/requests/{id}` | One request by its `X-Nexus-Request-Id`: ledger row, routing, every upstream attempt, conversion changes and masked payloads (while the request log keeps them) |

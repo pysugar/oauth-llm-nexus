@@ -15,7 +15,7 @@
     -   **Vertex AI 透明代理**：`/v1/publishers/google/models/*`（服务端注入 Vertex key）
 -   **多后端 API 聚合与运行时切换**：将 **OpenAI**、**OpenRouter**、**NVIDIA NIM**、**AMD Radeon Token Factory**、**Ollama**、**DeepSeek API** 与 **Google Gemini API** 统一接入 4 种客户端协议（`config/providers.yaml`），支持多 Key 轮询、指数冷却、有序故障转移 / 固定策略，以及通过 Dashboard 与 Admin API 实时切换后端（详见 [设计文档](docs/design_proposals/api-aggregation-gateway.md)）。
 -   **统一检索接口**：`/v1/embeddings`（OpenAI 兼容后端直通、Gemini 自动翻译、`input_type` 检索提示）与 `/v1/rerank`（Cohere / Jina / Voyage 请求体），与聊天共用路由与故障转移；内置 Voyage AI 预设。
--   **用量、成本与花费上限**：持久化用量账本，按 [models.dev](https://models.dev)（或自定义价格）计算成本；`/ui`「请求与用量」页可查看用量、成本和每个请求的完整经过；支持按客户端 key、上游 key 设置每日/每月美元或 token 上限。
+-   **用量、成本与花费上限**：持久化用量账本，按 [models.dev](https://models.dev)（或自定义价格）计算成本；`/ui`「总览」列出需要处理的问题，「请求与用量」页可查看用量、成本和每个请求的完整经过；支持按客户端 key、上游 key 设置每日/每月美元或 token 上限。
 -   **可靠流式**：首个内容到达前先缓冲（期间发送协议正确的保活），空回复、截断、迟迟不出首字的上游都会自动故障转移；已提交后的截断以流内错误告知，不再伪造完成；可按 provider 设置 `first_token_timeout`。
 -   **更聪明的路由**：`failover`、`pinned`、`rotate`、`usage`（最少使用）、`fastest` 五种策略；会话粘住持有提示缓存的后端；带图请求优先视觉模型；翻译到 Claude 的请求自动打提示缓存标记。
 -   **隐私脱敏**（可选开启）：请求离开网关前把提示中的密钥与个人信息替换为占位符，回复中自动还原（含流式工具调用参数）；无法脱敏时直接拒绝发送。另支持声明式请求改写（`extra_body`、按模型追加系统提示）。
@@ -275,7 +275,7 @@ brew services restart oauth-llm-nexus
 
 | 端点 | 协议 | 描述 |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway 控制台 UI（后端与模型、名字路由与预演、模型测试台、请求与用量、客户端接入、模型目录） |
+| `GET /ui` | - | Gateway 控制台 UI（总览、后端与模型、名字路由与预演、模型测试台、请求与用量、客户端接入、模型目录） |
 | `GET /api/gateway/model-catalog` | 管理 | 全部注册后端的模型目录、实际绑定的别名及管理标签 |
 | `PATCH /api/gateway/model-catalog/tags` | 管理 | 对 `models: [{provider_id, id}]` 批量执行 `add` 或 `remove` 标签增量 |
 | `GET /api/gateway/chat-catalog` | 管理 | 聊天目录规则，以及每个已发布文本对话模型是否列出、各后端路由被哪条规则剔除 |
