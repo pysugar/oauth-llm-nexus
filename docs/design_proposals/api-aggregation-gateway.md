@@ -189,12 +189,14 @@ The `/api/gateway/*` endpoints (protected by `NEXUS_ADMIN_PASSWORD` when set) ex
 | `PUT /api/gateway/policy` / `PUT /api/gateway/models/{client}/policy` | Set per-model strategy: `"failover"`, `"pinned"`, `"rotate"`, `"usage"` (least used) or `"fastest"` |
 | `POST /api/gateway/cooldown/clear` | Clear cooldowns (provider-level and per-key) for one provider or all providers |
 | `POST /api/gateway/test` | Execute a live protocol compatibility probe (`openai-chat`, `openai-responses`, `anthropic`, `gemini`, supporting `stream` & `tools`) with optional pinned `provider` |
-| `GET /api/gateway/usage` | Usage ledger summary (`from`, `to`, `group_by=provider\|model\|caller\|key\|day`, `caller`, `provider`) with costs; `?recent=N` lists raw records |
+| `GET /api/gateway/usage` | Usage ledger summary with costs, failures and first-token p50/p95: `group_by=provider\|model\|caller\|key\|status\|day\|hour` (`tz` = IANA zone for `day` and `hour`), plus the filters of `/requests` |
+| `GET /api/gateway/requests` | Requests from the ledger, newest first: `from`, `to`, `status` (`ok`, `err` or a code), `model`, `provider`, `caller`, `q`, `converted`, `tests` (health checks are left out without it), `limit`, `before`; the first page also returns the filter choices |
+| `GET /api/gateway/requests/{id}` | One request by its `X-Nexus-Request-Id`: ledger row, routing, every upstream attempt, conversion changes and masked payloads (while the request log keeps them) |
 | `GET/PUT/DELETE /api/gateway/prices` | Model price overrides (USD per 1M tokens); `?provider=&model=` shows effective metadata |
 | `GET/PUT/DELETE /api/gateway/caps` | Spend caps: `subject` = `caller:<key name>` or `key:<provider>#<fp>`, `period` day\|month, `usd`, `tokens` |
 | `GET /api/gateway/keys` | List client keys (masked, never the secret) plus the read-only `legacy` key, with allowlists, `last_used_at`, in-memory `stats`, and seven days of ledger `usage` (`calls_7d`, `errors_7d`, `tokens_7d`) |
 | `POST /api/gateway/keys` | Issue a named client key; the plaintext `api_key` is returned **only in this response** |
-| `PATCH /api/gateway/keys/{id}` | Update `allowed_providers`, `allowed_models` (`[]` clears = unrestricted; omitted = unchanged) or `disabled`; `{id}` is the numeric id or the name |
+| `PATCH /api/gateway/keys/{id}` | Update `allowed_providers`, `allowed_models` (`[]` clears = unrestricted; omitted = unchanged) `probe` (the key only sends health checks) or `disabled`; `{id}` is the numeric id or the name |
 | `POST /api/gateway/keys/{id}/rotate` | Issue a new secret for the key, keeping its name, allowlists and history; the old secret stops working at once and the new `api_key` is returned only here |
 | `DELETE /api/gateway/keys/{id}` | Revoke a client key immediately and drop its `caller:<name>` spend caps |
 
@@ -222,7 +224,7 @@ curl -s -X PATCH localhost:8080/api/gateway/keys/1 -d '{"disabled":true}'       
 curl -s -X DELETE localhost:8080/api/gateway/keys/pkm-app                           # revoke
 ```
 
-The standalone Magpie-inspired console at **`GET /ui`** (`internal/ui/`) consumes these endpoints alongside `/api/model-routes`, `/api/config/apikey`, and `/api/request-logs` to provide:
+The standalone Magpie-inspired console at **`GET /ui`** (`internal/ui/`) consumes these endpoints alongside `/api/model-routes`, `/api/config/apikey`, and `/api/request-logs` (the switch and retention) to provide:
 - Split-pane **Providers & Catalog** inspection with per-key health pills, `round-robin` / `sticky` key relay switch, live `Enabled` / `Free Only` / `Include Non-Chat` switches, preferred protocol selector, inline `+ Add` / `×` key management, real-time telemetry tiles, and inline model probing
 - **Routing & Model Matrix** with dedicated `Model Matrix` tab listing all supporting backends per canonical model (`TargetModel`, native protocols, EWMA latency), one-click primary switching, and `⚡ Sync Failover Group`
 - **4-Protocol Compatibility Tester** (`OpenAI Chat Completions`, `OpenAI Responses`, `Anthropic Messages`, and `Google Gemini`) across `Sync JSON`, `Stream SSE`, and `Tool Call` modes with full wire request/response inspection

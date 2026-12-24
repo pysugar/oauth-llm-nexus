@@ -15,7 +15,7 @@
     -   **Vertex AI Transparent Proxy**: `/v1/publishers/google/models/*` (server-side Vertex key injection)
 -   **Multi-Backend API Aggregation & Runtime Switching**: Aggregate **OpenAI**, **OpenRouter**, **NVIDIA NIM**, **AMD Radeon Token Factory**, **Ollama**, **DeepSeek API**, and **Google Gemini API** behind any of the 4 client protocols (`config/providers.yaml`), with sticky multi-key rotation, adaptive cooldown, ordered failover or pinned policy, and instant Dashboard / API backend switching (`docs/design_proposals/api-aggregation-gateway.md`).
 -   **Unified Retrieval APIs**: `/v1/embeddings` (OpenAI-compatible backends passed through, Gemini translated, `input_type` retrieval hint) and `/v1/rerank` (Cohere / Jina / Voyage body), with the same routing and failover as chat. Voyage AI preset included.
--   **Usage, Cost & Spend Caps**: A persisted usage ledger priced from [models.dev](https://models.dev) (or your own prices), a `/ui` *Usage & Cost* view, and daily/monthly USD or token caps per client key and per upstream key.
+-   **Usage, Cost & Spend Caps**: A persisted usage ledger priced from [models.dev](https://models.dev) (or your own prices), a `/ui` *Requests & Usage* view that also shows every step a request took, and daily/monthly USD or token caps per client key and per upstream key.
 -   **Reliable Streaming**: Replies are held until the first content (protocol-correct keepalives meanwhile), so empty, truncated or slow-starting replies fail over; truncation after commit is reported in-stream instead of as a fake finish. Per-provider `first_token_timeout`.
 -   **Smarter Routing**: `failover`, `pinned`, `rotate`, `usage` (least used) and `fastest` strategies; conversations stick to the backend holding their prompt cache; image requests prefer vision models; Anthropic prompt-cache marks on translated Claude requests.
 -   **Privacy Masking** (opt-in): secrets and personal data in prompts are swapped for placeholders before a request leaves the gateway and restored in the reply, streamed tool-call arguments included; fails closed. Plus declarative request transforms (`extra_body`, per-model system prompts).
@@ -131,8 +131,8 @@ Open **Providers → OpenAI → Model defaults** to set Luna, Terra, Sol, and As
 | `NEXUS_CORS_ORIGINS` | - | Opt-in CORS for `/v1`, `/v1beta`, `/anthropic` (e.g. `http://localhost:*,tauri://localhost`) |
 | `NEXUS_MASKING` | off | `on` masks secrets/personal data before requests leave the gateway (also `PUT /api/gateway/masking`) |
 | `NEXUS_USAGE_RETENTION_DAYS` | `90` | Days of usage ledger to keep (`0` keeps everything) |
-| `NEXUS_REQUEST_LOGGING` | on | Default for the call log (request/response payloads in `request_logs`); `off` starts with it off. The console switch is saved and wins after a restart |
-| `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | Days of call log to keep; older records are deleted at startup and every 6 hours (`0` keeps everything) |
+| `NEXUS_REQUEST_LOGGING` | on | Default for the request log (steps and payloads in `request_logs`); `off` starts with it off. The console switch is saved and wins after a restart |
+| `NEXUS_REQUEST_LOG_RETENTION_DAYS` | `7` | Days of request log to keep; older records are deleted at startup and every 6 hours (`0` keeps everything) |
 | `NEXUS_CATALOG_SYNC_WAIT` | `3s` | How long inference can wait for provider model discovery. Set to `0` for snapshot-only routing. |
 | `NEXUS_MODELS_DEV` / `NEXUS_MODELS_DEV_URL` | on / `https://models.dev/api.json` | Model pricing & context catalogue (`off` disables network access) |
 | `NEXUS_<ID>_FIRST_TOKEN_TIMEOUT` | - | Fail over when a provider sends no first token in time (e.g. `20s`) |
@@ -275,7 +275,7 @@ If you're running in an air-gapped or firewall-restricted environment:
 
 | Endpoint | Protocol | Description |
 |:---------|:---------|:------------|
-| `GET /ui` | - | Gateway Console UI (Providers, Routing and Preview, Tester, Usage, Connect, Logs, Catalog) |
+| `GET /ui` | - | Gateway Console UI (Providers, Routing and Preview, Tester, Requests & Usage, Connect, Catalog) |
 | `GET /api/gateway/model-catalog` | Admin | All registered backend inventories with eligible aliases and admin tags |
 | `PATCH /api/gateway/model-catalog/tags` | Admin | Apply `add` and `remove` tag lists to `models: [{provider_id, id}]` atomically |
 | `GET /api/gateway/chat-catalog` | Admin | Chat catalog rules, and for each published text-chat model whether it is listed and which rule drops each route |
