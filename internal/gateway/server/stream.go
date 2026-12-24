@@ -168,6 +168,7 @@ type streamReader struct {
 	idle         time.Duration // no upstream frame for this long aborts the attempt
 	ftt          time.Duration // first-token timeout (0 = none)
 	webSearch    bool
+	raw          bool // frames are forwarded as they came (passthrough)
 	sawActivity  bool
 	policy       StreamPolicy
 	started      time.Time
@@ -199,12 +200,16 @@ func (sr *streamReader) recordUsage(u ir.Usage) {
 	}
 }
 
-func isContentEvent(ev ir.Event) bool {
+// isContent reports an event that makes the reply worth sending: text, reasoning, or a call the
+// client can run. An output item the IR has no form for counts only where raw frames are forwarded.
+func (sr *streamReader) isContent(ev ir.Event) bool {
 	switch ev.Kind {
 	case ir.EventText, ir.EventThought:
 		return ev.Text != ""
 	case ir.EventToolCallStart:
-		return true
+		return ev.Name != ""
+	case ir.EventOpaque:
+		return sr.raw
 	}
 	return false
 }
@@ -243,7 +248,7 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 				return heldFrame{}, ge
 			}
 			for _, ev := range events {
-				if isContentEvent(ev) && !sr.content {
+				if sr.isContent(ev) && !sr.content {
 					sr.content = true
 					sr.ttft = time.Since(sr.started)
 				}
@@ -390,7 +395,7 @@ func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
 	}
 	tail := sr.dec.Flush()
 	for _, ev := range tail {
-		if isContentEvent(ev) {
+		if sr.isContent(ev) {
 			sr.content = true
 		}
 		if ev.Kind == ir.EventStart || ev.Kind == ir.EventUsage || ev.Kind == ir.EventFinish {
@@ -403,7 +408,8 @@ func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
 	if sr.finished == ir.FinishError {
 		return errFinishError()
 	}
-	if !sr.content {
+	// A refusal is an answer: another backend, or a retry, would only be refused again.
+	if !sr.content && sr.finished != ir.FinishContentFilter {
 		return errEmptyReply(sr.outTokens, sr.reasonTokens)
 	}
 	for _, ev := range tail {

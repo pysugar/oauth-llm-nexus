@@ -57,6 +57,7 @@ func (s *Server) serveTranslated(
 	if irReq.Source == ir.ProtoAnthropic && targetProto != ir.ProtoAnthropic {
 		dec = sigScrubDecoder{dec}
 	}
+	dec = newToolCallDecoder(dec, irReq.Tools)
 	pump := startPump(sse.NewReader(br))
 	defer pump.Close()
 	cs, _ := w.(*clientStream)

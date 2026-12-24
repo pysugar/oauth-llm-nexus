@@ -108,6 +108,13 @@ type chatInToolRef struct {
 	ID       string          `json:"id,omitempty"`
 	Type     string          `json:"type,omitempty"`
 	Function *chatInFuncCall `json:"function,omitempty"`
+	Custom   *chatCustomCall `json:"custom,omitempty"`
+}
+
+// chatCustomCall is a call of a custom tool: free-form input in place of JSON arguments.
+type chatCustomCall struct {
+	Name  string `json:"name,omitempty"`
+	Input string `json:"input"`
 }
 
 type chatInFuncCall struct {

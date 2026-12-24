@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
@@ -254,6 +256,46 @@ func ParseUpstreamError(status int, body []byte) *ir.GatewayError {
 	return ir.NewError(status, "", trimmed)
 }
 
+// ParseStreamError reads an error sent inside a 200 stream or body. The HTTP status says nothing
+// there, so the error's own code or type decides which failure it is (502 when neither is known).
+func ParseStreamError(body []byte) *ir.GatewayError {
+	ge := ParseUpstreamError(502, body)
+	return streamErrorAs(ge, ge.Code, ge.Type)
+}
+
+// StreamError is ParseStreamError for a decoder that already took the error apart.
+func StreamError(code, typ, message string) *ir.GatewayError {
+	return streamErrorAs(ir.NewError(502, code, message), code, typ)
+}
+
+func streamErrorAs(ge *ir.GatewayError, words ...string) *ir.GatewayError {
+	status := 0
+	for _, w := range words {
+		switch w = strings.ToLower(w); {
+		case strings.Contains(w, "rate_limit") || w == "resource_exhausted" || w == "too_many_requests":
+			status = 429
+		case strings.Contains(w, "overloaded") || w == "slow_down" || w == "unavailable":
+			status = 503
+		default:
+			if n, err := strconv.Atoi(w); err == nil && n >= 400 && n <= 599 {
+				status = n
+			}
+		}
+		if status != 0 {
+			break
+		}
+	}
+	if status == 0 {
+		return ge
+	}
+	out := ir.NewError(status, ge.Code, ge.Message)
+	if ge.Type != "server_error" {
+		out.Type = ge.Type
+	}
+	out.RetryAfter = ge.RetryAfter
+	return out
+}
+
 func parseErrorJSON(status int, raw []byte, depth int) *ir.GatewayError {
 	if depth > 4 {
 		return nil
@@ -278,6 +320,7 @@ func parseErrorJSON(status int, raw []byte, depth int) *ir.GatewayError {
 	var envelope struct {
 		Type    string          `json:"type"`
 		Error   json.RawMessage `json:"error"`
+		Code    any             `json:"code"`
 		Message string          `json:"message"`
 		Detail  json.RawMessage `json:"detail"`
 		Title   string          `json:"title"`
@@ -297,7 +340,8 @@ func parseErrorJSON(status int, raw []byte, depth int) *ir.GatewayError {
 			Code    any    `json:"code"`
 			Status  string `json:"status"`
 			Details []struct {
-				Reason string `json:"reason"`
+				Reason     string `json:"reason"`
+				RetryDelay string `json:"retryDelay"` // Google RetryInfo, e.g. "7s"
 			} `json:"details"`
 		}
 		if json.Unmarshal(envelope.Error, &errObj) == nil && errObj.Message != "" {
@@ -315,6 +359,11 @@ func parseErrorJSON(status int, raw []byte, depth int) *ir.GatewayError {
 			if errObj.Type != "" {
 				ge.Type = errObj.Type
 			}
+			for _, d := range errObj.Details {
+				if wait, err := time.ParseDuration(d.RetryDelay); err == nil && wait > 0 {
+					ge.RetryAfter = min(max(wait, time.Second), 15*time.Minute) // as router bounds the header
+				}
+			}
 			return ge
 		}
 	}
@@ -331,7 +380,7 @@ func parseErrorJSON(status int, raw []byte, depth int) *ir.GatewayError {
 	}
 
 	if strings.TrimSpace(envelope.Message) != "" {
-		return ir.NewError(status, "", strings.TrimSpace(envelope.Message))
+		return ir.NewError(status, formatAnyCode(envelope.Code), strings.TrimSpace(envelope.Message))
 	}
 	if strings.TrimSpace(envelope.Title) != "" {
 		return ir.NewError(status, "", strings.TrimSpace(envelope.Title))

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -417,6 +418,8 @@ func (s *Server) writeError(w http.ResponseWriter, c codec.Codec, ge *ir.Gateway
 	}
 	if ge.Code == "model_catalog_unavailable" {
 		w.Header().Set("Retry-After", "2")
+	} else if ge.RetryAfter > 0 && (ge.HTTPStatus == http.StatusTooManyRequests || ge.HTTPStatus >= 500) {
+		w.Header().Set("Retry-After", strconv.Itoa(int((ge.RetryAfter+time.Second-1)/time.Second)))
 	}
 	if cs, ok := w.(*clientStream); ok && cs.headersSent {
 		cs.writeStreamError(c, ge)

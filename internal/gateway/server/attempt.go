@@ -366,12 +366,15 @@ func (s *Server) attemptWithKeys(
 				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ir.NewError(499, "request_canceled", "client canceled request")
 			}
 			ge := codec.ParseUpstreamError(resp.StatusCode, errBody)
+			if hints.RetryAfter > 0 {
+				ge.RetryAfter = hints.RetryAfter
+			}
 			if recoverReasoning(ge) {
 				retrySameKey = true
 				continue
 			}
 			action, classDur := router.ClassifyGatewayError(ge)
-			keyDur := hints.RetryAfter
+			keyDur := ge.RetryAfter
 			if keyDur <= 0 {
 				keyDur = classDur
 			}
@@ -390,7 +393,7 @@ func (s *Server) attemptWithKeys(
 				}
 			}
 			if !skipSearch402Cooldown && action.Cooldown && (!forced || resp.StatusCode >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
-				s.Cooldown.MarkFailureWithRetry(cand.Provider.ID, resp.StatusCode, ge.Message, hints.RetryAfter)
+				s.Cooldown.MarkFailureWithRetry(cand.Provider.ID, resp.StatusCode, ge.Message, ge.RetryAfter)
 			}
 			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
 		}
@@ -448,6 +451,9 @@ func (s *Server) attemptWithKeys(
 
 		// Pre-commit stream/payload error (e.g. HTTP 200 wrapping {"error": ...}).
 		action, classDur := router.ClassifyGatewayError(pipeErr)
+		if pipeErr.RetryAfter > 0 {
+			classDur = pipeErr.RetryAfter
+		}
 		if router.IsStreamQualityError(pipeErr) || pipeErr.HTTPStatus == 499 {
 			return outcome, false, pipeErr
 		}
@@ -466,7 +472,7 @@ func (s *Server) attemptWithKeys(
 			}
 		}
 		if !skipSearch402Cooldown && action.Cooldown && (!forced || pipeErr.HTTPStatus >= 500) && (cand.Provider.Keys == nil || cand.Provider.Keys.HealthyCount() == 0) {
-			s.Cooldown.MarkFailure(cand.Provider.ID, pipeErr.HTTPStatus, pipeErr.Message)
+			s.Cooldown.MarkFailureWithRetry(cand.Provider.ID, pipeErr.HTTPStatus, pipeErr.Message, pipeErr.RetryAfter)
 		}
 		return outcome, false, pipeErr
 	}

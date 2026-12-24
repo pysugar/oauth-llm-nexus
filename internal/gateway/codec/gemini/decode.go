@@ -35,6 +35,9 @@ type gemStreamResponse struct {
 		CachedContentTokenCount int `json:"cachedContentTokenCount"`
 		TotalTokenCount         int `json:"totalTokenCount"`
 	} `json:"usageMetadata"`
+	PromptFeedback *struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
 	Error json.RawMessage `json:"error"`
 }
 
@@ -85,7 +88,7 @@ func (d *geminiDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gate
 		return nil, false, nil
 	}
 	if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-		return nil, true, codec.ParseUpstreamError(502, normalized)
+		return nil, true, codec.ParseStreamError(normalized)
 	}
 
 	if chunk.ResponseID != "" {
@@ -116,6 +119,10 @@ func (d *geminiDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gate
 		})
 	}
 
+	if chunk.PromptFeedback != nil && chunk.PromptFeedback.BlockReason != "" {
+		// A refused prompt comes back with no candidate at all.
+		d.finishReason = ir.FinishContentFilter
+	}
 	for _, cand := range chunk.Candidates {
 		if cand.Index != 0 {
 			continue

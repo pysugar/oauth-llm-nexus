@@ -93,6 +93,7 @@ func (s *Server) servePassthrough(
 		idle:      cand.Provider.Timeout,
 		ftt:       cand.Provider.FirstTokenTimeout,
 		webSearch: irReq.WebSearch != nil,
+		raw:       true,
 		policy:    s.streamPolicy(),
 		started:   time.Now(),
 	}
@@ -225,7 +226,7 @@ func probeJSONError(status int, body []byte) *ir.GatewayError {
 		hasDetail := len(probe.Detail) > 0 && string(probe.Detail) != "null"
 		if hasErr || hasDetail || probe.Type == "error" {
 			if status >= 200 && status < 300 {
-				status = 502
+				return codec.ParseStreamError([]byte(trimmed))
 			}
 			return codec.ParseUpstreamError(status, []byte(trimmed))
 		}
@@ -307,40 +308,20 @@ func extractJSONUsage(body []byte) ir.Usage {
 
 func extractResponsesJSONTurn(body []byte) (string, []ir.Part) {
 	var resp struct {
-		ID     string `json:"id"`
-		Output []struct {
-			Type      string `json:"type"`
-			CallID    string `json:"call_id"`
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-			Content   []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"output"`
+		ID string `json:"id"`
 	}
 	if json.Unmarshal(body, &resp) != nil || resp.ID == "" {
 		return "", nil
 	}
-	var parts []ir.Part
-	for _, item := range resp.Output {
-		switch item.Type {
-		case "message":
-			for _, c := range item.Content {
-				if c.Text != "" {
-					parts = append(parts, ir.Part{Kind: ir.KindText, Text: c.Text})
-				}
-			}
-		case "function_call":
-			parts = append(parts, ir.Part{
-				Kind:   ir.KindToolCall,
-				CallID: item.CallID,
-				Name:   item.Name,
-				Args:   item.Arguments,
-			})
-		}
+	// A finished response is what the stream's last event carries, so one decoder reads both.
+	dec := codecs.MustFor(ir.ProtoOpenAIResp).NewDecoder(codec.Quirks{})
+	last, _ := json.Marshal(map[string]any{"type": "response.completed", "response": json.RawMessage(body)})
+	events, _, _ := dec.DecodeFrame(sse.Event{Data: last})
+	col := ir.NewCollector()
+	for _, ev := range events {
+		col.Add(ev)
 	}
-	return resp.ID, parts
+	return resp.ID, col.Build().Content
 }
 
 func extractResponsesSSETurn(raw []byte) (string, []ir.Part) {

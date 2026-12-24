@@ -292,7 +292,7 @@ func (d *anthDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 				errType = env.Error.Type
 			}
 		}
-		ge := ir.NewError(502, errType, msg)
+		ge := codec.StreamError(errType, errType, msg)
 		ge.Type = errType
 		return nil, true, ge
 	}

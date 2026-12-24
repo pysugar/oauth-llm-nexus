@@ -68,9 +68,17 @@ type chatUsage struct {
 type activeToolState struct {
 	callID   string
 	name     string
+	custom   bool // a custom tool's call: its input goes out as function arguments
 	argsBuf  strings.Builder
 	started  bool
 	finished bool
+}
+
+func (st *activeToolState) client() ir.ClientTool {
+	if st.custom {
+		return ir.ClientTool{Type: ir.ToolCustom}
+	}
+	return ir.ClientTool{}
 }
 
 // chatDecoder translates OpenAI Chat SSE chunks into IR events, serializing parallel
@@ -128,7 +136,7 @@ func (d *chatDecoder) DecodeFrame(frame sse.Event) ([]ir.Event, bool, *ir.Gatewa
 		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(frame.Data, &probe); err == nil && len(probe.Error) > 0 && string(probe.Error) != "null" {
-		return nil, true, codec.ParseUpstreamError(502, frame.Data)
+		return nil, true, codec.ParseStreamError(frame.Data)
 	}
 
 	var chunk chatChunk
@@ -303,10 +311,15 @@ func (d *chatDecoder) resolveToolIndex(tc chatInToolRef) int {
 	}
 	if tc.ID != "" {
 		for _, idx := range d.toolOrder {
-			if st := d.tools[idx]; st != nil && st.callID == tc.ID {
-				d.lastNoIndexSlot = idx
-				return idx
+			st := d.tools[idx]
+			if st == nil || st.callID != tc.ID {
+				continue
 			}
+			if tc.Function != nil && tc.Function.Name != "" && st.name != "" && tc.Function.Name != st.name {
+				continue // one id on two different calls
+			}
+			d.lastNoIndexSlot = idx
+			return idx
 		}
 	}
 	if d.lastNoIndexSlot >= 0 {
@@ -339,6 +352,13 @@ func (d *chatDecoder) handleToolDelta(idx int, tc chatInToolRef) []ir.Event {
 	if tc.ID != "" {
 		st.callID = tc.ID
 	}
+	if tc.Custom != nil {
+		if !st.custom {
+			st.custom = true
+			st.argsBuf.WriteString(ir.CustomArgsOpen)
+		}
+		tc.Function = &chatInFuncCall{Name: tc.Custom.Name, Arguments: ir.EscapeJSON(tc.Custom.Input)}
+	}
 	if tc.Function != nil {
 		if tc.Function.Name != "" {
 			st.name = tc.Function.Name
@@ -359,6 +379,7 @@ func (d *chatDecoder) handleToolDelta(idx int, tc chatInToolRef) []ir.Event {
 				Kind:   ir.EventToolCallStart,
 				CallID: st.callID,
 				Name:   st.name,
+				Client: st.client(),
 			})
 			if st.argsBuf.Len() > 0 {
 				out = append(out, ir.Event{
@@ -401,12 +422,16 @@ func (d *chatDecoder) flushAllTools() []ir.Event {
 		if st == nil || st.finished {
 			continue
 		}
+		if st.custom {
+			st.argsBuf.WriteString(ir.CustomArgsClose)
+		}
 		if !st.started {
 			st.started = true
 			out = append(out, ir.Event{
 				Kind:   ir.EventToolCallStart,
 				CallID: st.callID,
 				Name:   st.name,
+				Client: st.client(),
 			})
 		}
 		if st.argsBuf.Len() > 0 {
@@ -422,6 +447,7 @@ func (d *chatDecoder) flushAllTools() []ir.Event {
 			Kind:   ir.EventToolCallDone,
 			CallID: st.callID,
 			Name:   st.name,
+			Client: st.client(),
 		})
 	}
 	d.hasOpenTool = false
