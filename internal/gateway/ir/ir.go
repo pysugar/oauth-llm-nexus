@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Protocol identifies one of the four supported frontend/backend wire formats.
@@ -69,6 +71,7 @@ type Part struct {
 	Result           string
 	IsError          bool
 	ResultParts      []Part
+	Client           ClientTool // set on tool calls the client knows under another type or name
 }
 
 // Message represents a single turn in the conversation history.
@@ -84,12 +87,15 @@ type Tool struct {
 	Description string
 	Schema      json.RawMessage
 	Strict      bool
+	Client      ClientTool
+	Native      json.RawMessage // the Responses API declaration of a custom tool
 }
 
 // ToolChoice specifies how the model should select among declared tools.
 type ToolChoice struct {
-	Mode string // "", "auto", "none", "required", "tool"
-	Name string // Tool name when Mode == "tool"
+	Mode    string   // "", "auto", "none", "required", "tool"
+	Name    string   // Tool name when Mode == "tool"
+	Allowed []string // when set, only these tools may be called (Mode "auto" or "required")
 }
 
 // Reasoning configures thinking/reasoning effort or token budget.
@@ -187,6 +193,14 @@ type Request struct {
 	User               string
 	Store              *bool
 	PreviousResponseID string
+	Verbosity          string // "", "low", "medium", "high"
+	PromptCacheKey     string
+	ServiceTier        string
+	// Conversion lists what translation dropped or rewrote. The parser fills in what the IR cannot
+	// hold; each translation attempt adds what its target protocol cannot take.
+	Conversion []Conversion
+	// NativeTools names the declared tools that only work on the client's own protocol.
+	NativeTools []string
 	// UsageInjected is gateway-internal: the attempt added stream_options.include_usage the client
 	// did not ask for, so the usage-only chunk is read for accounting but not forwarded.
 	UsageInjected bool
@@ -194,6 +208,20 @@ type Request struct {
 	// privacy masking, so its turn must not enter the shared ResponseStore (a later turn could
 	// replay it, unmasked, to another backend).
 	SkipRespStore bool
+}
+
+// OfferedTools returns the declared tools the tool choice lets the model call.
+func (r *Request) OfferedTools() []Tool {
+	if len(r.ToolChoice.Allowed) == 0 {
+		return r.Tools
+	}
+	var out []Tool
+	for _, t := range r.Tools {
+		if slices.Contains(r.ToolChoice.Allowed, t.Name) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // SystemText joins all KindText system parts with double newlines.
@@ -220,6 +248,7 @@ const (
 	EventToolCallDone
 	EventAnnotation
 	EventServerActivity
+	EventOpaque // a finished output item the IR has no form for; only passthrough can deliver it
 	EventUsage
 	EventFinish
 	EventError
@@ -265,6 +294,7 @@ type GatewayError struct {
 	Type       string
 	Code       string
 	Message    string
+	RetryAfter time.Duration // how long the upstream asked to wait (0 = it did not say)
 }
 
 func (e *GatewayError) Error() string {
@@ -315,6 +345,7 @@ type Event struct {
 	FinishReason     string
 	Usage            Usage
 	Err              *GatewayError
+	Client           ClientTool // on tool-call events, as on Part
 }
 
 // Result is the collected non-streaming output aggregated from Events.

@@ -103,6 +103,7 @@ func (c *Collector) Add(ev Event) {
 			Name:             ev.Name,
 			Args:             ev.Args,
 			ThoughtSignature: ev.ThoughtSignature,
+			Client:           ev.Client,
 		})
 
 	case EventToolCallDelta:
@@ -161,7 +162,7 @@ func (c *Collector) Add(ev Event) {
 			}
 		}
 
-	case EventServerActivity:
+	case EventServerActivity, EventOpaque:
 		// Server tool progress keeps streaming active without mutating collected reply parts.
 
 	case EventFinish:
