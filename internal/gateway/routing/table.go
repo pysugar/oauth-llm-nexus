@@ -297,10 +297,11 @@ func compile(views []provider.RoutingView, routes map[string]db.ModelRouting, st
 		}
 	}
 	for name, e := range shared {
-		if name != e.Name || slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Source == "db" }) {
+		if e.Kind != provider.Embedding || name != e.Name || slices.ContainsFunc(e.Targets, func(m Target) bool { return m.Source == "db" }) {
 			continue
 		}
-		// Until someone chooses, the backend that uses the plain name goes first.
+		// Until someone chooses, the backend that uses the plain name goes first: an index made
+		// before the names were joined came from it.
 		if i := slices.IndexFunc(e.Targets, func(m Target) bool { return e.picks[m.Provider] == name }); i > 0 {
 			first := e.Targets[i]
 			e.Targets = slices.Insert(slices.Delete(e.Targets, i, i+1), 0, first)
