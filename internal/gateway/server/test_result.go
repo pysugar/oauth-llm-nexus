@@ -15,12 +15,14 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/sse"
 )
 
-func checkTestResponse(proto ir.Protocol, raw []byte, req gatewayTestRequest, res *gatewayTestResponse) {
+// checkTestResponse reads the reply into res and turns an answer that is of no use into a failure. A
+// check also has to get what it asked for.
+func checkTestResponse(proto ir.Protocol, raw []byte, stream bool, check *modelCheck, res *gatewayTestResponse) {
 	if !res.OK {
 		res.Error = truncateText(codec.ParseUpstreamError(res.StatusCode, raw).Message, 240)
 		return
 	}
-	if !req.Stream {
+	if !stream {
 		if ge := probeJSONError(res.StatusCode, raw); ge != nil {
 			res.OK = false
 			res.Code = "invalid_test_result"
@@ -36,13 +38,13 @@ func checkTestResponse(proto ir.Protocol, raw []byte, req gatewayTestRequest, re
 		res.Text, err = checkRerankSample(raw)
 	default:
 		var parts []ir.Part
-		if req.Stream {
+		if stream {
 			parts, err = streamTestParts(proto, raw, res)
 		} else {
 			parts, err = jsonTestParts(proto, raw, res)
 		}
 		if err == nil {
-			res.Text, err = checkChatSample(parts, req)
+			err = checkChatReply(parts, check, res)
 		}
 	}
 	if err != nil {
@@ -108,35 +110,20 @@ func checkRerankSample(raw []byte) (string, error) {
 	return fmt.Sprintf("Document 1 ranked first · relevance %.4g", *rows[0].Score), nil
 }
 
-func checkChatSample(parts []ir.Part, req gatewayTestRequest) (string, error) {
-	if !req.Tools {
-		if text := strings.TrimSpace(ir.TextOf(parts)); text != "" {
-			return truncateText(text, 320), nil
-		}
-		return "", errors.New("response contains no assistant text")
-	}
-	prompt := strings.TrimSpace(req.Prompt)
-	checkTokyo := prompt == "" || prompt == defaultToolPrompt
+func checkChatReply(parts []ir.Part, check *modelCheck, res *gatewayTestResponse) error {
 	for _, p := range parts {
-		if p.Kind != ir.KindToolCall || p.Name != "get_weather" {
-			continue
+		if p.Kind == ir.KindToolCall {
+			res.ToolCalls = append(res.ToolCalls, testToolCall{p.Client.NameOr(p.Name), p.Args})
 		}
-		var args struct{ City string }
-		if json.Unmarshal([]byte(p.Args), &args) != nil || strings.TrimSpace(args.City) == "" {
-			continue
-		}
-		if checkTokyo {
-			city, _, _ := strings.Cut(args.City, ",")
-			if !strings.EqualFold(strings.TrimSpace(city), "Tokyo") {
-				continue
-			}
-		}
-		return "get_weather(" + truncateText(p.Args, 240) + ")", nil
 	}
-	if checkTokyo {
-		return "", errors.New("expected a get_weather tool call with Tokyo as the city")
+	res.Text = truncateText(strings.TrimSpace(ir.TextOf(parts)), 64<<10)
+	if check != nil {
+		return check.judge(parts)
 	}
-	return "", errors.New("expected a get_weather tool call with a city argument")
+	if res.Text == "" && len(res.ToolCalls) == 0 {
+		return errors.New("response contains no assistant text")
+	}
+	return nil
 }
 
 func streamTestParts(proto ir.Protocol, raw []byte, res *gatewayTestResponse) ([]ir.Part, error) {

@@ -44,7 +44,8 @@ type callInfo struct {
 	routing      *models.RouteTrace
 	conversion   []ir.Conversion // of the last attempt, like upstreamBody
 	upstreamBody []byte
-	unredacted   bool // the last attempt's backend got the request as written
+	unredacted   bool                // the last attempt's backend got the request as written
+	record       *models.UsageRecord // what the ledger was given
 }
 
 type callInfoKey struct{}
@@ -194,11 +195,8 @@ func (s *Server) EnableUsageLedger(retention time.Duration) {
 	s.Ledger = usage.NewLedger(s.DB, retention)
 }
 
-// recordUsage writes the call to the ledger (no-op when the ledger is off).
+// recordUsage writes the call to the ledger, when there is one, and leaves the row on the call.
 func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, status int, latency time.Duration, u ir.Usage, errMsg string) {
-	if s.Ledger == nil {
-		return
-	}
 	rec := models.UsageRecord{
 		Provider:     providerID,
 		ClientModel:  clientModel,
@@ -221,11 +219,7 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 	}
 	if ci := callFrom(r); ci != nil {
 		rec.RequestID = ci.ID
-		for _, c := range ci.conversion {
-			if c.Action != ir.ConversionAdded {
-				rec.Converted++
-			}
-		}
+		rec.Converted = changesIn(ci.conversion)
 		rec.Kind, rec.Proto = ci.Kind, string(ci.Proto)
 		rec.UpstreamModel, rec.KeyFP, rec.Route, rec.SessionID = ci.UpstreamModel, ci.KeyFP, ci.Route, ci.Session
 		rec.TTFTMS = ci.TTFT.Milliseconds()
@@ -242,7 +236,20 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 		}
 	}
 	rec.Test = r.Header.Get("X-Nexus-Test") != "" || r.Context().Value(probeTargetKey{}) != nil
+	if ci := callFrom(r); ci != nil {
+		ci.record = &rec
+	}
 	s.Ledger.Record(rec)
+}
+
+// changesIn counts what translation took away or rewrote, leaving out what the gateway added.
+func changesIn(conversion []ir.Conversion) (n int) {
+	for _, c := range conversion {
+		if c.Action != ir.ConversionAdded {
+			n++
+		}
+	}
+	return n
 }
 
 // priceUsage prices u with the model metadata registry.

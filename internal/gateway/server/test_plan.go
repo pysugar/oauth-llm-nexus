@@ -92,7 +92,7 @@ func (s *Server) HandleGatewayTestPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), planTimeout)
 	defer cancel()
 	plan, ge := s.modelTestPlan(ctx, strings.TrimSpace(query.Get("model")), query.Get("provider"), query.Get("native") == "true", uint(candidateID))
 	if ge != nil {

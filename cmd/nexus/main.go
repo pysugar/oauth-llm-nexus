@@ -220,6 +220,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Post("/gateway/cooldown/clear", gatewayServer.HandleClearCooldown)
 		r.Get("/gateway/test/plan", gatewayServer.HandleGatewayTestPlan)
 		r.Post("/gateway/test", gatewayServer.HandleGatewayTest)
+		r.Get("/gateway/model-checks", gatewayServer.HandleModelChecks)
 		// Model prices (models.dev catalogue + user overrides)
 		r.Get("/gateway/overview", gatewayServer.HandleOverview)
 		r.Get("/gateway/requests", gatewayServer.HandleListRequests)

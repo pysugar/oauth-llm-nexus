@@ -33,7 +33,7 @@ func InitDB(dbPath string) (*gorm.DB, error) {
 	}
 
 	// Auto-migrate all models
-	if err := db.AutoMigrate(&models.Config{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}, &models.ModelTag{}); err != nil {
+	if err := db.AutoMigrate(&models.Config{}, &models.ModelPolicy{}, &models.ClientKey{}, &models.ModelPrice{}, &models.UsageRecord{}, &models.SpendCap{}, &models.ModelTag{}, &models.ModelCheck{}); err != nil {
 		return nil, err
 	}
 	if err := migrateModelRoutes(db); err != nil {

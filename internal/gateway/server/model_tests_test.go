@@ -199,22 +199,21 @@ func TestProbeChecksActualOutput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := gatewayTestResponse{OK: true, StatusCode: 200}
-			checkTestResponse(tc.protocol, []byte(tc.body), gatewayTestRequest{Stream: tc.stream, Tools: tc.tools}, &res)
+			var check *modelCheck
+			if tc.tools {
+				check = findCheck("tools")
+			}
+			checkTestResponse(tc.protocol, []byte(tc.body), tc.stream, check, &res)
 			if res.OK != tc.pass || (!res.OK && res.Error == "") {
 				t.Fatalf("%+v", res)
 			}
 		})
 	}
-	paris := []byte(`{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Paris"}}]}`)
-	for _, tc := range []struct {
-		prompt string
-		wantOK bool
-	}{{defaultToolPrompt, false}, {"Check the weather in Paris.", true}} {
-		res := gatewayTestResponse{OK: true, StatusCode: 200}
-		checkTestResponse(ir.ProtoAnthropic, paris, gatewayTestRequest{Tools: true, Prompt: tc.prompt}, &res)
-		if res.OK != tc.wantOK {
-			t.Errorf("prompt %q: %+v", tc.prompt, res)
-		}
+	// Outside a check, whatever tool the model calls is its answer.
+	res := gatewayTestResponse{OK: true, StatusCode: 200}
+	checkTestResponse(ir.ProtoAnthropic, []byte(`{"content":[{"type":"tool_use","name":"get_weather","input":{"city":"Paris"}}]}`), false, nil, &res)
+	if !res.OK || len(res.ToolCalls) != 1 || res.ToolCalls[0] != (testToolCall{"get_weather", `{"city":"Paris"}`}) {
+		t.Errorf("%+v", res)
 	}
 }
 
@@ -291,7 +290,7 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 	for _, proto := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp, ir.ProtoAnthropic, ir.ProtoGemini} {
 		for _, streaming := range []bool{false, true} {
 			paths, client = nil, proto
-			input, _ := json.Marshal(gatewayTestRequest{Protocol: string(proto), Model: model, Provider: "openai", Native: true, Tools: true, Stream: streaming})
+			input, _ := json.Marshal(gatewayTestRequest{Protocol: string(proto), Model: model, Provider: "openai", Native: true, Tool: "function", Stream: streaming})
 			w := httptest.NewRecorder()
 			srv.HandleGatewayTest(w, httptest.NewRequest("POST", "/api/gateway/test", bytes.NewReader(input)))
 			var result gatewayTestResponse
@@ -305,8 +304,8 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 			} else if !refused {
 				refused, wantPaths = true, []string{"/v1/chat/completions", "/v1/responses"}
 			}
-			if !result.OK || result.StatusCode != 200 || result.Text != "get_weather("+arguments+")" || result.Route != wantRoute || !slices.Equal(paths, wantPaths) {
-				t.Errorf("%s stream=%v: status=%d route=%q text=%q upstream=%v error=%s", proto, streaming, result.StatusCode, result.Route, result.Text, paths, result.Error)
+			if !result.OK || result.StatusCode != 200 || !slices.Equal(result.ToolCalls, []testToolCall{{"get_weather", arguments}}) || result.Route != wantRoute || !slices.Equal(paths, wantPaths) {
+				t.Errorf("%s stream=%v: status=%d route=%q calls=%q upstream=%v error=%s", proto, streaming, result.StatusCode, result.Route, result.ToolCalls, paths, result.Error)
 			}
 		}
 	}

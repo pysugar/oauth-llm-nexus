@@ -43,7 +43,7 @@ func setupTestServer(t *testing.T, behavior *mockUpstreamBehavior) (*Server, *go
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
+	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}, &models.ModelCheck{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -311,7 +311,7 @@ func TestV2StreamFirstNonSSEErrorCancelAndGeminiCountTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}); err != nil {
+	if err := gdb.AutoMigrate(&models.Account{}, &models.ModelRoute{}, &models.ModelPolicy{}, &models.Config{}, &models.ModelCheck{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -515,7 +515,7 @@ func TestHandleGatewayTestAcrossThreeProtocols(t *testing.T) {
 	}
 
 	// Verify tool-call probe payload builds tool schema cleanly.
-	reqTool := httptest.NewRequest(http.MethodPost, "/api/gateway/test", strings.NewReader(`{"protocol":"openai-chat","model":"gpt-4o","provider":"openai","tools":true}`))
+	reqTool := httptest.NewRequest(http.MethodPost, "/api/gateway/test", strings.NewReader(`{"protocol":"openai-chat","model":"gpt-4o","provider":"openai","check":"tools"}`))
 	recTool := httptest.NewRecorder()
 	srv.HandleGatewayTest(recTool, reqTool)
 	var gotTool gatewayTestResponse
