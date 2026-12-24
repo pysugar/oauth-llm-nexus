@@ -197,7 +197,7 @@ func TestOverviewRules(t *testing.T) {
 			calls: append(times(2, fail("old-1", 410, "Use new-3 instead")), append(times(2, fail("old-2", 410, "Try new-3.")), times(3, fail("new-3", 402, "no credit"))...)...),
 			want:  "err failures alpha 402; err failures alpha 410",
 			check: func(is []issue) bool { return is[1].Models[0].Replace == "" }},
-		"the account has no access": {
+		"listed but not served to the account": {
 			calls: append(times(3, fail("old-1", 404, "Function 'f-1': Not found for account 'a-1'")), fail("old-2", 404, "The model `old-2` does not exist")),
 			want:  "err failures alpha 404",
 			check: func(is []issue) bool { return is[0].Models[0].NoAccess && !is[0].Models[1].NoAccess }},

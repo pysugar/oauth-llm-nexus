@@ -51,7 +51,7 @@ type failingModel struct {
 	usage.Failure
 	Listed   bool   `json:"listed,omitempty"`    // clients see it, so it can be hidden from them
 	Replace  string `json:"replace,omitempty"`   // the model of the same backend its error names instead
-	NoAccess bool   `json:"no_access,omitempty"` // the error says the account cannot use it
+	NoAccess bool   `json:"no_access,omitempty"` // the error does not tell a model that is gone from one the account may not use
 }
 
 // lasting tells the answers that stay the same until someone changes something.
@@ -191,7 +191,7 @@ func rerouted(table *routing.Table, f usage.Failure) bool {
 	return !slices.ContainsFunc(e.Targets, func(t routing.Target) bool { return t.Provider == f.Provider && t.Upstream == f.Model })
 }
 
-// noAccess matches a refusal that names the account: the model exists, but not for this key.
+// noAccess matches a refusal that names the account. NVIDIA sends the same one for a model it took down.
 var noAccess = regexp.MustCompile(`(?i)\bnot found for account\b|\b(account|project|organization)\b.*\bdoes not have access\b`)
 
 var replacementHint = regexp.MustCompile("(?i)\\b(?:try|use|to|with|by|is)\\s+(?:the\\s+)?[`'\"]?([a-z0-9][a-z0-9._:/@-]*[a-z0-9])")
