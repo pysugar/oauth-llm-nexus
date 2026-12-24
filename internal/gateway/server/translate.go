@@ -95,7 +95,7 @@ func (s *Server) serveTranslated(
 		if ge := col.Err(); ge != nil {
 			return outcome, false, ge
 		}
-		outcome.TTFT = rd.ttft
+		outcome.FirstContent = rd.firstContent
 
 		res := col.Build()
 		if res.Model == "" {
@@ -142,7 +142,7 @@ func (s *Server) serveTranslated(
 	if cs != nil {
 		cs.committed = true
 	}
-	outcome.TTFT = rd.ttft
+	outcome.FirstContent = rd.firstContent
 
 	sw := sse.NewWriter(w)
 	enc := clientCodec.NewEncoder(irReq.Model)

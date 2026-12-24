@@ -172,7 +172,7 @@ type streamReader struct {
 	sawActivity  bool
 	policy       StreamPolicy
 	started      time.Time
-	ttft         time.Duration
+	firstContent time.Time
 	eof          bool
 	done         bool
 	content      bool
@@ -250,7 +250,7 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 			for _, ev := range events {
 				if sr.isContent(ev) && !sr.content {
 					sr.content = true
-					sr.ttft = time.Since(sr.started)
+					sr.firstContent = time.Now()
 				}
 				if ev.Kind == ir.EventServerActivity {
 					sr.sawActivity = true

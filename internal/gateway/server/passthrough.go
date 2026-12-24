@@ -109,7 +109,7 @@ func (s *Server) servePassthrough(
 	if cs != nil {
 		cs.committed = true
 	}
-	outcome.TTFT = rd.ttft
+	outcome.FirstContent = rd.firstContent
 
 	flusher, _ := w.(http.Flusher)
 	var capture bytes.Buffer

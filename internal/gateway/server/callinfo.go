@@ -32,7 +32,7 @@ type callInfo struct {
 	Route                  string
 	StreamErr              string
 	Session                string
-	TTFT                   time.Duration
+	TTFT                   time.Duration // from the request's arrival to its first content
 	CacheWrite             int
 	startedAt              time.Time
 	dispatched             bool
@@ -77,7 +77,9 @@ func noteAttempt(r *http.Request, upstreamModel, apiKey, route string, out *atte
 		ci.KeyFP = keyFingerprint(apiKey)[:12]
 	}
 	if out != nil {
-		ci.TTFT = out.TTFT
+		if !out.FirstContent.IsZero() {
+			ci.TTFT = out.FirstContent.Sub(ci.startedAt)
+		}
 		if ge := out.StreamErr; ge != nil {
 			if ci.StreamErr = ge.Message; ci.StreamErr == "" {
 				ci.StreamErr = ge.Code

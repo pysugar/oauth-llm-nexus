@@ -256,3 +256,18 @@ func TestListRequests(t *testing.T) {
 		t.Fatalf("second page %q %+v", ids, second)
 	}
 }
+
+func TestFirstTokenTimeCountsTheWaitForHeaders(t *testing.T) {
+	up := newConvUpstream(t)
+	recordRequests(t, up.srv)
+	up.reply = func(proto ir.Protocol, _ bool) (int, map[string]string, string) {
+		time.Sleep(30 * time.Millisecond)
+		return 200, nil, convOK[proto]
+	}
+	for _, target := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoAnthropic} {
+		d := requestByID(t, up.srv, up.call(ir.ProtoOpenAIChat, target, true, convHello[ir.ProtoOpenAIChat]), false)
+		if d.Request.TTFTMS < 30 || d.Request.TTFTMS > d.Request.LatencyMS {
+			t.Fatalf("%s: first token after %d ms of %d", target, d.Request.TTFTMS, d.Request.LatencyMS)
+		}
+	}
+}

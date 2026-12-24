@@ -513,7 +513,7 @@ type attemptOutcome struct {
 	ReasoningTokens  int
 	ResponseBody     string
 	CacheWriteTokens int
-	TTFT             time.Duration
+	FirstContent     time.Time        // when a stream's first content arrived
 	StreamErr        *ir.GatewayError // set when a committed stream ended with an in-stream error
 	KeyFP            string           // fingerprint of the upstream key used
 }
