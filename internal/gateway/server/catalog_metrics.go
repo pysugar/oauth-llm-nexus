@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
@@ -73,14 +74,24 @@ func noteRoute(r *http.Request, started time.Time, ge *ir.GatewayError) {
 	}
 }
 
-func (s *Server) doInferenceUpstream(r *http.Request, client *http.Client, req *http.Request, providerID string) (*http.Response, error) {
-	if ci := callFrom(r); ci != nil && !ci.dispatched {
-		ci.dispatched = true
-		if s.exporter != nil {
-			s.exporter.dispatchDelay.WithLabelValues(string(ci.Proto)).Observe(time.Since(ci.startedAt).Seconds())
+func (s *Server) doInferenceUpstream(r *http.Request, client *http.Client, req *http.Request, providerID, model string, proto ir.Protocol, apiKey string) (*http.Response, error) {
+	target := models.UpstreamTiming{Provider: providerID, Model: model, Proto: string(proto)}
+	if len(apiKey) > 8 {
+		target.Key = "…" + apiKey[len(apiKey)-4:]
+	}
+	if ci := callFrom(r); ci != nil {
+		ci.UpstreamModel, ci.KeyFP = model, ""
+		if apiKey != "" {
+			ci.KeyFP = keyFingerprint(apiKey)[:12]
+		}
+		if !ci.dispatched {
+			ci.dispatched = true
+			if s.exporter != nil {
+				s.exporter.dispatchDelay.WithLabelValues(string(ci.Proto)).Observe(time.Since(ci.startedAt).Seconds())
+			}
 		}
 	}
-	return monitor.DoUpstream(client, req, providerID)
+	return monitor.DoUpstream(client, req, target)
 }
 
 func (s *Server) registerCatalogMetrics() {

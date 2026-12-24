@@ -22,15 +22,48 @@ type RequestLog struct {
 	InputTokens  int    `json:"input_tokens,omitempty"`
 	OutputTokens int    `json:"output_tokens,omitempty"`
 
+	// UpstreamBody is what the last attempt sent, empty when that was RequestBody itself.
+	UpstreamBody string       `gorm:"type:text" json:"upstream_body,omitempty"`
+	Conversion   []Conversion `gorm:"serializer:json;type:text" json:"conversion,omitempty"`
+	Routing      *RouteTrace  `gorm:"serializer:json;type:text" json:"routing,omitempty"`
+
 	UpstreamTimings   []UpstreamTiming `gorm:"serializer:json;type:text" json:"upstream_timings,omitempty"`
 	RouteUS           *int64           `gorm:"column:route_us" json:"route_us,omitempty"`
 	CatalogWaitMS     *int64           `json:"catalog_wait_ms,omitempty"`
 	CatalogWaitReason string           `json:"catalog_wait_reason,omitempty"`
 }
 
-// UpstreamTiming describes one upstream HTTP attempt. A nil measurement means the phase was not observed.
+// Conversion is one part of the request the last attempt dropped or rewrote.
+type Conversion struct {
+	Field  string `json:"field"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
+// RouteTrace is how the model name was resolved.
+type RouteTrace struct {
+	Strategy   string        `json:"strategy,omitempty"`
+	Candidates []RouteTarget `json:"candidates,omitempty"` // in the order they are tried
+	Skipped    []RouteTarget `json:"skipped,omitempty"`
+}
+
+// RouteTarget is one backend of a RouteTrace. Reason says why it was skipped or moved back.
+type RouteTarget struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// UpstreamTiming describes one upstream HTTP attempt, or a candidate that was passed over without
+// one (Skipped). A nil measurement means the phase was not observed.
 type UpstreamTiming struct {
 	Provider       string `json:"provider"`
+	Model          string `json:"model,omitempty"`
+	Proto          string `json:"proto,omitempty"`
+	Key            string `json:"key,omitempty"` // the end of the upstream key
+	Code           string `json:"code,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Skipped        bool   `json:"skipped,omitempty"`
 	Status         int    `json:"status,omitempty"`
 	Reused         *bool  `json:"reused,omitempty"`
 	ConnectionMS   *int64 `json:"connection_ms,omitempty"`

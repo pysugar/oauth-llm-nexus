@@ -79,6 +79,7 @@ func (s *Server) planExecution(w http.ResponseWriter, r *http.Request, kind prov
 			ge = callerDenied(fmt.Sprintf("API key %q is not allowed to use any backend resolved for model %q (resolved: %s; allowed: %s)", caller.Name, plan.ClientModel, strings.Join(denied, ", "), strings.Join(caller.AllowedProviders, ", ")))
 		}
 	}
+	ci.routing = routeTrace(plan)
 	if plan.Path != "" {
 		ci.routePath = plan.Path
 	}

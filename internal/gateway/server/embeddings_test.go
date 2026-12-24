@@ -296,7 +296,7 @@ func TestEmbeddingsFailoverAcrossRoutesAndErrors(t *testing.T) {
 
 func TestEmbeddingLedgerCost(t *testing.T) {
 	srv, db := setupEmbeddingServer(t, &embedCapture{})
-	if err := db.AutoMigrate(&models.UsageRecord{}); err != nil {
+	if err := db.AutoMigrate(&models.UsageRecord{}, &models.ClientKey{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := routingtest.Member(db, &models.ModelRoute{ClientModel: "pkm-embed", TargetProvider: "openai", TargetModel: "text-embedding-3-small", IsActive: true}); err != nil {

@@ -14,6 +14,7 @@ type ClientKey struct {
 	AllowedModels    string `gorm:"type:text"`
 	FullChatCatalog  bool   `gorm:"not null;default:false"`
 	Disabled         bool   `gorm:"not null;default:false"`
+	Probe            bool   `gorm:"not null;default:false"` // only sends health checks, left out of request views
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	LastUsedAt       *time.Time

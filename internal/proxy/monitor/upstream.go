@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +28,9 @@ func TraceRequest(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(ctx, upstreamLogKey{}, &upstreamLog{downstream: ctx}))
 }
 
-// DoUpstream captures transport and body timings when the request has a trace collector.
-func DoUpstream(client *http.Client, req *http.Request, provider string) (*http.Response, error) {
+// DoUpstream captures transport and body timings when the request has a trace collector. target
+// names what is called.
+func DoUpstream(client *http.Client, req *http.Request, target models.UpstreamTiming) (*http.Response, error) {
 	log, _ := req.Context().Value(upstreamLogKey{}).(*upstreamLog)
 	if log == nil {
 		return client.Do(req)
@@ -37,7 +39,8 @@ func DoUpstream(client *http.Client, req *http.Request, provider string) (*http.
 		downstream: log.downstream,
 		started:    time.Now(),
 		stage:      "before_upstream",
-		timing:     models.UpstreamTiming{Provider: provider},
+		target:     target,
+		timing:     target,
 	}
 	log.mu.Lock()
 	log.attempts = append(log.attempts, attempt)
@@ -57,6 +60,44 @@ func DoUpstream(client *http.Client, req *http.Request, provider string) (*http.
 	return resp, nil
 }
 
+// NoteAttemptError adds what went wrong to the request's latest upstream attempt.
+func NoteAttemptError(r *http.Request, code, message string) {
+	log, _ := r.Context().Value(upstreamLogKey{}).(*upstreamLog)
+	if log == nil {
+		return
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.attempts) == 0 {
+		return
+	}
+	a := log.attempts[len(log.attempts)-1]
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.timing.Code, a.timing.Error = code, clip(message)
+}
+
+// NoteSkipped records a candidate that was passed over without an upstream call.
+func NoteSkipped(r *http.Request, target models.UpstreamTiming) {
+	log, _ := r.Context().Value(upstreamLogKey{}).(*upstreamLog)
+	if log == nil {
+		return
+	}
+	target.Skipped, target.Error = true, clip(target.Error)
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.attempts = append(log.attempts, &upstreamAttempt{downstream: log.downstream, finished: true, timing: target})
+}
+
+// clip bounds an error message kept in the log.
+func clip(s string) string {
+	const limit = 2000
+	if len(s) <= limit {
+		return s
+	}
+	return strings.ToValidUTF8(s[:limit], "") + "..."
+}
+
 type upstreamAttempt struct {
 	mu         sync.Mutex
 	downstream context.Context
@@ -70,6 +111,7 @@ type upstreamAttempt struct {
 	wrote      time.Time
 	firstByte  time.Time
 	headers    time.Time
+	target     models.UpstreamTiming // timing before anything was observed
 	timing     models.UpstreamTiming
 }
 
@@ -87,7 +129,7 @@ func (a *upstreamAttempt) trace() *httptrace.ClientTrace {
 		GetConn: func(string) {
 			a.update(func(now time.Time) {
 				// Redirects and transport retries can acquire another connection in the same Do call.
-				a.timing = models.UpstreamTiming{Provider: a.timing.Provider}
+				a.timing = a.target
 				a.connection, a.stage = now, "connection"
 				a.connects, a.tlsStart, a.tlsElapsed = nil, time.Time{}, 0
 				a.wrote, a.firstByte = time.Time{}, time.Time{}

@@ -145,7 +145,7 @@ func (s *Server) HandleGeminiModels(w http.ResponseWriter, r *http.Request) {
 		// List/get metadata returned above. Only countTokens is a free POST.
 		if action != "countTokens" {
 			if ge := s.checkCallerCap(w, r); ge != nil {
-				r, _ = withCall(r, "gemini_action", ir.ProtoGemini)
+				r, _ = withCall(w, r, "gemini_action", ir.ProtoGemini)
 				s.recordError(r, "", modelID, ge.HTTPStatus, 0, ge.Message)
 				s.writeError(w, codecs.MustFor(ir.ProtoGemini), ge)
 				return
@@ -223,7 +223,7 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	start := time.Now()
-	r, ci := withCall(r, "gemini_action", ir.ProtoGemini)
+	r, ci := withCall(w, r, "gemini_action", ir.ProtoGemini)
 	ci.nativeEmbedding = action == "embedContent" || action == "batchEmbedContents"
 	p, ok := s.Registry.Get("gemini")
 	if !ok || !p.Available() {
@@ -238,7 +238,7 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 	body, err := readBodyLimited(r.Body, maxRequestBodyBytes)
 	recordFailure := func(status int, message string) {
 		s.recordError(r, p.ID, modelID, status, time.Since(start), message)
-		s.logMonitorError(r, ir.ProtoGemini, modelID, p.ID, body, status, start, message)
+		s.logMonitorError(r, modelID, p.ID, body, status, start, message)
 	}
 	writeFailure := func(ge *ir.GatewayError) bool {
 		recordFailure(ge.HTTPStatus, ge.Message)
@@ -279,9 +279,11 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		}
 		p.ApplyHeaders(upReq, ir.ProtoGemini, key)
 		noteAttempt(r, modelID, key, "passthrough", nil)
-		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), upReq, p.ID)
+		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), upReq, p.ID, modelID, ir.ProtoGemini, key)
 		if err != nil {
-			return writeFailure(ir.NewError(502, "upstream_transport_error", err.Error()))
+			ge := ir.NewError(502, "upstream_transport_error", err.Error())
+			noteAttemptError(r, ge, key)
+			return writeFailure(ge)
 		}
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxRequestBodyBytes))
 		resp.Body.Close()
@@ -289,6 +291,7 @@ func (s *Server) forwardGeminiProviderAction(w http.ResponseWriter, r *http.Requ
 		var upstreamError *ir.GatewayError
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			upstreamError = codec.ParseUpstreamError(resp.StatusCode, respBody)
+			noteAttemptError(r, upstreamError, key)
 			act, classDur := router.ClassifyGatewayError(upstreamError)
 			if p.Keys != nil && key != "" {
 				p.Keys.MarkFailureDetailed(key, resp.StatusCode, upstreamError.Message, classDur)
@@ -338,7 +341,7 @@ func (s *Server) handleInference(
 ) {
 	startTime := time.Now()
 	clientCodec := codecs.MustFor(clientProto)
-	r, ci := withCall(r, "chat", clientProto)
+	r, ci := withCall(w, r, "chat", clientProto)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)
 	if err != nil {
@@ -359,8 +362,7 @@ func (s *Server) handleInference(
 	plainBody := rawBody
 	maskedBody, hits, ge := s.maskBody(rawBody)
 	if ge != nil {
-		s.recordError(r, "", "", ge.HTTPStatus, time.Since(startTime), ge.Message)
-		s.writeError(w, clientCodec, ge)
+		s.refuse(w, r, clientCodec, "", modelHint, nil, startTime, ge)
 		return
 	}
 	rawBody = maskedBody
@@ -373,16 +375,14 @@ func (s *Server) handleInference(
 
 	irReq, ge := parse(rawBody)
 	if ge != nil {
-		s.writeError(w, clientCodec, ge)
+		s.refuse(w, r, clientCodec, "", modelHint, rawBody, startTime, ge)
 		return
 	}
 	ci.Session = sessionID(r, irReq)
 
 	plan, ge := s.planExecution(w, r, provider.Chat, irReq.Model, irReq)
 	if ge != nil {
-		s.recordError(r, "", irReq.Model, ge.HTTPStatus, time.Since(startTime), ge.Message)
-		s.logMonitorError(r, clientProto, irReq.Model, "", rawBody, ge.HTTPStatus, startTime, ge.Message)
-		s.writeError(w, clientCodec, ge)
+		s.refuse(w, r, clientCodec, "", irReq.Model, rawBody, startTime, ge)
 		return
 	}
 
@@ -394,10 +394,7 @@ func (s *Server) handleInference(
 	}
 	result, ge := s.executePlan(w, r, clientProto, clientCodec, irReq, rawBody, plain, plan, startTime)
 	if ge != nil {
-		ge = explainEmptyReply(ge, irReq)
-		s.recordError(r, result.ProviderID, irReq.Model, ge.HTTPStatus, time.Since(startTime), ge.Message)
-		s.logMonitorError(r, clientProto, irReq.Model, result.ProviderID, rawBody, ge.HTTPStatus, startTime, ge.Message)
-		s.writeError(w, clientCodec, ge)
+		s.refuse(w, r, clientCodec, result.ProviderID, irReq.Model, rawBody, startTime, explainEmptyReply(ge, irReq))
 		return
 	}
 
@@ -413,6 +410,13 @@ func (s *Server) handleInference(
 		ReasoningTokens:  result.ReasoningTokens,
 	})
 	s.logMonitorSuccess(r, irReq.Model, result, rawBody, startTime)
+}
+
+// refuse records a call that ended in ge and answers the client. A nil body stays out of the log.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, c codec.Codec, providerID, model string, body []byte, start time.Time, ge *ir.GatewayError) {
+	s.recordError(r, providerID, model, ge.HTTPStatus, time.Since(start), ge.Message)
+	s.logMonitorError(r, model, providerID, body, ge.HTTPStatus, start, ge.Message)
+	s.writeError(w, c, ge)
 }
 
 func (s *Server) writeError(w http.ResponseWriter, c codec.Codec, ge *ir.GatewayError) {
@@ -510,8 +514,8 @@ type attemptOutcome struct {
 	ResponseBody     string
 	CacheWriteTokens int
 	TTFT             time.Duration
-	StreamErr        string // set when a committed stream ended with an in-stream error
-	KeyFP            string // fingerprint of the upstream key used
+	StreamErr        *ir.GatewayError // set when a committed stream ended with an in-stream error
+	KeyFP            string           // fingerprint of the upstream key used
 }
 
 func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out attemptOutcome, rawBody []byte, start time.Time) {
@@ -537,7 +541,7 @@ func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out atte
 	})
 }
 
-func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, provID string, rawBody []byte, status int, start time.Time, errMsg string) {
+func (s *Server) logMonitorError(r *http.Request, clientModel, provID string, rawBody []byte, status int, start time.Time, errMsg string) {
 	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
 		return
 	}
@@ -553,11 +557,34 @@ func (s *Server) logMonitorError(r *http.Request, _ ir.Protocol, clientModel, pr
 }
 
 func (s *Server) logMonitorRequest(r *http.Request, entry models.RequestLog) {
-	if ci := callFrom(r); ci != nil && ci.routeDuration != nil {
-		routeUS := ci.routeDuration.Microseconds()
-		waitMS := ci.catalogWait.Milliseconds()
-		entry.RouteUS = &routeUS
-		entry.CatalogWaitMS, entry.CatalogWaitReason = &waitMS, ci.catalogWaitReason
+	if ci := callFrom(r); ci != nil {
+		entry.ID, entry.Routing = ci.ID, ci.routing
+		if entry.MappedModel == "" {
+			entry.MappedModel = ci.UpstreamModel
+		}
+		if entry.Error == "" {
+			entry.Error = ci.StreamErr
+		}
+		for _, c := range ci.conversion {
+			entry.Conversion = append(entry.Conversion, models.Conversion(c))
+		}
+		if entry.RequestBody != "" && string(ci.upstreamBody) != entry.RequestBody {
+			entry.UpstreamBody = string(ci.upstreamBody)
+		}
+		if ci.unredacted && s.maskingOn() && entry.ResponseBody != "" {
+			// A stream can split a value between frames, so mask the reply it adds up to.
+			reply := []byte(entry.ResponseBody)
+			if whole := assembleSSE(ci.Proto, entry.ResponseBody); whole != nil {
+				reply = whole
+			}
+			entry.ResponseBody = string(s.maskForLog(reply))
+		}
+		if ci.routeDuration != nil {
+			routeUS := ci.routeDuration.Microseconds()
+			waitMS := ci.catalogWait.Milliseconds()
+			entry.RouteUS = &routeUS
+			entry.CatalogWaitMS, entry.CatalogWaitReason = &waitMS, ci.catalogWaitReason
+		}
 	}
 	if _, ok := r.Context().Value(probeTargetKey{}).(*modelTestPlan); ok {
 		entry.CallerName = "Nexus Test Console"

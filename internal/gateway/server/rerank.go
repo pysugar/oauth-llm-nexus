@@ -18,7 +18,7 @@ import (
 func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	errCodec := codecs.MustFor(ir.ProtoOpenAIChat)
-	r, _ = withCall(r, "rerank", ir.ProtoOpenAIChat)
+	r, _ = withCall(w, r, "rerank", ir.ProtoOpenAIChat)
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)
 	if err != nil {
 		s.writeError(w, errCodec, ir.NewError(400, "read_body_failed", err.Error()))
@@ -41,8 +41,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 
 	plan, ge := s.planExecution(w, r, provider.Rerank, req.Model, nil)
 	if ge != nil {
-		s.recordError(r, "", req.Model, ge.HTTPStatus, time.Since(start), ge.Message)
-		s.writeError(w, errCodec, ge)
+		s.refuse(w, r, errCodec, "", req.Model, nil, start, ge)
 		return
 	}
 
@@ -57,7 +56,10 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(body)
-			s.recordSuccess(r, cand.Provider.ID, req.Model, http.StatusOK, time.Since(start), ir.Usage{InputTokens: rerankTokens(body)})
+			tokens := rerankTokens(body)
+			s.recordSuccess(r, cand.Provider.ID, req.Model, http.StatusOK, time.Since(start), ir.Usage{InputTokens: tokens})
+			// Documents are not masked, so the log gets how the call went without its bodies.
+			s.logMonitorSuccess(r, req.Model, attemptOutcome{ProviderID: cand.Provider.ID, UpstreamModel: cand.UpstreamModel, InputTokens: tokens}, nil, start)
 			return
 		}
 		lastErr = attemptErr
@@ -71,8 +73,7 @@ func (s *Server) HandleRerank(w http.ResponseWriter, r *http.Request) {
 	if lastErr == nil {
 		lastErr = ir.NewError(502, "all_attempts_failed", "all rerank backend candidates failed")
 	}
-	s.recordError(r, lastProvider, req.Model, lastErr.HTTPStatus, time.Since(start), lastErr.Message)
-	s.writeError(w, errCodec, lastErr)
+	s.refuse(w, r, errCodec, lastProvider, req.Model, nil, start, lastErr)
 }
 
 func (s *Server) attemptRerank(r *http.Request, cand routing.Candidate, raw []byte, forced bool) ([]byte, string, *ir.GatewayError) {

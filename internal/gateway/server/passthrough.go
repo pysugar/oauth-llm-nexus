@@ -177,7 +177,8 @@ func (s *Server) servePassthrough(
 		}
 	}
 	if streamErr != nil {
-		outcome.StreamErr = streamErr.Code
+		hideKey(streamErr, apiKey)
+		outcome.StreamErr = streamErr
 		if !clientGone {
 			_, _ = w.Write(encodeInStreamError(targetProto, streamErr))
 			if flusher != nil {
@@ -325,33 +326,7 @@ func extractResponsesJSONTurn(body []byte) (string, []ir.Part) {
 }
 
 func extractResponsesSSETurn(raw []byte) (string, []ir.Part) {
-	c, ok := codecs.For(ir.ProtoOpenAIResp)
-	if !ok {
-		return "", nil
-	}
-	dec := c.NewDecoder(codec.Quirks{})
-	col := ir.NewCollector()
-	sr := sse.NewReader(bytes.NewReader(raw))
-	for {
-		ev, err := sr.Next()
-		if err != nil {
-			break
-		}
-		events, done, ge := dec.DecodeFrame(ev)
-		if ge != nil {
-			break
-		}
-		for _, item := range events {
-			col.Add(item)
-		}
-		if done {
-			break
-		}
-	}
-	for _, item := range dec.Flush() {
-		col.Add(item)
-	}
-	res := col.Build()
+	res := collectSSE(codecs.MustFor(ir.ProtoOpenAIResp), raw, codec.Quirks{})
 	return res.ID, res.Content
 }
 
@@ -360,6 +335,11 @@ func extractSSEUsage(proto ir.Protocol, raw []byte, q codec.Quirks) ir.Usage {
 	if !ok {
 		return ir.Usage{}
 	}
+	return collectSSE(c, raw, q).Usage
+}
+
+// collectSSE decodes a captured event stream into the reply it carries, as far as it goes.
+func collectSSE(c codec.Codec, raw []byte, q codec.Quirks) *ir.Result {
 	dec := c.NewDecoder(q)
 	col := ir.NewCollector()
 	sr := sse.NewReader(bytes.NewReader(raw))
@@ -382,7 +362,7 @@ func extractSSEUsage(proto ir.Protocol, raw []byte, q codec.Quirks) ir.Usage {
 	for _, item := range dec.Flush() {
 		col.Add(item)
 	}
-	return col.Build().Usage
+	return col.Build()
 }
 
 // encodeInStreamError renders ge as one SSE frame in proto's own error shape.

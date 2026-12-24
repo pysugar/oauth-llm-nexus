@@ -293,7 +293,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		})
 		r.Use(middleware.APIKeyAuth(database))
 		r.Use(middleware.RequireProvider(func(r *http.Request) string { return chi.URLParam(r, "provider") }))
-		r.HandleFunc("/*", handlers.GenericCompatProxyHandlerWithMonitor(gatewayRegistry, proxyMonitor))
+		r.HandleFunc("/*", handlers.GenericCompatProxyHandlerWithMonitor(gatewayRegistry, proxyMonitor, gatewayServer.Ledger))
 	})
 
 	// Anthropic-compatible API

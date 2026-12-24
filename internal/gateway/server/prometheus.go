@@ -78,7 +78,9 @@ func (s *Server) recordPrometheus(r *http.Request, provider string, status int, 
 	s.exporter.requests.WithLabelValues(provider, protocol, code).Inc()
 	s.exporter.latency.WithLabelValues(provider, protocol, code).Observe(latency.Seconds())
 	for _, attempt := range monitor.UpstreamTimings(r, status) {
-		s.exporter.observeUpstream(attempt)
+		if !attempt.Skipped {
+			s.exporter.observeUpstream(attempt)
+		}
 	}
 }
 

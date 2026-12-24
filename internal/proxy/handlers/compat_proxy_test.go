@@ -7,8 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/go-chi/chi/v5"
+	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
+	"gorm.io/gorm"
 )
 
 func makeGenericRequest(method, path, provider string, body string) *http.Request {
@@ -34,7 +38,7 @@ func TestGenericCompatProxyUsesLiveRegistry(t *testing.T) {
 	defer up.Close()
 	p := &provider.Provider{ID: "custom", Enabled: true, Endpoints: provider.Endpoints{OpenAIChat: up.URL + "/api/v1"}, Keys: provider.NewKeyRing(false, "mock-first")}
 	reg := provider.NewRegistryWithProviders(up.Client(), p)
-	handler := GenericCompatProxyHandlerWithMonitor(reg, nil)
+	handler := GenericCompatProxyHandlerWithMonitor(reg, nil, nil)
 	request := func(id, path string, want int) {
 		t.Helper()
 		req := makeGenericRequest(http.MethodPost, "/"+id+path+"?key=gateway-test&mode=test", id, "{}")
@@ -108,5 +112,35 @@ func TestRegisteredVertexPublisher(t *testing.T) {
 	call(503)
 	if calls != 1 {
 		t.Fatal("disabled provider received a request")
+	}
+}
+
+func TestCompatProxyCallsReachTheLedger(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+	}))
+	defer up.Close()
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&models.UsageRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	ledger := usage.NewLedger(db, 0)
+	defer ledger.Close(context.Background())
+	p := &provider.Provider{ID: "custom", Enabled: true, NoKey: true, Endpoints: provider.Endpoints{OpenAIChat: up.URL + "/v1"}}
+	handler := GenericCompatProxyHandlerWithMonitor(provider.NewRegistryWithProviders(up.Client(), p), nil, ledger)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, makeGenericRequest(http.MethodPost, "/custom/v1/chat/completions", "custom", `{"model":"m1"}`))
+	ledger.Flush()
+	var row models.UsageRecord
+	if err := db.First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.RequestID == "" || row.RequestID != rec.Header().Get("X-Nexus-Request-Id") || row.Kind != "proxy" || row.Provider != "custom" ||
+		row.ClientModel != "m1" || row.Status != 429 || row.Error != "slow down" || row.Attempts != 1 {
+		t.Fatalf("ledger row %+v", row)
 	}
 }

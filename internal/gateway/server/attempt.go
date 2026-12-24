@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,12 +35,19 @@ func (s *Server) executePlan(
 ) (attemptOutcome, *ir.GatewayError) {
 	var lastErr *ir.GatewayError
 	var lastProvider string
+	// skip passes over a candidate without calling it.
+	skip := func(cand routing.Candidate, ge *ir.GatewayError) {
+		lastErr, lastProvider = ge, cand.Provider.ID
+		if ci := callFrom(r); ci != nil {
+			ci.UpstreamModel, ci.KeyFP, ci.Route = "", "", ""
+		}
+		noteSkipped(r, cand, ge)
+	}
 
 candidates:
 	for _, cand := range plan.Candidates {
-		lastProvider = cand.Provider.ID
 		if ge := s.checkWorkersModel(r, cand, provider.Chat); ge != nil {
-			lastErr = ge
+			skip(cand, ge)
 			continue
 		}
 
@@ -48,7 +56,7 @@ candidates:
 		if plain != nil && cand.Provider.IsUnredacted() {
 			req, ge := plain.get()
 			if ge != nil {
-				lastErr = ge
+				skip(cand, ge)
 				continue
 			}
 			irReq, rawBody = req, plain.body
@@ -56,8 +64,8 @@ candidates:
 
 		targetProto, passthrough, ok := cand.Provider.TargetFor(clientProto)
 		if !ok {
-			lastErr = ir.NewError(502, "no_supported_protocol",
-				"provider "+cand.Provider.ID+" has no compatible upstream endpoint")
+			skip(cand, ir.NewError(502, "no_supported_protocol",
+				"provider "+cand.Provider.ID+" has no compatible upstream endpoint"))
 			continue
 		}
 
@@ -65,8 +73,8 @@ candidates:
 		if irReq.WebSearch != nil {
 			a, ok := websearch.For(cand.Provider.Quirks.WebSearchMode)
 			if !ok {
-				lastErr = ir.NewError(400, "web_search_not_supported",
-					"provider "+cand.Provider.ID+" does not support web search")
+				skip(cand, ir.NewError(400, "web_search_not_supported",
+					"provider "+cand.Provider.ID+" does not support web search"))
 				continue
 			}
 			dec := a.Plan(websearch.RouteContext{
@@ -80,8 +88,8 @@ candidates:
 				HasEndpoint: func(p ir.Protocol) bool { return cand.Provider.EndpointFor(p) != "" },
 			}, irReq.WebSearch)
 			if !dec.Supported {
-				lastErr = ir.NewError(400, "web_search_not_supported",
-					"provider "+cand.Provider.ID+" does not support web search for "+cand.UpstreamModel)
+				skip(cand, ir.NewError(400, "web_search_not_supported",
+					"provider "+cand.Provider.ID+" does not support web search for "+cand.UpstreamModel))
 				continue
 			}
 			targetProto = dec.TargetProto
@@ -129,8 +137,8 @@ candidates:
 			if !passthrough && irReq.PreviousResponseID != "" {
 				prevMsgs, found := s.RespStore.Lookup(irReq.PreviousResponseID)
 				if !found {
-					lastErr = ir.NewError(400, "unsupported_previous_response_id",
-						"previous_response_id requires direct passthrough to an OpenAI Responses backend or a cached gateway session")
+					skip(cand, ir.NewError(400, "unsupported_previous_response_id",
+						"previous_response_id requires direct passthrough to an OpenAI Responses backend or a cached gateway session"))
 					if plan.Forced {
 						return attemptOutcome{ProviderID: cand.Provider.ID}, lastErr
 					}
@@ -144,8 +152,10 @@ candidates:
 
 			if !passthrough {
 				if len(effectiveReq.NativeTools) > 0 && targetProto != clientProto {
-					if lastErr == nil { // an earlier backend's own failure says more
-						lastErr = errToolNotConvertible(effectiveReq, cand, targetProto)
+					if ge := errToolNotConvertible(effectiveReq, cand, targetProto); lastErr == nil {
+						skip(cand, ge)
+					} else { // an earlier backend's own failure says more
+						noteSkipped(r, cand, ge)
 					}
 					if plan.Forced {
 						return attemptOutcome{ProviderID: cand.Provider.ID}, lastErr
@@ -186,7 +196,7 @@ candidates:
 				payload, buildErr = s.applyRequestTransforms(targetProto, payload, cand)
 			}
 			if buildErr != nil {
-				lastErr = buildErr
+				skip(cand, buildErr)
 				if buildErr.HTTPStatus < 500 && buildErr.HTTPStatus != 404 && buildErr.HTTPStatus != 429 {
 					return attemptOutcome{ProviderID: cand.Provider.ID}, buildErr
 				}
@@ -195,9 +205,15 @@ candidates:
 
 			endpointURL, urlErr := cand.Provider.EndpointURL(targetProto, cand.UpstreamModel, upstreamStream)
 			if urlErr != nil {
-				lastErr = ir.NewError(502, "invalid_endpoint", urlErr.Error())
+				skip(cand, ir.NewError(502, "invalid_endpoint", urlErr.Error()))
 				continue candidates
 			}
+
+			route, conversion := "passthrough", []ir.Conversion(nil)
+			if !passthrough {
+				route, conversion = "translated:"+string(targetProto), effectiveReq.Conversion
+			}
+			s.noteUpstream(r, cand.Provider, route, conversion, payload)
 
 			outcome, committed, attemptErr := s.attemptWithKeys(
 				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced, searchAdapter, searchMode,
@@ -205,7 +221,7 @@ candidates:
 			if attemptErr == nil {
 				return outcome, nil
 			}
-			lastErr = attemptErr
+			lastErr, lastProvider = attemptErr, cand.Provider.ID
 			if committed || attemptErr.HTTPStatus == 499 {
 				// Bytes have already been flushed to the client, or client closed the connection.
 				return outcome, lastErrOrNil(committed, lastErr)
@@ -299,6 +315,7 @@ func (s *Server) attemptWithKeys(
 		var ge *ir.GatewayError
 		client, payload, ge = firstPartyChatAttempt(client, cand.Provider.ID, endpointURL, payload)
 		if ge != nil {
+			noteSkipped(r, cand, ge)
 			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
 		}
 	}
@@ -342,7 +359,9 @@ func (s *Server) attemptWithKeys(
 			keyTry++
 			var uncapped bool
 			if apiKey, uncapped = s.uncappedKey(cand.Provider, apiKey, triedKeys); !uncapped {
-				return attemptOutcome{ProviderID: cand.Provider.ID}, false, errKeysCapped(cand.Provider.ID)
+				ge := errKeysCapped(cand.Provider.ID)
+				noteSkipped(r, cand, ge)
+				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
 			}
 			if apiKey != "" {
 				triedKeys[apiKey] = true
@@ -376,7 +395,7 @@ func (s *Server) attemptWithKeys(
 		}
 		cand.Provider.ApplyHeaders(httpReq, targetProto, apiKey)
 
-		resp, err := s.doInferenceUpstream(r, client, httpReq, cand.Provider.ID)
+		resp, err := s.doInferenceUpstream(r, client, httpReq, cand.Provider.ID, cand.UpstreamModel, targetProto, apiKey)
 		streamsBody := upstreamStreams(passthrough, streamCollect, irReq)
 		if headerTimer != nil && (err != nil || streamsBody) {
 			headerTimer.Stop()
@@ -390,6 +409,7 @@ func (s *Server) attemptWithKeys(
 				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ir.NewError(499, "request_canceled", "client canceled request")
 			}
 			ge := ir.NewError(502, "upstream_transport_error", cand.Provider.SafeError(err).Error())
+			noteAttemptError(r, ge, apiKey)
 			s.Cooldown.MarkFailure(cand.Provider.ID, ge.HTTPStatus, ge.Message)
 			return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
 		}
@@ -406,6 +426,7 @@ func (s *Server) attemptWithKeys(
 				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ir.NewError(499, "request_canceled", "client canceled request")
 			}
 			ge := codec.ParseUpstreamError(resp.StatusCode, errBody)
+			noteAttemptError(r, ge, apiKey)
 			if hints.RetryAfter > 0 {
 				ge.RetryAfter = hints.RetryAfter
 			}
@@ -458,8 +479,11 @@ func (s *Server) attemptWithKeys(
 			cancel()
 		}
 
+		if ge := cmp.Or(pipeErr, outcome.StreamErr); ge != nil {
+			noteAttemptError(r, ge, apiKey)
+		}
 		if pipeErr == nil {
-			if rejectedSeal != "" && outcome.StreamErr == "" {
+			if rejectedSeal != "" && outcome.StreamErr == nil {
 				s.rejectedReasoning.remember(scope, rejectedSeal)
 			}
 			route := "passthrough"

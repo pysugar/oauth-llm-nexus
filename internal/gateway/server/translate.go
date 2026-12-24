@@ -180,7 +180,8 @@ func (s *Server) serveTranslated(
 	}
 	if streamErr != nil {
 		// Post-commit failure: report it in-stream instead of fabricating a finished reply.
-		outcome.StreamErr = streamErr.Code
+		hideKey(streamErr, apiKey)
+		outcome.StreamErr = streamErr
 		if !clientGone {
 			_ = enc.Encode(ir.Event{Kind: ir.EventError, Err: streamErr}, sw)
 		}
@@ -194,6 +195,12 @@ func (s *Server) serveTranslated(
 	outcome.CachedTokens = res.Usage.CacheReadTokens
 	outcome.CacheWriteTokens = res.Usage.CacheWriteTokens
 	outcome.ReasoningTokens = res.Usage.ReasoningTokens
+	if s.Monitor != nil && s.Monitor.IsEnabled() {
+		// The log keeps a streamed reply as the one JSON document it adds up to.
+		if body, ge := clientCodec.EncodeResult(res); ge == nil {
+			outcome.ResponseBody = string(body)
+		}
+	}
 	if irReq.Source == ir.ProtoOpenAIResp && s.RespStore != nil && !irReq.SkipRespStore && streamErr == nil {
 		respID := res.ID
 		if idProvider, ok := enc.(interface{ ResponseID() string }); ok && idProvider.ResponseID() != "" {

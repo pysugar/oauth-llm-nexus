@@ -44,6 +44,9 @@ func newConvUpstream(t *testing.T) *convUpstream {
 	}
 	up := &convUpstream{}
 	client := &http.Client{Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet { // a model list
+			return &http.Response{StatusCode: 404, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		}
 		proto := ir.Protocol(strings.TrimSuffix(req.URL.Host, ".test"))
 		up.sent, _ = io.ReadAll(req.Body)
 		stream := strings.Contains(req.URL.Path, "streamGenerateContent") || strings.Contains(string(up.sent), `"stream":true`)

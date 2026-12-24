@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 	"github.com/pysugar/oauth-llm-nexus/internal/upstream/keyproxy"
 )
@@ -86,7 +88,7 @@ func forwardRegisteredRequest(w http.ResponseWriter, r *http.Request, reg *provi
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		up.Header.Set("Content-Type", ct)
 	}
-	resp, err := monitor.DoUpstream(reg.HTTPClient(), up, p.ID)
+	resp, err := monitor.DoUpstream(reg.HTTPClient(), up, models.UpstreamTiming{Provider: p.ID})
 	if err != nil {
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			writeOpenAIError(w, "client canceled request", 499)
@@ -101,18 +103,15 @@ func forwardRegisteredRequest(w http.ResponseWriter, r *http.Request, reg *provi
 	}
 }
 
-// GenericCompatProxyHandlerWithMonitor wraps GenericCompatProxyHandler with request logging.
-func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.ProxyMonitor) http.HandlerFunc {
+// GenericCompatProxyHandlerWithMonitor wraps GenericCompatProxyHandler with the request log and the
+// usage ledger, so passthrough calls show up next to every other request.
+func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.ProxyMonitor, ledger *usage.Ledger) http.HandlerFunc {
 	baseHandler := GenericCompatProxyHandler(reg)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if pm == nil || !pm.IsEnabled() {
-			baseHandler(w, r)
-			return
-		}
-
 		startTime := time.Now()
 		r = monitor.TraceRequest(r)
-		providerID := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider")))
+		id := ir.NewID("req_")
+		w.Header().Set("X-Nexus-Request-Id", id)
 
 		bodyBytes, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
@@ -124,44 +123,45 @@ func GenericCompatProxyHandlerWithMonitor(reg *provider.Registry, pm *monitor.Pr
 		}
 		_ = json.Unmarshal(bodyBytes, &req)
 
+		entry := models.RequestLog{
+			ID:          id,
+			Timestamp:   startTime.UnixMilli(),
+			Provider:    strings.ToLower(strings.TrimSpace(chi.URLParam(r, "provider"))),
+			Model:       req.Model,
+			MappedModel: req.Model,
+			RequestBody: string(bodyBytes),
+		}
 		if req.Stream {
 			sw := &streamSnippetRecorder{ResponseWriter: w, statusCode: http.StatusOK}
 			baseHandler(sw, r)
-			pm.LogHTTPRequest(r, models.RequestLog{
-				Status:       sw.statusCode,
-				Duration:     time.Since(startTime).Milliseconds(),
-				Provider:     providerID,
-				Model:        req.Model,
-				MappedModel:  req.Model,
-				Error:        streamStatusError(sw.statusCode),
-				RequestBody:  string(bodyBytes),
-				ResponseBody: sw.Snippet(),
-			})
-			return
+			entry.Status, entry.Error, entry.ResponseBody = sw.statusCode, streamStatusError(sw.statusCode), sw.Snippet()
+		} else {
+			rec := &responseRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+			baseHandler(rec, r)
+			entry.Status, entry.ResponseBody = rec.statusCode, rec.body.String()
+			entry.InputTokens, entry.OutputTokens = extractUsageTokens(entry.ResponseBody)
+			if entry.Status >= 400 {
+				entry.Error = extractErrorMessage(entry.ResponseBody)
+			}
 		}
+		entry.Duration = time.Since(startTime).Milliseconds()
 
-		rec := &responseRecorder{ResponseWriter: w, statusCode: http.StatusOK}
-		baseHandler(rec, r)
-
-		inputTokens, outputTokens := extractUsageTokens(rec.body.String())
-		errorMsg := ""
-		respBody := rec.body.String()
-		if rec.statusCode >= 400 {
-			errorMsg = extractErrorMessage(respBody)
+		call := models.UsageRecord{
+			RequestID: id, Kind: "proxy", Route: "passthrough", Provider: entry.Provider,
+			ClientModel: req.Model, UpstreamModel: req.Model, Status: entry.Status, Error: entry.Error, LatencyMS: entry.Duration,
+			InputTokens: entry.InputTokens, OutputTokens: entry.OutputTokens, Attempts: len(monitor.UpstreamTimings(r, entry.Status)),
+			Test: r.Header.Get("X-Nexus-Test") != "",
 		}
-
-		pm.LogHTTPRequest(r, models.RequestLog{
-			Status:       rec.statusCode,
-			Duration:     time.Since(startTime).Milliseconds(),
-			Provider:     providerID,
-			Model:        req.Model,
-			MappedModel:  req.Model,
-			Error:        errorMsg,
-			InputTokens:  inputTokens,
-			OutputTokens: outputTokens,
-			RequestBody:  string(bodyBytes),
-			ResponseBody: respBody,
-		})
+		if len(call.Error) > 300 {
+			call.Error = strings.ToValidUTF8(call.Error[:300], "")
+		}
+		if caller := clientkey.FromContext(r.Context()); caller != nil {
+			call.CallerID, call.CallerName = caller.ID, caller.Name
+		}
+		ledger.Record(call)
+		if pm != nil {
+			pm.LogHTTPRequest(r, entry)
+		}
 	}
 }
 

@@ -56,7 +56,7 @@ type embeddingResult struct {
 func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	errCodec := codecs.MustFor(ir.ProtoOpenAIChat)
-	r, ci := withCall(r, "embeddings", ir.ProtoOpenAIChat)
+	r, ci := withCall(w, r, "embeddings", ir.ProtoOpenAIChat)
 
 	rawBody, err := readBodyLimited(r.Body, maxRequestBodyBytes)
 	if err != nil {
@@ -74,8 +74,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	if s.maskSettings().MaskEmbeddings {
 		masked, hits, ge := s.maskBody(rawBody)
 		if ge != nil {
-			s.recordError(r, "", req.Model, ge.HTTPStatus, time.Since(start), ge.Message)
-			s.writeError(w, errCodec, ge)
+			s.refuse(w, r, errCodec, "", req.Model, nil, start, ge)
 			return
 		}
 		if redact.Masked(hits) > 0 {
@@ -97,9 +96,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	// Client key allowlists apply before routing (model) and to the resolved plan (providers).
 	plan, ge := s.planExecution(w, r, provider.Embedding, req.Model, nil)
 	if ge != nil {
-		s.recordError(r, "", req.Model, ge.HTTPStatus, time.Since(start), ge.Message)
-		s.logMonitorError(r, ir.ProtoOpenAIChat, req.Model, "", rawBody, ge.HTTPStatus, start, ge.Message)
-		s.writeError(w, errCodec, ge)
+		s.refuse(w, r, errCodec, "", req.Model, rawBody, start, ge)
 		return
 	}
 
@@ -139,9 +136,7 @@ func (s *Server) HandleOpenAIEmbeddings(w http.ResponseWriter, r *http.Request) 
 	if lastErr == nil {
 		lastErr = ir.NewError(502, "all_attempts_failed", "all embedding backend candidates failed")
 	}
-	s.recordError(r, lastProvider, req.Model, lastErr.HTTPStatus, time.Since(start), lastErr.Message)
-	s.logMonitorError(r, ir.ProtoOpenAIChat, req.Model, lastProvider, rawBody, lastErr.HTTPStatus, start, lastErr.Message)
-	s.writeError(w, errCodec, lastErr)
+	s.refuse(w, r, errCodec, lastProvider, req.Model, rawBody, start, lastErr)
 }
 
 func (s *Server) attemptEmbedding(r *http.Request, cand routing.Candidate, req *embeddingRequest, rawBody []byte, forced bool) (embeddingResult, *ir.GatewayError) {
@@ -378,11 +373,19 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand routing.Candidate, proto
 		apiKey = p.Keys.Acquire()
 	}
 
+	route := "passthrough"
+	if ci := callFrom(r); ci != nil && ci.Proto != proto {
+		route = "translated:" + string(proto)
+	}
+	s.noteUpstream(r, p, route, nil, payload)
+
 	var lastErr *ir.GatewayError
 	for keyTry := 0; keyTry < maxKeys; keyTry++ {
 		var uncapped bool
 		if apiKey, uncapped = s.uncappedKey(p, apiKey, tried); !uncapped {
-			return nil, errKeysCapped(p.ID)
+			ge := errKeysCapped(p.ID)
+			noteSkipped(r, cand, ge)
+			return nil, ge
 		}
 		if apiKey != "" {
 			tried[apiKey] = true
@@ -398,13 +401,14 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand routing.Candidate, proto
 			return nil, ir.NewError(500, "request_build_failed", err.Error())
 		}
 		p.ApplyHeaders(httpReq, proto, apiKey)
-		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), httpReq, p.ID)
+		resp, err := s.doInferenceUpstream(r, s.Registry.HTTPClient(), httpReq, p.ID, cand.UpstreamModel, proto, apiKey)
 		if err != nil {
 			cancel()
 			if errors.Is(r.Context().Err(), context.Canceled) {
 				return nil, ir.NewError(499, "request_canceled", "client canceled request")
 			}
 			ge := ir.NewError(502, "upstream_transport_error", p.SafeError(err).Error())
+			noteAttemptError(r, ge, apiKey)
 			s.Cooldown.MarkFailure(p.ID, ge.HTTPStatus, ge.Message)
 			return nil, ge
 		}
@@ -418,6 +422,7 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand routing.Candidate, proto
 
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			ge := codec.ParseUpstreamError(resp.StatusCode, body)
+			noteAttemptError(r, ge, apiKey)
 			action, classDur := router.ClassifyGatewayError(ge)
 			keyDur := hints.RetryAfter
 			if keyDur <= 0 {
@@ -441,7 +446,7 @@ func (s *Server) postJSONWithKeys(r *http.Request, cand routing.Candidate, proto
 		if readErr != nil {
 			return nil, ir.NewError(502, "upstream_read_failed", readErr.Error())
 		}
-		noteAttempt(r, cand.UpstreamModel, apiKey, "passthrough", nil)
+		noteAttempt(r, cand.UpstreamModel, apiKey, route, nil)
 		if p.Keys != nil {
 			if hints.ProactivelyExhausted && p.Keys.Count() > 1 {
 				p.Keys.MarkExhaustedAndRotate(apiKey, hints.RetryAfter)

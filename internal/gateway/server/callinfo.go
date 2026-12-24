@@ -4,13 +4,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/auth/clientkey"
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codecs"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
+	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/usage"
 	"github.com/pysugar/oauth-llm-nexus/internal/proxy/monitor"
 )
@@ -18,6 +23,7 @@ import (
 // callInfo collects what attempts learn about a call (served model, key, route, timing) so the
 // single recording point can write a complete usage record.
 type callInfo struct {
+	ID                     string
 	nativeEmbedding        bool
 	Kind                   string
 	Proto                  ir.Protocol
@@ -34,13 +40,20 @@ type callInfo struct {
 	routePath, routeResult string
 	catalogWait            time.Duration
 	catalogWaitReason      string
+
+	routing      *models.RouteTrace
+	conversion   []ir.Conversion // of the last attempt, like upstreamBody
+	upstreamBody []byte
+	unredacted   bool // the last attempt's backend got the request as written
 }
 
 type callInfoKey struct{}
 
-func withCall(r *http.Request, kind string, proto ir.Protocol) (*http.Request, *callInfo) {
+// withCall gives the call its ID, which the ledger, the request log and the client all get.
+func withCall(w http.ResponseWriter, r *http.Request, kind string, proto ir.Protocol) (*http.Request, *callInfo) {
 	r = monitor.TraceRequest(r)
-	ci := &callInfo{Kind: kind, Proto: proto, startedAt: time.Now()}
+	ci := &callInfo{ID: ir.NewID("req_"), Kind: kind, Proto: proto, startedAt: time.Now()}
+	w.Header().Set("X-Nexus-Request-Id", ci.ID)
 	return r.WithContext(context.WithValue(r.Context(), callInfoKey{}, ci)), ci
 }
 
@@ -65,9 +78,77 @@ func noteAttempt(r *http.Request, upstreamModel, apiKey, route string, out *atte
 	}
 	if out != nil {
 		ci.TTFT = out.TTFT
-		ci.StreamErr = out.StreamErr
+		if ge := out.StreamErr; ge != nil {
+			if ci.StreamErr = ge.Message; ci.StreamErr == "" {
+				ci.StreamErr = ge.Code
+			}
+		}
 		ci.CacheWrite = out.CacheWriteTokens
 	}
+}
+
+// noteUpstream keeps what the next attempt sends for the request's log entry.
+func (s *Server) noteUpstream(r *http.Request, p *provider.Provider, route string, conversion []ir.Conversion, payload []byte) {
+	ci := callFrom(r)
+	if ci == nil {
+		return
+	}
+	ci.Route, ci.conversion, ci.upstreamBody, ci.unredacted = route, conversion, nil, p.IsUnredacted()
+	if firstPartyChat(r) || s.Monitor == nil || !s.Monitor.IsEnabled() {
+		return
+	}
+	if ci.unredacted {
+		payload = s.maskForLog(payload)
+	}
+	ci.upstreamBody = payload
+}
+
+// maskForLog masks what was exchanged with a backend that is sent requests as written.
+func (s *Server) maskForLog(body []byte) []byte {
+	masked, _, ge := s.maskBody(body)
+	if ge != nil {
+		return []byte("[not saved: it could not be masked]")
+	}
+	return masked
+}
+
+// noteSkipped records a candidate the request passed over without calling it.
+func noteSkipped(r *http.Request, cand routing.Candidate, ge *ir.GatewayError) {
+	monitor.NoteSkipped(r, models.UpstreamTiming{Provider: cand.Provider.ID, Model: cand.UpstreamModel, Code: ge.Code, Error: ge.Message})
+}
+
+// noteAttemptError adds ge to the latest attempt, after taking out the key an upstream may echo.
+func noteAttemptError(r *http.Request, ge *ir.GatewayError, apiKey string) {
+	hideKey(ge, apiKey)
+	monitor.NoteAttemptError(r, ge.Code, ge.Message)
+}
+
+func hideKey(ge *ir.GatewayError, apiKey string) {
+	if ge != nil && len(apiKey) >= 8 {
+		ge.Message = strings.ReplaceAll(ge.Message, apiKey, maskKeyLabel(apiKey))
+	}
+}
+
+// routeTrace is the log's copy of plan.
+func routeTrace(plan *routing.Plan) *models.RouteTrace {
+	out := &models.RouteTrace{Strategy: plan.Strategy}
+	if plan.Forced {
+		out.Strategy = "forced"
+	}
+	demoted := map[[2]string]string{}
+	for _, d := range plan.Trace {
+		switch d.Outcome {
+		case "skipped":
+			out.Skipped = append(out.Skipped, models.RouteTarget{Provider: d.Target.Provider, Model: d.Target.Upstream, Reason: d.Reason})
+		case "demoted":
+			demoted[[2]string{d.Target.Provider, d.Target.Upstream}] = d.Reason
+		}
+	}
+	for _, c := range plan.Candidates {
+		out.Candidates = append(out.Candidates, models.RouteTarget{
+			Provider: c.Provider.ID, Model: c.UpstreamModel, Reason: demoted[[2]string{c.Provider.ID, c.UpstreamModel}]})
+	}
+	return out
 }
 
 // sessionHeaders are conversation ids agents send (Claude Code, Codex, OpenCode, ...).
@@ -131,7 +212,13 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 	if c := clientkey.FromContext(r.Context()); c != nil {
 		rec.CallerID, rec.CallerName = c.ID, c.Name
 	}
+	for _, attempt := range monitor.UpstreamTimings(r, status) {
+		if !attempt.Skipped {
+			rec.Attempts++
+		}
+	}
 	if ci := callFrom(r); ci != nil {
+		rec.RequestID, rec.Converted = ci.ID, len(ci.conversion)
 		rec.Kind, rec.Proto = ci.Kind, string(ci.Proto)
 		rec.UpstreamModel, rec.KeyFP, rec.Route, rec.SessionID = ci.UpstreamModel, ci.KeyFP, ci.Route, ci.Session
 		rec.TTFTMS = ci.TTFT.Milliseconds()
@@ -147,9 +234,7 @@ func (s *Server) recordUsage(r *http.Request, providerID, clientModel string, st
 			rec.Error = ci.StreamErr
 		}
 	}
-	if r.Header.Get("X-Nexus-Test") != "" {
-		rec.Route = "test"
-	}
+	rec.Test = r.Header.Get("X-Nexus-Test") != "" || r.Context().Value(probeTargetKey{}) != nil
 	s.Ledger.Record(rec)
 }
 
@@ -166,5 +251,18 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n]
+	return strings.ToValidUTF8(s[:n], "")
+}
+
+// assembleSSE reads a logged event stream back into one reply; nil when raw is not one.
+func assembleSSE(proto ir.Protocol, raw string) json.RawMessage {
+	c, ok := codecs.For(proto)
+	if start := strings.TrimSpace(raw[:min(len(raw), 64)]); !ok || !strings.HasPrefix(start, "data:") && !strings.HasPrefix(start, "event:") {
+		return nil
+	}
+	body, ge := c.EncodeResult(collectSSE(c, []byte(raw), codec.Quirks{}))
+	if ge != nil {
+		return nil
+	}
+	return body
 }

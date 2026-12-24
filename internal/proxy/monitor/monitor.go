@@ -151,6 +151,9 @@ func (pm *ProxyMonitor) LogRequest(logEntry models.RequestLog) {
 	if len(logEntry.RequestBody) > MaxRequestBodySize {
 		logEntry.RequestBody = logEntry.RequestBody[:MaxRequestBodySize] + "...[truncated]"
 	}
+	if len(logEntry.UpstreamBody) > MaxRequestBodySize {
+		logEntry.UpstreamBody = logEntry.UpstreamBody[:MaxRequestBodySize] + "...[truncated]"
+	}
 	if len(logEntry.ResponseBody) > MaxResponseBodySize {
 		logEntry.ResponseBody = logEntry.ResponseBody[:MaxResponseBodySize] + "...[truncated]"
 	}
@@ -230,6 +233,18 @@ func (pm *ProxyMonitor) Prune(retention time.Duration) (int64, error) {
 		pm.loadStatsFromDB()
 	}
 	return total, nil
+}
+
+// Get returns the log entry with id, or nil.
+func (pm *ProxyMonitor) Get(id string) *models.RequestLog {
+	var rows []models.RequestLog
+	if err := pm.db.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+		log.Printf("[Monitor] Failed to read log %s: %v", id, err)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return &rows[0]
 }
 
 // GetLogs returns recent request logs with optional time filter

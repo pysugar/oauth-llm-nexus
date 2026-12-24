@@ -24,6 +24,7 @@ type adminClientKeyDTO struct {
 	AllowedProviders []string           `json:"allowed_providers"`
 	AllowedModels    []string           `json:"allowed_models"`
 	FullChatCatalog  bool               `json:"full_chat_catalog"`
+	Probe            bool               `json:"probe"`
 	CreatedAt        string             `json:"created_at,omitempty"`
 	LastUsedAt       string             `json:"last_used_at,omitempty"`
 	Stats            *KeyMetricSnapshot `json:"stats,omitempty"`
@@ -109,6 +110,7 @@ type clientKeyRequest struct {
 	AllowedProviders *[]string `json:"allowed_providers"`
 	AllowedModels    *[]string `json:"allowed_models"`
 	FullChatCatalog  *bool     `json:"full_chat_catalog"`
+	Probe            *bool     `json:"probe"`
 	Disabled         *bool     `json:"disabled"`
 }
 
@@ -123,6 +125,7 @@ func (s *Server) clientKeyDTO(row models.ClientKey) adminClientKeyDTO {
 		AllowedProviders: nonNil(caller.AllowedProviders),
 		AllowedModels:    nonNil(caller.AllowedModels),
 		FullChatCatalog:  caller.FullChatCatalog,
+		Probe:            row.Probe,
 		CreatedAt:        row.CreatedAt.UTC().Format(time.RFC3339),
 		Stats:            s.Metrics.KeySnapshot(row.Name),
 	}
@@ -200,6 +203,9 @@ func (s *Server) HandleCreateClientKey(w http.ResponseWriter, r *http.Request) {
 	if body.FullChatCatalog != nil {
 		spec.FullChatCatalog = *body.FullChatCatalog
 	}
+	if body.Probe != nil {
+		spec.Probe = *body.Probe
+	}
 	if err := s.validateAllowedProviders(spec.AllowedProviders); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -256,6 +262,7 @@ func (s *Server) HandleUpdateClientKey(w http.ResponseWriter, r *http.Request) {
 		AllowedProviders: body.AllowedProviders,
 		AllowedModels:    body.AllowedModels,
 		FullChatCatalog:  body.FullChatCatalog,
+		Probe:            body.Probe,
 		Disabled:         body.Disabled,
 	})
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 
 func TestUsageLedgerRecordsAndPricesCalls(t *testing.T) {
 	srv := setupStreamServer(t, okScript, okScript, nil)
-	if err := srv.DB.AutoMigrate(&models.UsageRecord{}); err != nil {
+	if err := srv.DB.AutoMigrate(&models.UsageRecord{}, &models.ClientKey{}); err != nil {
 		t.Fatal(err)
 	}
 	srv.EnableUsageLedger(0)
