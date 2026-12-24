@@ -21,6 +21,8 @@ type Cooldown interface {
 }
 type Dependencies struct {
 	Cooldown Cooldown
+	// Missing tells that a backend recently answered that it does not have the model.
+	Missing  func(providerID, model string) bool
 	Rotate   func(string, bool) uint64
 	Usage    func(string) float64
 	Latency  func(string) int64
@@ -37,6 +39,7 @@ type Candidate struct {
 	Priority        int
 	Cooling         bool // provider or all of its keys cooling: tried only after every healthy candidate
 	KeysCooling     bool // every configured key is cooling; still worth a try before a cooling provider
+	Missing         bool // the backend recently said it does not have the model: tried only after those that may
 }
 
 // Plan holds ordered gateway candidates for a model.
@@ -101,15 +104,16 @@ func PickCoolingProbe(cd Cooldown, cooling []Candidate, dryRun bool) (Candidate,
 
 // Order reorders a non-pinned plan's candidates: the model's strategy first, then capability
 // filters (too-small context windows and non-vision models for image requests go to the back),
-// then the conversation's sticky backend to the front, with cooling candidates always last.
+// then the conversation's sticky backend to the front. Backends without the model and cooling ones
+// stay last.
 func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry bool) {
 	if plan == nil || plan.Forced || plan.Strategy == models.StrategyPinned || len(plan.Candidates) < 2 {
 		return
 	}
-	var avail, cooling []Candidate
+	var avail, last []Candidate
 	for _, c := range plan.Candidates {
-		if c.Cooling {
-			cooling = append(cooling, c)
+		if c.Cooling || c.Missing {
+			last = append(last, c)
 		} else {
 			avail = append(avail, c)
 		}
@@ -212,7 +216,7 @@ func Order(plan *Plan, req *ir.Request, session string, deps Dependencies, dry b
 			}
 		}
 	}
-	plan.Candidates = append(avail, cooling...)
+	plan.Candidates = append(avail, last...)
 }
 
 func IsMidToolTurn(req *ir.Request) bool {

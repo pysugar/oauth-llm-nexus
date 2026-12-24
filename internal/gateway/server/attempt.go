@@ -505,7 +505,7 @@ func (s *Server) attemptWithKeys(
 			}
 			skipSearch402Cooldown := irReq.WebSearch != nil && resp.StatusCode == http.StatusPaymentRequired
 			if !skipSearch402Cooldown {
-				s.modelHealth.note(cand.Provider.ID, cand.UpstreamModel, resp.StatusCode)
+				s.modelHealth.note(cand.Provider.ID, cand.UpstreamModel, ge)
 			}
 			if !skipSearch402Cooldown && action.RotateKey && cand.Provider.Keys != nil && keyTry < maxKeys {
 				if nextKey, rotated := cand.Provider.Keys.NextHealthyExcluding(triedKeys); rotated {
@@ -586,7 +586,7 @@ func (s *Server) attemptWithKeys(
 		}
 		skipSearch402Cooldown := irReq.WebSearch != nil && pipeErr.HTTPStatus == http.StatusPaymentRequired
 		if !skipSearch402Cooldown {
-			s.modelHealth.note(cand.Provider.ID, cand.UpstreamModel, pipeErr.HTTPStatus)
+			s.modelHealth.note(cand.Provider.ID, cand.UpstreamModel, pipeErr)
 		}
 		if !skipSearch402Cooldown && cand.Provider.Keys != nil && apiKey != "" {
 			cand.Provider.Keys.MarkFailureDetailed(apiKey, pipeErr.HTTPStatus, pipeErr.Message, classDur)

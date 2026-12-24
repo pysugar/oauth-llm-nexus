@@ -124,6 +124,9 @@ type routingState struct {
 
 func (s *Server) orderDependencies() routing.Dependencies {
 	d := routing.Dependencies{
+		Missing: func(providerID, model string) bool {
+			return s.modelHealth.state(providerID, model) == modelRetired
+		},
 		Usage: s.routing.usage.score,
 		Rotate: func(name string, dry bool) uint64 {
 			if dry {

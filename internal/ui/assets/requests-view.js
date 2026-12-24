@@ -320,7 +320,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
   const REASONS = {
     caller_denied:["这把密钥不允许用它","not allowed for this client key"], excluded:["已排除","excluded"], not_registered:["后端不存在","no such backend"], disabled:["后端已停用","backend is off"],
     no_credentials:["没有配置上游密钥","no upstream key"], protocol_unsupported:["没有可用的协议","no usable protocol"], kind_unsupported:["不支持这类请求","does not serve this kind of request"],
-    cooling:["正在冷却，排到后面","cooling down, tried last"], keys_cooling:["密钥都在冷却，排到后面","its keys are cooling down, tried last"], capability:["不是对话模型","not a chat model"],
+    cooling:["正在冷却，排到后面","cooling down, tried last"], keys_cooling:["密钥都在冷却，排到后面","its keys are cooling down, tried last"], model_missing:["最近说过没有这个模型，排到后面","recently said it has no such model, tried last"], capability:["不是对话模型","not a chat model"],
     web_search_unsupported:["不支持联网搜索","no web search"], healthy:["可用","available"]
   };
   const reasonText = r => REASONS[r] ? tr(...REASONS[r]) : r;

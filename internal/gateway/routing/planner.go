@@ -173,7 +173,7 @@ func (p *Plan) mark(c Candidate, stage int, outcome, reason string) {
 }
 
 func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
-	var healthy, keys, cooling []Candidate
+	var healthy, missing, keys, cooling []Candidate
 	// Auxiliary requests first inspect chat bindings. When none can serve
 	// this kind, preserve the legacy fallback errors without spending a probe.
 	compatible := q.Kind == provider.Chat
@@ -226,7 +226,7 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 				q.out.Trace = append(q.out.Trace, d)
 				return nil
 			}
-			nk, nc := len(keys), len(cooling)
+			nh, nk, nc := len(healthy), len(keys), len(cooling)
 			healthy, keys, cooling = bucket(q.Cooldown, q.out, c, healthy, keys, cooling, dry)
 			if len(keys) > nk {
 				d.Outcome, d.Reason = "demoted", "keys_cooling"
@@ -234,11 +234,16 @@ func (q *query) targets(ts []Target, pinned bool) *ir.GatewayError {
 			if len(cooling) > nc {
 				d.Outcome, d.Reason = "demoted", "cooling"
 			}
+			if len(healthy) > nh && q.Missing != nil && q.Missing(p.ID, t.Upstream) {
+				c.Missing = true
+				healthy, missing = healthy[:nh], append(missing, c)
+				d.Outcome, d.Reason = "demoted", "model_missing"
+			}
 		}
 		q.out.Trace = append(q.out.Trace, d)
 	}
-	if len(healthy)+len(keys) > 0 {
-		q.out.Candidates = append(append(healthy, keys...), cooling...)
+	if len(healthy)+len(missing)+len(keys) > 0 {
+		q.out.Candidates = slices.Concat(healthy, missing, keys, cooling)
 	} else if len(cooling) > 0 {
 		probe, ok := PickCoolingProbe(q.Cooldown, cooling, dry)
 		if !ok {

@@ -315,6 +315,7 @@ func (s *Server) HandleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.modelHealth.clear(p.ID)
 	_, err := s.Registry.Catalog().RefreshNow(r.Context(), p, "admin")
 	catModels, _, _ := s.Registry.Catalog().ModelEntries(p)
 	ids := make([]string, 0, len(catModels))
