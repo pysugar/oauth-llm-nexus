@@ -60,7 +60,7 @@
       ],
       verify: () => 'claude -p "回复 OK"',
       notes: [
-        { zh: "Nexus 尚未实现 /v1/messages/count_tokens，依赖它的上下文用量估算会不可用。", en: "Nexus does not serve /v1/messages/count_tokens yet; features that rely on it lose their token estimate." },
+        { zh: "上下文用量走 /v1/messages/count_tokens：后端是 Anthropic 或 Gemini 时由上游计数，其他后端返回估算值（响应头 X-Nexus-Token-Count: estimated）。", en: "Context usage comes from /v1/messages/count_tokens: Anthropic and Gemini count for themselves, other backends get an estimate (response header X-Nexus-Token-Count: estimated)." },
         { zh: "后端是 Anthropic 时自动加 cache_control；其他后端由 Nexus 翻译 tool use 与 thinking。", en: "Anthropic backends get cache_control added; for others Nexus translates tool use and thinking." }
       ]
     },
@@ -82,7 +82,8 @@
       verify: () => 'codex exec "回复 OK"',
       notes: [
         { zh: "OpenAI、Ollama、OpenRouter、DeepSeek、AMD 后端原样透传 Responses；其他后端由 Nexus 翻译，previous_response_id 在本地展开历史。", en: "Responses pass through natively for OpenAI, Ollama, OpenRouter, DeepSeek and AMD; other backends are translated and previous_response_id history is expanded locally." },
-        { zh: "Nexus 尚未实现 /v1/responses/compact（服务端压缩），长会话需要压缩时可能失败，可开新会话。", en: "Nexus does not serve /v1/responses/compact yet; long sessions that need server-side compaction may fail there, so start a new session." }
+        { zh: "Codex 每次请求都带联网搜索工具；所用模型的后端都不支持搜索时，Nexus 去掉这个工具再转发，并在请求详情里标明。", en: "Codex offers a web search tool on every request; when no backend of the model can search, Nexus leaves that tool out and says so in the request details." },
+        { zh: "/v1/responses/compact（服务端压缩）只有 OpenAI 后端支持；其他后端返回 400 compact_not_supported，由客户端自己总结或开新会话。", en: "/v1/responses/compact (server-side compaction) works with the OpenAI backend only; others answer 400 compact_not_supported, so let the client summarize or start a new session." }
       ]
     },
     {
@@ -338,15 +339,19 @@
         ...SOP.map((step) => el("li", null, ...rich(el, fill(step[lang], o))))));
     }
 
-    list.replaceChildren(...HARNESSES.map((h) => el("button", {
-      type: "button", role: "tab", class: "guide-item" + (h.id === selected ? " on" : ""),
-      "aria-selected": String(h.id === selected),
-      onClick: () => {
-        selected = h.id;
-        if (ctx.onSelect) ctx.onSelect(h.id);
-        else render(ctx);
-      }
-    }, el("span", { class: "guide-name", text: h.name }), el("span", { class: "guide-proto", text: h.protocol }))));
+    let pick = list.querySelector("select");
+    if (!pick) {
+      pick = el("select", {
+        id: "guideHarnessPick",
+        onChange: (ev) => {
+          selected = ev.target.value;
+          if (ctx.onSelect) ctx.onSelect(selected);
+          else render(ctx);
+        }
+      }, ...HARNESSES.map((x) => el("option", { value: x.id, text: x.name })));
+      list.replaceChildren(el("label", { for: "guideHarnessPick", text: lang === "en" ? "Client tool" : "客户端工具" }), pick);
+    }
+    pick.value = selected;
 
     const h = HARNESSES.find((x) => x.id === selected) || HARNESSES[0];
     const block = (label, make) => el("div", { class: "guide-snippet" },
@@ -355,7 +360,7 @@
         el("button", { type: "button", class: "btn sm", text: lang === "en" ? "Copy" : "复制", onClick: () => ctx.copy(make(o, k, m)) })),
       el("pre", { class: "code-block", text: make(o, dk, m) }));
     detail.replaceChildren(
-      el("h3", { text: h.name }),
+      el("p", { class: "sub", text: (lang === "en" ? "Protocol: " : "协议：") + h.protocol }),
       el("p", { class: "sub", text: (lang === "en" ? "Config: " : "配置位置：") + h.where[lang] }),
       el("ol", { class: "guide-steps-list" }, ...h.steps.map((s) => el("li", { text: s[lang] }))),
       ...h.snippets.map((s) => block(s.label, s.code)),

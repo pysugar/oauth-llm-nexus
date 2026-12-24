@@ -749,7 +749,8 @@ input:focus, select:focus {
   font-size: 16px;
 }
 
-#keyDetailPane .detail-card > .sub {
+#keyDetailPane .detail-card > .sub,
+#keyDetailPane .key-fold-body > .sub {
   margin-bottom: 12px;
 }
 
@@ -1030,20 +1031,31 @@ button.rq-stat:hover strong { color: var(--accent); }
 .guide-model-field { min-width: 220px; }
 .guide-sop { margin: 0 0 14px; padding: 12px 14px 12px 32px; background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px; color: var(--fg-2); line-height: 1.65; }
 .guide-sop li + li { margin-top: 4px; }
-.guide-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
-.guide-list { display: grid; gap: 4px; }
-.guide-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--fg); cursor: pointer; }
-.guide-item:hover { background: var(--pill); }
-.guide-item.on { background: var(--accent-soft); border-color: var(--accent); }
-.guide-name { font-weight: 600; }
-.guide-proto { font-size: 12px; color: var(--muted); }
+.guide-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.guide-pick select, .guide-pick input { width: 100%; }
 .guide-detail { min-width: 0; }
-.guide-detail h3 { margin: 0 0 4px; }
 .guide-steps-list { margin: 10px 0 12px; padding-left: 20px; line-height: 1.65; color: var(--fg-2); }
 .guide-snippet { margin-bottom: 12px; }
 .guide-snippet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
 .guide-notes { margin: 6px 0 0; padding: 10px 12px 10px 28px; border-radius: 8px; background: var(--amber-soft); color: var(--fg-2); line-height: 1.6; }
-@media (max-width: 860px) { .guide-layout { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .guide-pick { grid-template-columns: 1fr; } }
+
+/* Connect view: the blocks of a key's page */
+.key-fold > summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; }
+.key-fold > summary::-webkit-details-marker { display: none; }
+.key-fold > summary::before { content: "▸"; width: 14px; font-size: 18px; line-height: 1; color: var(--muted); }
+.key-fold[open] > summary::before { content: "▾"; }
+.key-fold > summary h2 { margin: 0; font-size: 15px; white-space: nowrap; }
+.key-fold > summary .sub { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.key-fold-body { margin-top: 14px; }
+.key-fold-body > .form-actions { margin-top: 14px; }
+.key-fold-body > .perm-title { margin: 0 0 4px; }
+.key-fold-body > .form-actions + .perm-title { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line-2); }
+.verify-wait { display: flex; gap: 10px; align-items: baseline; margin-top: 12px; }
+.verify-wait .sub { margin: 4px 0 0; }
+.verify-call .kv-grid { margin-top: 12px; }
+.verify-call .form-actions { align-items: center; }
+.verify-error { margin: 10px 0 0; color: var(--red); overflow-wrap: anywhere; }
 
 /* Routing: name rail + detail */
 .route-rail .rail-list {

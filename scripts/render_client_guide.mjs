@@ -34,7 +34,7 @@ const out = [
   "| Gemini（generateContent / streamGenerateContent / countTokens / embedContent） | `" + o + "`（客户端拼 `/v1beta/models/...`） | `x-goog-api-key: <key>` 或 `?key=` |",
   "| 私有问答策略入口（官方 OpenAI、store:false） | `" + o + "/v1/policies/openai-api/chat/completions` | Bearer |",
   "",
-  "尚未提供：`/v1/messages/count_tokens`、`/v1/responses/compact`、`/v1/images/*`、`/v1/audio/*`。",
+  "另有 `POST /v1/messages/count_tokens`（Anthropic、Gemini 由上游计数，其他后端为估算值）和 `POST /v1/responses/compact`（仅 OpenAI 后端）。不提供 `/v1/images/*`、`/v1/audio/*`。",
   "",
 ];
 for (const h of HARNESSES) {

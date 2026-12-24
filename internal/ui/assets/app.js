@@ -109,6 +109,27 @@
       cap_invalid: "上限必须是不小于 0 的数字",
       cap_unchanged: "上限没有变化",
       cap_saved: "已更新 {name} 的花费上限",
+      key_quiet_group: "{days} 天没有调用 · {n}",
+      rules_title: "权限与上限",
+      rules_all_providers: "全部后端",
+      rules_n_providers: "{n} 个后端",
+      rules_all_models: "全部模型",
+      rules_n_models: "{n} 条模型规则",
+      rules_no_cap: "不限花费",
+      verify_title: "接入验证",
+      verify_sub: "在客户端里发一句话，这里会显示这把密钥最近一次请求的结果。",
+      verify_seen: "最近一次请求：{ago}",
+      verify_never: "还没有收到请求",
+      verify_waiting: "正在等这把密钥的第一次请求…",
+      verify_hint: "一直没有出现时，先检查客户端里的地址和密钥：密钥不对的请求会被直接拒绝，不会记在这里。",
+      verify_status: "状态",
+      verify_model: "请求的模型",
+      verify_target: "实际去向",
+      verify_time: "时间",
+      verify_no_backend: "没有发到后端",
+      verify_ok: "已接通。",
+      verify_failed: "请求到了 Nexus，但没有成功，原因见请求详情。",
+      verify_open: "看这次请求",
       access_title: "接入配置",
       access_sub: "选择客户端工具，配置里已填入本实例地址、这把密钥和示例模型。",
       access_key_filled: "配置已填入刚签发的密钥：页面上打码显示，复制得到完整值。",
@@ -225,6 +246,27 @@
       cap_invalid: "A limit must be a number of 0 or more",
       cap_unchanged: "Limits unchanged",
       cap_saved: "Updated spend limits of {name}",
+      key_quiet_group: "No calls in {days} days · {n}",
+      rules_title: "Permissions and limits",
+      rules_all_providers: "All backends",
+      rules_n_providers: "{n} backends",
+      rules_all_models: "All models",
+      rules_n_models: "{n} model rules",
+      rules_no_cap: "No spend limit",
+      verify_title: "Check the connection",
+      verify_sub: "Send a message from the client; the latest request made with this key shows up here.",
+      verify_seen: "Last request: {ago}",
+      verify_never: "No request yet",
+      verify_waiting: "Waiting for the first request with this key…",
+      verify_hint: "If nothing shows up, check the address and key in the client: a request with a wrong key is refused outright and not recorded here.",
+      verify_status: "Status",
+      verify_model: "Model asked for",
+      verify_target: "Went to",
+      verify_time: "Time",
+      verify_no_backend: "Reached no backend",
+      verify_ok: "Connected.",
+      verify_failed: "The request reached Nexus but failed; its details say why.",
+      verify_open: "Open this request",
       access_title: "Setup",
       access_sub: "Pick the client tool; its config has this instance's address, this key and an example model filled in.",
       access_key_filled: "Filled in with the key just issued: masked on screen, copied in full.",
@@ -267,6 +309,7 @@
       guideModel: "",
       reveal: false,
       open: {},
+      lastCall: {}, // key name -> the newest call its check has seen
       busy: false
     }
   };
@@ -669,10 +712,10 @@
     }
   }
 
-  // View 3: Protocol Tester
   // Client keys and connect. The rail lists keys; the pane shows the selected key's usage,
   // permissions, spend limits and setup snippets filled in with that key.
   const KEY_STALE_DAYS = 30;
+  const KEY_QUIET_DAYS = 7; // the window of the usage numbers a key comes with
 
   async function loadConnectData() {
     await Promise.all([loadClientKeys(), loadKeyCaps()]);
@@ -719,6 +762,11 @@
 
   function keyIsStale(row) {
     return !row.legacy && keyIdleDays(row) >= KEY_STALE_DAYS;
+  }
+
+  // A key without a call this week is listed apart; one issued this week is still being set up.
+  function keyIsQuiet(row) {
+    return !keyUsage(row).calls_7d && !(Date.now() - Date.parse(row.created_at) < KEY_QUIET_DAYS * 86400000);
   }
 
   function keyUsage(row) {
@@ -1024,7 +1072,11 @@
         el("div", { class: "rail-item-main" },
           el("div", { class: "rail-item-title" }, el("span", { class: "rail-item-name", text: t("new_access_rail") })))));
     }
-    if (named.length) nodes.push(...named.map(keyRailItem));
+    const quiet = named.filter(keyIsQuiet);
+    if (named.length) {
+      nodes.push(...named.filter((k) => !quiet.includes(k)).map(keyRailItem));
+      if (quiet.length) nodes.push(el("div", { class: "rail-group", text: t("key_quiet_group", { days: KEY_QUIET_DAYS, n: quiet.length }) }), ...quiet.map(keyRailItem));
+    }
     else if (state.keys.loaded) nodes.push(el("div", { class: "rail-note", text: t("no_client_keys") }));
     if (legacy) {
       nodes.push(el("div", { class: "rail-group", text: t("key_admin_group") }), keyRailItem(legacy));
@@ -1254,15 +1306,37 @@
       d.fullChatCatalog !== !!row.full_chat_catalog || d.probe !== !!row.probe;
   }
 
-  function renderKeyPermissions(row) {
+  // foldCard is one block of a key's page; only setup starts open, and each stays as the user left it.
+  function foldCard(id, title, summary, ...body) {
+    const open = id in state.keys.open ? state.keys.open[id] : id === "setup";
+    return el("details", {
+      class: "card detail-card key-fold",
+      id: "keyFold-" + id,
+      open: open ? "" : null,
+      onToggle: (ev) => {
+        if (ev.target.id !== "keyFold-" + id) return;
+        state.keys.open[id] = ev.target.open;
+        if (id === "verify" && ev.target.open) watchFirstCall();
+      }
+    },
+      el("summary", null, el("h2", { text: title }), el("span", { class: "sub", id: "keyFoldNote-" + id, text: summary })),
+      el("div", { class: "key-fold-body" }, ...body));
+  }
+
+  function renderKeyRules(row) {
     const d = keyDraft(row);
     const dirty = draftDirty(row, d);
     const onDirty = () => {
       const save = $("#keyPermSave");
       if (save) save.disabled = !draftDirty(row, d);
     };
-    return el("div", { class: "card detail-card" },
-      el("h2", { text: t("key_perm_title") }),
+    const some = (list, all, n) => list && list.length ? (list.length < 3 ? list.join(", ") : t(n, { n: list.length })) : t(all);
+    const caps = ["day", "month"].map((p) => [p, keyCap(row.name, p)]).filter(([, c]) => c && c.usd)
+      .map(([p, c]) => t("cap_" + p) + " " + formatUSD(c.usd));
+    const summary = [some(row.allowed_providers, "rules_all_providers", "rules_n_providers"), some(row.allowed_models, "rules_all_models", "rules_n_models"),
+      caps.length ? caps.join(" / ") : t("rules_no_cap")].join(" · ");
+    return foldCard("rules", t("rules_title"), summary,
+      el("h3", { class: "perm-title", text: t("key_perm_title") }),
       el("p", { class: "sub", text: t("key_perm_sub") }),
       el("div", { class: "key-perm" }, renderPermissionFields(d, renderConnectView, onDirty)),
       el("div", { class: "form-actions" },
@@ -1276,13 +1350,8 @@
             renderConnectView();
           }
         }) : null
-      )
-    );
-  }
-
-  function renderKeyLimits(row) {
-    return el("div", { class: "card detail-card" },
-      el("h2", { text: t("key_limits_title") }),
+      ),
+      el("h3", { class: "perm-title", text: t("key_limits_title") }),
       el("p", { class: "sub", text: t("key_limits_sub") }),
       el("div", { class: "cap-rows" }, ["day", "month"].map((period) => {
         const cap = keyCap(row.name, period);
@@ -1305,6 +1374,72 @@
       el("div", { class: "form-actions" },
         el("button", { type: "button", class: "btn sm", text: t("btn_save_limits"), onClick: () => saveKeyCaps(row) }))
     );
+  }
+
+  // The check waits for the key's calls while its block is open: the newest one says which model was
+  // asked for, where it went and how it ended.
+  const VERIFY_EVERY_MS = 3000;
+  let verifyTimer = 0;
+
+  function verifyNote(row) {
+    const last = keyLastUsed(row);
+    return last ? t("verify_seen", { ago: relTime(last) }) : t("verify_never");
+  }
+
+  function renderKeyVerify(row) {
+    return foldCard("verify", t("verify_title"), verifyNote(row),
+      el("p", { class: "sub", text: t("verify_sub") }),
+      el("div", { id: "keyVerifyResult", "aria-live": "polite" }, verifyResult(row, state.keys.lastCall[row.name])));
+  }
+
+  function verifyResult(row, call) {
+    if (!call) {
+      return el("div", { class: "verify-wait" }, el("i", { class: "dot warn" }),
+        el("div", null, el("b", { text: row.disabled ? t("key_disabled") : t("verify_waiting") }), el("p", { class: "sub", text: t("verify_hint") })));
+    }
+    const failed = call.status >= 400 || !!call.error;
+    const target = call.provider ? call.provider + (call.upstream_model ? " → " + call.upstream_model : "") : t("verify_no_backend");
+    return el("div", { class: "verify-call" },
+      el("div", { class: "kv-grid" },
+        el("div", { class: "kv-box" }, el("div", { class: "kv-label", text: t("verify_status") }), el("div", { class: "kv-val" }, requestsView.parts.statusTag(call))),
+        kvBox(t("verify_model"), call.client_model || "—"),
+        kvBox(t("verify_target"), target),
+        kvBox(t("verify_time"), relTime(new Date(call.ts).toISOString()), new Date(call.ts).toLocaleString())),
+      call.error ? el("p", { class: "verify-error", text: call.error }) : null,
+      el("div", { class: "form-actions" },
+        el("span", { class: "sub", text: failed ? t("verify_failed") : t("verify_ok") }),
+        el("button", {
+          type: "button",
+          class: "btn sm",
+          text: t("verify_open"),
+          onClick: () => setView("requests?" + new URLSearchParams({ range: "7d", ...(row.probe ? { tests: "1" } : {}), caller: row.name, id: call.request_id || String(call.id) }))
+        })));
+  }
+
+  async function watchFirstCall() {
+    clearTimeout(verifyTimer);
+    const row = selectedKey();
+    const watching = () => state.view === "connect" && selectedKey()?.name === row?.name && $("#keyFold-verify")?.open;
+    if (!row || row.legacy || !watching()) return;
+    if (!document.hidden) {
+      let r;
+      try {
+        r = await apiJSON("/api/gateway/requests?" + new URLSearchParams({ limit: "1", tests: "1", caller: row.name }));
+      } catch (_) {
+        r = { ok: false }; // the gateway is restarting; the next round asks again
+      }
+      if (!watching()) return;
+      const call = r.ok && r.data.requests?.[0], shown = state.keys.lastCall[row.name];
+      if (call) {
+        state.keys.lastCall[row.name] = call;
+        const box = $("#keyVerifyResult");
+        if (box && (!shown || shown.id !== call.id || !box.querySelector(".verify-call"))) box.replaceChildren(verifyResult(row, call));
+        $("#keyFoldNote-verify").textContent = t("verify_seen", { ago: relTime(new Date(call.ts).toISOString()) });
+        if (!shown && !keyLastUsed(row)) loadClientKeys(); // the first call: the list and totals change too
+      }
+    }
+    clearTimeout(verifyTimer);
+    verifyTimer = setTimeout(watchFirstCall, VERIFY_EVERY_MS);
   }
 
   function connectFlavorSpec(key, model) {
@@ -1430,11 +1565,9 @@
       open: detailsOpen(id) ? "" : null,
       onToggle: (ev) => { state.keys.open[id] = ev.target.open; }
     }, el("summary", { text: summary }), body);
-    return el("div", { class: "card detail-card" },
-      el("div", { class: "panel-head" },
-        el("div", {},
-          el("h2", { text: t("access_title") }),
-          el("p", { class: "sub", text: t("access_sub") })),
+    return foldCard("setup", t("access_title"), t("access_sub"),
+      el("div", { class: "guide-pick" },
+        el("div", { class: "field", id: "guideHarnessList" }),
         el("div", { class: "field guide-model-field" },
           el("label", { for: "guideModelInput", text: t("guide_model") }),
           el("input", {
@@ -1465,10 +1598,7 @@
           })
           : el("button", { type: "button", class: "btn sm subtle", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) })
       ),
-      el("div", { class: "guide-layout" },
-        el("div", { class: "guide-list", id: "guideHarnessList", role: "tablist" }),
-        el("div", { class: "guide-detail", id: "guideHarnessDetail" })
-      ),
+      el("div", { class: "guide-detail", id: "guideHarnessDetail" }),
       details("generic", t("access_generic"), renderGenericSnippets(row)),
       details("sop", t("access_sop"), el("div", { id: "guideSop" }))
     );
@@ -1500,9 +1630,9 @@
         row.disabled ? el("div", { class: "notice-banner err", text: t("key_disabled_banner") }) : null,
         renderKeyUsageGrid(row)
       ),
-      renderKeyPermissions(row),
-      renderKeyLimits(row),
-      renderKeyAccess(row)
+      renderKeyAccess(row),
+      renderKeyRules(row),
+      renderKeyVerify(row)
     ];
   }
 
@@ -1553,6 +1683,7 @@
     }
     pane.replaceChildren(...renderKeyDetail(row));
     renderHarnessGuide(row);
+    watchFirstCall();
   }
 
   function wireStaticEvents() {

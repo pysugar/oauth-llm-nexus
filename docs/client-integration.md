@@ -22,7 +22,7 @@
 | Gemini（generateContent / streamGenerateContent / countTokens / embedContent） | `http://<nexus-host>:8086`（客户端拼 `/v1beta/models/...`） | `x-goog-api-key: <key>` 或 `?key=` |
 | 私有问答策略入口（官方 OpenAI、store:false） | `http://<nexus-host>:8086/v1/policies/openai-api/chat/completions` | Bearer |
 
-尚未提供：`/v1/messages/count_tokens`、`/v1/responses/compact`、`/v1/images/*`、`/v1/audio/*`。
+另有 `POST /v1/messages/count_tokens`（Anthropic、Gemini 由上游计数，其他后端为估算值）和 `POST /v1/responses/compact`（仅 OpenAI 后端）。不提供 `/v1/images/*`、`/v1/audio/*`。
 
 ## Claude Code
 
@@ -57,7 +57,7 @@ claude -p "回复 OK"
 ```
 
 注意：
-- Nexus 尚未实现 /v1/messages/count_tokens，依赖它的上下文用量估算会不可用。
+- 上下文用量走 /v1/messages/count_tokens：后端是 Anthropic 或 Gemini 时由上游计数，其他后端返回估算值（响应头 X-Nexus-Token-Count: estimated）。
 - 后端是 Anthropic 时自动加 cache_control；其他后端由 Nexus 翻译 tool use 与 thinking。
 
 ## Codex CLI
@@ -97,7 +97,8 @@ codex exec "回复 OK"
 
 注意：
 - OpenAI、Ollama、OpenRouter、DeepSeek、AMD 后端原样透传 Responses；其他后端由 Nexus 翻译，previous_response_id 在本地展开历史。
-- Nexus 尚未实现 /v1/responses/compact（服务端压缩），长会话需要压缩时可能失败，可开新会话。
+- Codex 每次请求都带联网搜索工具；所用模型的后端都不支持搜索时，Nexus 去掉这个工具再转发，并在请求详情里标明。
+- /v1/responses/compact（服务端压缩）只有 OpenAI 后端支持；其他后端返回 400 compact_not_supported，由客户端自己总结或开新会话。
 
 ## Gemini CLI
 

@@ -334,6 +334,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     "the tool turn in progress has lost its signed thinking, so Claude can only go on without":"进行中的工具调用丢了带签名的思考内容，Claude 只能关闭思考继续",
     "asked for in the system prompt; the upstream does not enforce it":"改成写进系统提示词，上游不会强制执行",
     "sent as a function without the schema built into Claude":"改成普通函数发送，没有 Claude 内置的参数定义",
+    "no backend of this model can search the web":"这个模型的后端都不支持联网搜索，请求去掉了这个工具",
     "the upstream protocol has no such field":"上游协议没有这个字段",
     "this item has no form in other protocols":"其他协议里没有对应的写法",
     "this model or backend does not take it":"这个模型或后端不接受",
@@ -343,9 +344,13 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     "each tool is sent as namespace__tool, without the namespace description":"每个工具改名为「命名空间__工具」，命名空间的说明没有发送",
     "every deferred tool is listed instead":"改成直接列出全部延迟加载的工具",
     "the client named no reasoning effort, so the default set for this model applies":"客户端没有指定推理强度，按这个模型的默认设置补上",
-    "raised above the client's small limit, which thinking alone would use up":"客户端给的回复上限较小，光思考就会用完，所以调高"
+    "raised above the client's small limit, which thinking alone would use up":"客户端给的回复上限较小，光思考就会用完，所以调高",
+    "the first reply spent its whole limit on reasoning, so the request was sent again with more room":"第一次回复把上限全花在推理上，所以调高上限重发了一次"
   };
   const conversionText = reason => state.lang !== "zh" ? reason : CONVERSIONS[reason] || reason.replace(/^Claude takes PDF and plain-text files, not /, "Claude 只收 PDF 和纯文本文件，不收 ");
+
+  const REASONING_ONLY = "the model only reasoned: the reply has no text and no tool call";
+  const attemptError = text => (text || "").includes(REASONING_ONLY) ? tr("只有推理，没有正文也没有工具调用", "Reasoning only: no text and no tool call") : text;
 
   // whyNext says what the gateway changed between two attempts.
   function whyNext(a, b) {
@@ -366,7 +371,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
 
   function steps(req, log) {
     const step = (kind, title, ...lines) => el("li", {class:kind}, el("b", {text:title}), lines.flat().filter(Boolean).map(x => typeof x === "string" ? el("p", {text:x}) : x));
-    const kinds = {embeddings:tr("向量", "embeddings"), rerank:tr("重排", "rerank"), proxy:tr("透明代理", "passthrough"), gemini_action:"Gemini"};
+    const kinds = {compact:tr("压缩对话", "compaction"), embeddings:tr("向量", "embeddings"), rerank:tr("重排", "rerank"), proxy:tr("透明代理", "passthrough"), gemini_action:"Gemini"};
     const out = [step("ok", tr("收到 " + (kinds[req.kind] || PROTO[req.proto] || "") + " 请求", "Received " + (kinds[req.kind] || PROTO[req.proto] || "a") + " request"),
       [req.caller && tr("密钥 ", "Client key ") + req.caller, log.peer_ip && "IP " + log.peer_ip, log.method + " " + log.url].filter(Boolean).join(" · "), log.user_agent)];
     const route = log.routing;
@@ -383,13 +388,15 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
     const recorded = log.conversion || [], changes = recorded.filter(c => c.action !== "added"), added = recorded.filter(c => c.action === "added");
     const change = (kind, label, c) => el("li", null, tag(kind, label), el("code", {text:c.field + (c.value ? " = " + c.value : "")}), el("span", {text:conversionText(c.reason)}));
     const convert = () => step(changes.length ? "warn" : "ok",
-      translated ? tr("转换 ", "Translated ") + (PROTO[req.proto] || req.proto) + " → " + (PROTO[translated] || translated) : tr("直接转发，没有转换", "Passed through as sent"),
-      !translated ? null : !changes.length ? tr("没有丢掉或改写内容", "Nothing was dropped or rewritten")
+      translated ? tr("转换 ", "Translated ") + (PROTO[req.proto] || req.proto) + " → " + (PROTO[translated] || translated) : changes.length ? tr("直接转发，去掉了用不了的部分", "Passed through without what cannot be used") : tr("直接转发，没有转换", "Passed through as sent"),
+      !changes.length ? !translated ? null : tr("没有丢掉或改写内容", "Nothing was dropped or rewritten")
         : el("ul", {class:"rq-changes"}, changes.map(c => c.action === "dropped" ? change("err", tr("✕ 丢掉", "✕ Dropped"), c) : change("warn", tr("! 改写", "! Rewrote"), c))),
       added.length ? el("ul", {class:"rq-changes"}, added.map(c => change("", tr("+ 网关补充", "+ Added by Nexus"), c))) : null);
     // The body on record is the last target's, so its conversion is shown before the first try there.
     const same = (a, b) => a.provider === b.provider && a.model === b.model && a.proto === b.proto;
-    let sent = attempts.length - 1;
+    let sent = attempts.findLastIndex(a => a.provider === req.provider && a.model === req.upstream_model);
+    if (sent < 0) sent = attempts.length - 1;
+    const held = !failed(req) && attempts.slice(sent + 1).some(a => a.provider !== req.provider || a.model !== req.upstream_model);
     while (sent > 0 && same(attempts[sent - 1], attempts[sent])) sent--;
     attempts.forEach((a, i) => {
       const last = i === attempts.length - 1, next = attempts[i + 1], name = a.provider + (a.model ? " · " + a.model : "");
@@ -401,10 +408,11 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
       }
       const bad = a.status >= 400 || a.error || !a.status, stage = STAGES[a.cancel_stage];
       out.push(step(bad ? "err" : "ok", name + (a.status ? tr(" 返回 ", " answered ") + a.status : tr(" 没有回应", " did not answer")),
-        a.error && !(last && failed(req)) ? a.error : "", stage ? tr("客户端在", "The client left while ") + tr(...stage) + tr("断开", "") : "",
+        a.error && !(last && failed(req)) ? attemptError(a.error) : "", stage ? tr("客户端在", "The client left while ") + tr(...stage) + tr("断开", "") : "",
         [how, timing(a)].filter(Boolean).join(" · "), next && !next.skipped ? "→ " + whyNext(a, next) : next ? "→ " + tr("换下一个候选", "moved on to the next candidate") : ""));
     });
     out.push(step(failed(req) ? "err" : "ok", req.status < 400 && req.error ? tr("回复中途断开", "The reply broke off") : tr("回复客户端 ", "Answered the client ") + req.status,
+      held ? tr("其他候选没有给出更好的回复，用的是 " + req.provider + " 的这一份", "No other candidate did better, so this is the reply from " + req.provider) : "",
       [req.ttft_ms ? tr("首字 ", "First token ") + seconds(req.ttft_ms) : "", tr("总耗时 ", "Total ") + seconds(req.latency_ms)].filter(Boolean).join(" · ")));
     return el("ol", {class:"rq-steps"}, out);
   }
@@ -482,7 +490,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
 
   return {
     open, render,
-    parts:{totals, chart, tokens, seconds, statusText, conversionText, rowProps, put, button, tag},
+    parts:{totals, chart, tokens, seconds, statusTag, statusText, conversionText, rowProps, put, button, tag},
     query:() => params.toString(),
     reload:() => { shown = null; render(); },
     redraw:() => { if (data) draw(); },
