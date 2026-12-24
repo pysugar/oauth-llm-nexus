@@ -37,6 +37,8 @@ type catalogModel struct {
 	Features       []string               `json:"features,omitempty"`
 	MetaSource     string                 `json:"meta_source,omitempty"`
 	Tags           []string               `json:"tags,omitempty"`
+	// SnapshotOf is the undated name the same backend lists for this dated release.
+	SnapshotOf string `json:"snapshot_of,omitempty"`
 	// Canonical groups the same model served by several backends; the console merges rows by it.
 	Canonical string        `json:"canonical"`
 	Context   int           `json:"context,omitempty"`
@@ -111,7 +113,13 @@ func (s *Server) catalogIndex() (map[catalogKey]*catalogModel, []string) {
 			row.Aliases = append(row.Aliases, alias)
 		}
 	}
-	for _, row := range rows {
+	for key, row := range rows {
+		for _, name := range provider.UndatedNames(key.Model) {
+			if rows[catalogKey{key.Provider, name}] != nil {
+				row.SnapshotOf = name
+				break
+			}
+		}
 		slices.Sort(row.Aliases)
 		row.Aliases = slices.Compact(row.Aliases)
 		for _, alias := range row.Aliases {

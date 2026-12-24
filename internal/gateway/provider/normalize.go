@@ -1,6 +1,9 @@
 package provider
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 var canonicalVendorPrefixes = []string{
 	"deepseek/",
@@ -76,6 +79,26 @@ func CanonicalModelID(rawID string) string {
 		return "deepseek-r1"
 	}
 	return s
+}
+
+// datedModel matches an ID that ends in a release date or number: gpt-4o-2024-08-06,
+// claude-haiku-4-5-20251001, gpt-4-0613, gemini-2.5-pro-preview-05-06, gemini-2.0-flash-001.
+var datedModel = regexp.MustCompile(`^(.+?)[-@](\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{2}-\d{4}|\d{2}-\d{2}|\d{4}|00\d)$`)
+
+// UndatedNames returns the names a dated release may also go by without its date, or nil when id
+// has no date.
+func UndatedNames(id string) []string {
+	m := datedModel.FindStringSubmatch(id)
+	if m == nil {
+		return nil
+	}
+	names := []string{m[1]}
+	for _, stage := range []string{"-preview", "-exp"} {
+		if base, ok := strings.CutSuffix(m[1], stage); ok {
+			names = append(names, base)
+		}
+	}
+	return names
 }
 
 // modelVendors maps the family name that starts a model ID to the company that trained it.
