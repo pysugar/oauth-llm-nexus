@@ -516,6 +516,9 @@ type attemptOutcome struct {
 	FirstContent     time.Time        // when a stream's first content arrived
 	StreamErr        *ir.GatewayError // set when a committed stream ended with an in-stream error
 	KeyFP            string           // fingerprint of the upstream key used
+	CutOff           bool             // the reply limit ended a reply that has no answer
+	ReasoningOnly    bool             // a stream already sent to the client ended without an answer
+	send             func()           // answers the client with a reply held back for want of an answer
 }
 
 func (s *Server) logMonitorSuccess(r *http.Request, clientModel string, out attemptOutcome, rawBody []byte, start time.Time) {

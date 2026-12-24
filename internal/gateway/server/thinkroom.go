@@ -43,20 +43,10 @@ func (s *Server) thinkingRoom(cand routing.Candidate, req *ir.Request) (int, boo
 	if req == nil || req.MaxTokens <= 0 || req.MaxTokens > thinkingRoomMaxLimit {
 		return 0, false
 	}
-	if req.Reasoning.Raw || req.Reasoning.Effort != "" || req.Reasoning.Budget != 0 {
+	if setsReasoning(req) || !thinksByDefault(cand.UpstreamModel) {
 		return 0, false
 	}
-	if !thinksByDefault(cand.UpstreamModel) {
-		return 0, false
-	}
-	limit := req.MaxTokens + ir.EffortToBudget("high")
-	if meta, ok := s.lookupMeta(cand.Provider.ID, cand.UpstreamModel); ok && meta.MaxOutput > 0 && limit > meta.MaxOutput {
-		limit = meta.MaxOutput
-	}
-	if limit <= req.MaxTokens {
-		return 0, false
-	}
-	return limit, true
+	return s.roomAbove(cand.Provider, cand.UpstreamModel, req.MaxTokens)
 }
 
 // explainEmptyReply adds what to do to an empty or cut-off reply when the client set a small limit.

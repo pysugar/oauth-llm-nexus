@@ -176,6 +176,7 @@ type streamReader struct {
 	eof          bool
 	done         bool
 	content      bool
+	answered     bool   // text or a call came, not just reasoning
 	finished     string // last finish reason seen
 	outTokens    int
 	reasonTokens int
@@ -248,9 +249,12 @@ func (sr *streamReader) next(pre bool, holdUntil time.Time) (heldFrame, error) {
 				return heldFrame{}, ge
 			}
 			for _, ev := range events {
-				if sr.isContent(ev) && !sr.content {
+				if sr.isContent(ev) {
+					if !sr.content {
+						sr.firstContent = time.Now()
+					}
 					sr.content = true
-					sr.firstContent = time.Now()
+					sr.answered = sr.answered || ev.Kind != ir.EventThought
 				}
 				if ev.Kind == ir.EventServerActivity {
 					sr.sawActivity = true
@@ -387,6 +391,11 @@ func (sr *streamReader) finishHeld(frames []heldFrame) ([]heldFrame, bool, *ir.G
 	return frames, true, nil
 }
 
+// reasoningOnly reports that the finished reply never got to an answer.
+func (sr *streamReader) reasoningOnly() bool {
+	return !sr.answered && sr.finished != ir.FinishContentFilter
+}
+
 // drainEnd finishes a stream that stopped (done or EOF): it rejects truncated, errored or empty
 // replies, and otherwise passes the decoder's trailing events (pending tool calls, finish) to emit.
 func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
@@ -397,6 +406,7 @@ func (sr *streamReader) drainEnd(emit func(ir.Event)) *ir.GatewayError {
 	for _, ev := range tail {
 		if sr.isContent(ev) {
 			sr.content = true
+			sr.answered = sr.answered || ev.Kind != ir.EventThought
 		}
 		if ev.Kind == ir.EventStart || ev.Kind == ir.EventUsage || ev.Kind == ir.EventFinish {
 			sr.recordUsage(ev.Usage)

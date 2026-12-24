@@ -23,6 +23,8 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
+// executePlan tries the plan's candidates in turn. A reply that holds only reasoning is kept back
+// while another candidate may do better, and sent when none does.
 func (s *Server) executePlan(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -33,6 +35,25 @@ func (s *Server) executePlan(
 	plain *plainRequest,
 	plan *routing.Plan,
 	_ time.Time,
+) (attemptOutcome, *ir.GatewayError) {
+	var held *heldReply
+	out, ge := s.tryCandidates(w, r, clientProto, clientCodec, maskedReq, maskedBody, plain, plan, &held)
+	if ge != nil && ge.HTTPStatus != 499 && held != nil {
+		return held.deliver(callFrom(r)), nil
+	}
+	return out, ge
+}
+
+func (s *Server) tryCandidates(
+	w http.ResponseWriter,
+	r *http.Request,
+	clientProto ir.Protocol,
+	clientCodec codec.Codec,
+	maskedReq *ir.Request,
+	maskedBody []byte,
+	plain *plainRequest,
+	plan *routing.Plan,
+	held **heldReply,
 ) (attemptOutcome, *ir.GatewayError) {
 	var lastErr *ir.GatewayError
 	var lastProvider string
@@ -133,6 +154,9 @@ candidates:
 			moveToResponses()
 		}
 
+		// raised is the reply limit of a second try, after unanswered: a reply all spent on reasoning.
+		raised := 0
+		var unanswered *ir.GatewayError
 		for {
 			effectiveReq := irReq
 			if !passthrough && irReq.PreviousResponseID != "" {
@@ -182,6 +206,14 @@ candidates:
 
 			// A small reply limit to a model that thinks by default gets room to think above it.
 			room, addRoom := s.thinkingRoom(cand, effectiveReq)
+			roomReason := "raised above the client's small limit, which thinking alone would use up"
+			if raised > 0 {
+				room, addRoom, roomReason = raised, true, "the first reply spent its whole limit on reasoning, so the request was sent again with more room"
+			}
+			limit := effectiveReq.MaxTokens
+			if addRoom {
+				limit = room
+			}
 			if addRoom && !passthrough {
 				roomy := *effectiveReq
 				roomy.MaxTokens = room
@@ -220,7 +252,7 @@ candidates:
 				added = append(added, ir.Conversion{Field: "reasoning.effort", Action: ir.ConversionAdded, Value: effort, Reason: "the client named no reasoning effort, so the default set for this model applies"})
 			}
 			if addRoom {
-				added = append(added, ir.Conversion{Field: "max_tokens", Action: ir.ConversionAdded, Value: strconv.Itoa(room), Reason: "raised above the client's small limit, which thinking alone would use up"})
+				added = append(added, ir.Conversion{Field: "max_tokens", Action: ir.ConversionAdded, Value: strconv.Itoa(room), Reason: roomReason})
 			}
 			s.noteUpstream(r, cand.Provider, route, slices.Concat(conversion, added), payload)
 
@@ -248,7 +280,18 @@ candidates:
 				targetProto, passthrough = ir.ProtoOpenAIChat, false
 				continue
 			}
-			action, _ := router.ClassifyGatewayError(attemptErr)
+			if outcome.send != nil && *held == nil {
+				*held = holdReply(callFrom(r), outcome)
+			}
+			if raised > 0 {
+				lastErr = unanswered // the larger limit did not help, whatever came of it
+			} else if noAnswer(attemptErr) && outcome.CutOff {
+				if more, ok := s.moreRoom(cand, irReq, limit, outcome.OutputTokens); ok {
+					raised, unanswered = more, attemptErr
+					continue
+				}
+			}
+			action, _ := router.ClassifyGatewayError(lastErr)
 			if !action.Failover || plan.Forced {
 				return outcome, lastErr
 			}
@@ -495,11 +538,10 @@ func (s *Server) attemptWithKeys(
 			if rejectedSeal != "" && outcome.StreamErr == nil {
 				s.rejectedReasoning.remember(scope, rejectedSeal)
 			}
-			route := "passthrough"
-			if !passthrough {
-				route = "translated:" + string(targetProto)
+			noteAttempt(r, cand.UpstreamModel, apiKey, attemptRoute(passthrough, targetProto), &outcome)
+			if outcome.ReasoningOnly {
+				noteAttemptError(r, errReasoningOnly(), apiKey)
 			}
-			noteAttempt(r, cand.UpstreamModel, apiKey, route, &outcome)
 			if cand.Provider.Keys != nil {
 				if hints.ProactivelyExhausted && cand.Provider.Keys.Count() > 1 {
 					cand.Provider.Keys.MarkExhaustedAndRotate(apiKey, hints.RetryAfter)
@@ -528,6 +570,9 @@ func (s *Server) attemptWithKeys(
 			classDur = pipeErr.RetryAfter
 		}
 		if router.IsStreamQualityError(pipeErr) || pipeErr.HTTPStatus == 499 {
+			if outcome.send != nil {
+				noteAttempt(r, cand.UpstreamModel, apiKey, attemptRoute(passthrough, targetProto), &outcome)
+			}
 			return outcome, false, pipeErr
 		}
 		skipSearch402Cooldown := irReq.WebSearch != nil && pipeErr.HTTPStatus == http.StatusPaymentRequired
@@ -551,6 +596,13 @@ func (s *Server) attemptWithKeys(
 	}
 
 	return attemptOutcome{ProviderID: cand.Provider.ID}, false, lastErr
+}
+
+func attemptRoute(passthrough bool, target ir.Protocol) string {
+	if passthrough {
+		return "passthrough"
+	}
+	return "translated:" + string(target)
 }
 
 func buildUpstreamPayload(

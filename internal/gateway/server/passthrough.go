@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
@@ -47,27 +48,29 @@ func (s *Server) servePassthrough(
 			return outcome, false, errIncomplete()
 		}
 
-		setProvenanceHeaders(w, cand, "passthrough")
-		setSearchHeaders(w, searchAdapter, searchMode)
-		ct := resp.Header.Get("Content-Type")
-		if ct == "" {
-			ct = "application/json"
-		}
-		w.Header().Set("Content-Type", ct)
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(body)
-
 		outcome.ResponseBody = string(body)
 		u := extractJSONUsage(body)
 		outcome.InputTokens = u.InputTokens
 		outcome.OutputTokens = u.OutputTokens
 		outcome.CachedTokens = u.CacheReadTokens
 		outcome.ReasoningTokens = u.ReasoningTokens
-		if irReq.Source == ir.ProtoOpenAIResp && s.RespStore != nil && !irReq.SkipRespStore {
-			if respID, parts := extractResponsesJSONTurn(body); respID != "" {
-				s.saveResponsesTurn(respID, cand.Provider.ID, irReq, parts)
+		send := func() {
+			setProvenanceHeaders(w, cand, "passthrough")
+			setSearchHeaders(w, searchAdapter, searchMode)
+			w.Header().Set("Content-Type", cmp.Or(resp.Header.Get("Content-Type"), "application/json"))
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(body)
+			if irReq.Source == ir.ProtoOpenAIResp && s.RespStore != nil && !irReq.SkipRespStore {
+				if respID, parts := extractResponsesJSONTurn(body); respID != "" {
+					s.saveResponsesTurn(respID, cand.Provider.ID, irReq, parts)
+				}
 			}
 		}
+		if answered, cut := readAnswer(targetProto, body); !answered {
+			outcome.CutOff, outcome.send = cut, send
+			return outcome, false, errReasoningOnly()
+		}
+		send()
 		return outcome, true, nil
 	}
 
@@ -99,6 +102,7 @@ func (s *Server) servePassthrough(
 	}
 	frames, finished, ge := rd.hold()
 	if ge != nil {
+		outcome.CutOff, outcome.OutputTokens = rd.finished == ir.FinishLength, rd.outTokens
 		return outcome, false, ge
 	}
 
@@ -176,6 +180,7 @@ func (s *Server) servePassthrough(
 			streamErr = rd.drainEnd(func(ir.Event) {})
 		}
 	}
+	outcome.ReasoningOnly = streamErr == nil && !clientGone && rd.reasoningOnly()
 	if streamErr != nil {
 		hideKey(streamErr, apiKey)
 		outcome.StreamErr = streamErr

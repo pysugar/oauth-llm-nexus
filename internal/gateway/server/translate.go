@@ -89,7 +89,10 @@ func (s *Server) serveTranslated(
 				col.Add(ev)
 			}
 		}
-		if ge := rd.drainEnd(col.Add); ge != nil {
+		ge := rd.drainEnd(col.Add)
+		outcome.CutOff = rd.finished == ir.FinishLength
+		if ge != nil {
+			outcome.OutputTokens = rd.outTokens
 			return outcome, false, ge
 		}
 		if ge := col.Err(); ge != nil {
@@ -109,28 +112,35 @@ func (s *Server) serveTranslated(
 			return outcome, false, ge
 		}
 
-		setProvenanceHeaders(w, cand, routeLabel)
-		setSearchHeaders(w, searchAdapter, searchMode)
-		setConversionHeader(w, irReq, routeLabel)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(outBytes)
-
 		outcome.InputTokens = res.Usage.InputTokens
 		outcome.OutputTokens = res.Usage.OutputTokens
 		outcome.CachedTokens = res.Usage.CacheReadTokens
 		outcome.CacheWriteTokens = res.Usage.CacheWriteTokens
 		outcome.ReasoningTokens = res.Usage.ReasoningTokens
 		outcome.ResponseBody = string(outBytes)
-		if irReq.Source == ir.ProtoOpenAIResp && s.RespStore != nil && !irReq.SkipRespStore && res.ID != "" {
-			s.RespStore.SaveBy(res.ID, cand.Provider.ID, irReq.Messages, res.Content)
+		send := func() {
+			setProvenanceHeaders(w, cand, routeLabel)
+			setSearchHeaders(w, searchAdapter, searchMode)
+			setConversionHeader(w, irReq, routeLabel)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(outBytes)
+			if irReq.Source == ir.ProtoOpenAIResp && s.RespStore != nil && !irReq.SkipRespStore && res.ID != "" {
+				s.RespStore.SaveBy(res.ID, cand.Provider.ID, irReq.Messages, res.Content)
+			}
 		}
+		if rd.reasoningOnly() {
+			outcome.send = send
+			return outcome, false, errReasoningOnly()
+		}
+		send()
 		return outcome, true, nil
 	}
 
 	// Streaming client: hold until first content (keepalives flow meanwhile), then commit.
 	frames, finished, ge := rd.hold()
 	if ge != nil {
+		outcome.CutOff, outcome.OutputTokens = rd.finished == ir.FinishLength, rd.outTokens
 		return outcome, false, ge
 	}
 
@@ -186,6 +196,7 @@ func (s *Server) serveTranslated(
 			_ = enc.Encode(ir.Event{Kind: ir.EventError, Err: streamErr}, sw)
 		}
 	} else if !clientGone {
+		outcome.ReasoningOnly = rd.reasoningOnly()
 		_ = enc.Finish(sw)
 	}
 
