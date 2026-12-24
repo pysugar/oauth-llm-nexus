@@ -221,6 +221,8 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Get("/gateway/test/plan", gatewayServer.HandleGatewayTestPlan)
 		r.Post("/gateway/test", gatewayServer.HandleGatewayTest)
 		// Model prices (models.dev catalogue + user overrides)
+		r.Get("/gateway/requests", gatewayServer.HandleListRequests)
+		r.Get("/gateway/requests/{id}", gatewayServer.HandleGetRequest)
 		r.Get("/gateway/usage", gatewayServer.HandleUsage)
 		r.Get("/gateway/caps", gatewayServer.HandleListCaps)
 		r.Put("/gateway/caps", gatewayServer.HandlePutCap)
