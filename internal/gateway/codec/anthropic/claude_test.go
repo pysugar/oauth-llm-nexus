@@ -94,10 +94,10 @@ func mustJSON(v any) string {
 
 func TestCacheMarksOnTranslatedClaudeRequests(t *testing.T) {
 	req := &ir.Request{
-		Model: "x",
-		Tools: []ir.Tool{{Name: "a"}, {Name: "b"}},
+		Model:  "x",
+		Tools:  []ir.Tool{{Name: "a"}, {Name: "b"}},
+		System: []ir.Part{{Kind: ir.KindText, Text: "sys"}},
 		Messages: []ir.Message{
-			{Role: ir.RoleSystem, Parts: []ir.Part{{Kind: ir.KindText, Text: "sys"}}},
 			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.KindText, Text: "one"}}},
 			{Role: ir.RoleAssistant, Parts: []ir.Part{{Kind: ir.KindText, Text: "two"}}},
 			{Role: ir.RoleUser, Parts: []ir.Part{{Kind: ir.KindText, Text: "three"}}},

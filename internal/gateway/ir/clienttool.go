@@ -106,6 +106,24 @@ func NewLocalShellTool() Tool {
 	}
 }
 
+// LocalShellArgs is a local shell action as function arguments: the action without its type.
+func LocalShellArgs(action json.RawMessage) string {
+	args := ParseArgs(string(action))
+	delete(args, "type")
+	raw, _ := json.Marshal(args)
+	return string(raw)
+}
+
+// LocalShellAction is the reverse. Models often give the command as one shell line.
+func LocalShellAction(args string) map[string]any {
+	action := ParseArgs(args)
+	action["type"] = "exec"
+	if line, ok := action["command"].(string); ok {
+		action["command"] = []string{"bash", "-lc", line}
+	}
+	return action
+}
+
 // AddTool adds t, or replaces the tool already declared under its name.
 func (r *Request) AddTool(t Tool) {
 	for i := range r.Tools {
@@ -171,8 +189,9 @@ func CustomInput(args string) string {
 }
 
 // CustomInputReader gives a custom tool's input piece by piece while its arguments stream in.
-// Arguments of an unexpected shape give nothing here; CustomInput reads them once complete.
 type CustomInputReader struct {
+	args    strings.Builder
+	given   int // bytes of the input returned so far
 	pending string
 	reading bool // inside the input string
 	closed  bool
@@ -183,6 +202,21 @@ var rawControls = strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`)
 
 // Write takes the next piece of the arguments and returns the input text it completes.
 func (c *CustomInputReader) Write(delta string) string {
+	c.args.WriteString(delta)
+	out := c.read(delta)
+	c.given += len(out)
+	return out
+}
+
+// Close returns the input Write did not give: all of it when the arguments had an unexpected shape.
+func (c *CustomInputReader) Close() string {
+	if input := CustomInput(c.args.String()); len(input) > c.given {
+		return input[c.given:]
+	}
+	return ""
+}
+
+func (c *CustomInputReader) read(delta string) string {
 	if c.closed {
 		return ""
 	}

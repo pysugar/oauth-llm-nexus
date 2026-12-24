@@ -18,6 +18,7 @@ type chatEncoder struct {
 	usage       ir.Usage
 	toolIndex   map[string]int
 	nextTool    int
+	custom      *ir.CustomInputReader // the open call when it is to a custom tool
 	annotations []ir.URLCitation
 	seenAnnot   map[string]bool
 }
@@ -85,17 +86,16 @@ func (e *chatEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 			e.nextTool++
 			e.toolIndex[ev.CallID] = idx
 		}
-		delta := map[string]any{
-			"tool_calls": []map[string]any{{
-				"index": idx,
-				"id":    ev.CallID,
-				"type":  "function",
-				"function": map[string]any{
-					"name":      ev.Name,
-					"arguments": ev.Args,
-				},
-			}},
+		call := map[string]any{"index": idx, "id": ev.CallID}
+		if e.custom = nil; ev.Client.Type == ir.ToolCustom {
+			e.custom = &ir.CustomInputReader{}
+			call["type"] = "custom"
+			call["custom"] = map[string]any{"name": ev.Client.NameOr(ev.Name), "input": e.custom.Write(ev.Args)}
+		} else {
+			call["type"] = "function"
+			call["function"] = map[string]any{"name": ev.Name, "arguments": ev.Args}
 		}
+		delta := map[string]any{"tool_calls": []map[string]any{call}}
 		if !e.sentRole {
 			delta["role"] = "assistant"
 			e.sentRole = true
@@ -112,6 +112,9 @@ func (e *chatEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 			e.nextTool++
 			e.toolIndex[ev.CallID] = idx
 		}
+		if e.custom != nil {
+			return e.customInput(w, idx, e.custom.Write(ev.Args))
+		}
 		delta := map[string]any{
 			"tool_calls": []map[string]any{{
 				"index": idx,
@@ -121,6 +124,14 @@ func (e *chatEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 			}},
 		}
 		return e.writeChunk(w, delta, nil, nil)
+
+	case ir.EventToolCallDone:
+		if e.custom == nil {
+			return nil
+		}
+		rest := e.custom.Close()
+		e.custom = nil
+		return e.customInput(w, e.toolIndex[ev.CallID], rest)
 
 	case ir.EventFinish:
 		ir.MergeUsage(&e.usage, ev.Usage)
@@ -133,6 +144,15 @@ func (e *chatEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 		return w.WriteEvent("", e.errorBytes(ev.Err))
 	}
 	return nil
+}
+
+func (e *chatEncoder) customInput(w *sse.Writer, index int, text string) error {
+	if text == "" {
+		return nil
+	}
+	return e.writeChunk(w, map[string]any{
+		"tool_calls": []map[string]any{{"index": index, "custom": map[string]any{"input": text}}},
+	}, nil, nil)
 }
 
 func (e *chatEncoder) Finish(w *sse.Writer) error {
@@ -231,10 +251,17 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 			if callID == "" {
 				callID = ir.NewID("call_")
 			}
+			if p.Client.Type == ir.ToolCustom {
+				toolCalls = append(toolCalls, outChatToolRef{
+					ID: callID, Type: "custom",
+					Custom: &chatCustomCall{Name: p.Client.NameOr(p.Name), Input: ir.CustomInput(p.Args)},
+				})
+				continue
+			}
 			toolCalls = append(toolCalls, outChatToolRef{
 				ID:   callID,
 				Type: "function",
-				Function: outChatFuncCall{
+				Function: &outChatFuncCall{
 					Name:      p.Name,
 					Arguments: ir.ArgsOrEmpty(p.Args),
 				},

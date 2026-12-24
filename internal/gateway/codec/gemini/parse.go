@@ -9,11 +9,11 @@ import (
 )
 
 type gemInRequest struct {
-	SystemInstruction *gemInContent    `json:"systemInstruction,omitempty"`
-	Contents          []gemInContent   `json:"contents"`
-	Tools             []gemInToolEntry `json:"tools,omitempty"`
-	ToolConfig        *gemInToolConfig `json:"toolConfig,omitempty"`
-	GenerationConfig  *gemInGenConfig  `json:"generationConfig,omitempty"`
+	SystemInstruction *gemInContent                `json:"systemInstruction,omitempty"`
+	Contents          []gemInContent               `json:"contents"`
+	Tools             []map[string]json.RawMessage `json:"tools,omitempty"`
+	ToolConfig        *gemInToolConfig             `json:"toolConfig,omitempty"`
+	GenerationConfig  *gemInGenConfig              `json:"generationConfig,omitempty"`
 }
 
 type gemInContent struct {
@@ -51,11 +51,6 @@ type gemInFuncResponse struct {
 	ID       string          `json:"id,omitempty"`
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
-}
-
-type gemInToolEntry struct {
-	FunctionDeclarations []gemInFuncDecl `json:"functionDeclarations,omitempty"`
-	GoogleSearch         json.RawMessage `json:"googleSearch,omitempty"`
 }
 
 type gemInFuncDecl struct {
@@ -155,13 +150,21 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	}
 
 	for _, te := range in.Tools {
-		if len(te.GoogleSearch) > 0 && string(te.GoogleSearch) != "null" {
-			req.WebSearch = &ir.WebSearchConfig{
-				Engine:        "auto",
-				SourceDialect: "gemini",
+		var decls []gemInFuncDecl
+		for name, raw := range te {
+			switch {
+			case string(raw) == "null":
+			case name == "functionDeclarations":
+				if err := json.Unmarshal(raw, &decls); err != nil {
+					return nil, ir.NewError(400, "invalid_json", "invalid Gemini functionDeclarations: "+err.Error())
+				}
+			case name == "googleSearch", name == "googleSearchRetrieval":
+				req.WebSearch = &ir.WebSearchConfig{Engine: "auto", SourceDialect: "gemini"}
+			default:
+				req.NativeTools = append(req.NativeTools, ir.NativeTool{Name: name})
 			}
 		}
-		for _, fd := range te.FunctionDeclarations {
+		for _, fd := range decls {
 			if fd.Name == "" {
 				continue
 			}
@@ -188,7 +191,7 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 			if len(fcc.AllowedFunctionNames) == 1 {
 				req.ToolChoice = ir.ToolChoice{Mode: "tool", Name: fcc.AllowedFunctionNames[0]}
 			} else {
-				req.ToolChoice = ir.ToolChoice{Mode: "required"}
+				req.ToolChoice = ir.ToolChoice{Mode: "required", Allowed: fcc.AllowedFunctionNames}
 			}
 		}
 	}

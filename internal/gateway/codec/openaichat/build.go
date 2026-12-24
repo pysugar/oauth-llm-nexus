@@ -1,6 +1,7 @@
 package openaichat
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 
@@ -28,6 +29,9 @@ type outChatRequest struct {
 	ReasoningEffort     string             `json:"reasoning_effort,omitempty"`
 	ResponseFormat      *outResponseFormat `json:"response_format,omitempty"`
 	User                string             `json:"user,omitempty"`
+	Verbosity           string             `json:"verbosity,omitempty"`
+	PromptCacheKey      string             `json:"prompt_cache_key,omitempty"`
+	ServiceTier         string             `json:"service_tier,omitempty"`
 }
 
 type outStreamOptions struct {
@@ -44,9 +48,10 @@ type outChatMessage struct {
 }
 
 type outChatToolRef struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	Function outChatFuncCall `json:"function"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function *outChatFuncCall `json:"function,omitempty"`
+	Custom   *chatCustomCall  `json:"custom,omitempty"`
 }
 
 type outChatFuncCall struct {
@@ -103,6 +108,10 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		out.TopP = req.TopP
 	}
 
+	if codec.IsStrictReasoningModel(model) { // other vendors' Chat APIs may refuse fields they do not know
+		out.Verbosity, out.PromptCacheKey, out.ServiceTier = req.Verbosity, req.PromptCacheKey, req.ServiceTier
+	}
+
 	if req.MaxTokens > 0 {
 		if q.MaxCompletionTokens {
 			out.MaxCompletionTokens = req.MaxTokens
@@ -148,7 +157,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 	}
 
 	hasFunctionTools := false
-	for _, t := range req.Tools {
+	for _, t := range req.OfferedTools() {
 		params := t.Schema
 		if len(params) == 0 {
 			params = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -198,11 +207,7 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		switch msg.Role {
 		case ir.RoleSystem:
 			if txt := ir.TextOf(msg.Parts); txt != "" {
-				out.Messages = append(out.Messages, outChatMessage{
-					Role:    "system",
-					Name:    msg.Name,
-					Content: txt,
-				})
+				out.Messages = append(out.Messages, outChatMessage{Role: "user", Content: codec.SystemNote(txt)})
 			}
 
 		case ir.RoleUser:
@@ -218,26 +223,20 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 			out.Messages = append(out.Messages, m)
 
 		case ir.RoleTool:
-			// OpenAI Chat accepts only text in role:tool messages, so images a tool returned go to
-			// the model in a user message right after the tool messages.
-			var images []map[string]any
+			// OpenAI Chat accepts only text in role:tool messages, so images and files a tool returned go
+			// to the model in a user message right after the tool messages.
+			var media []ir.Part
 			for _, p := range msg.Parts {
 				if p.Kind != ir.KindToolResult {
 					continue
 				}
 				text := p.Result
 				var extra []string
-				imgCount := 0
+				attached := 0
 				for _, rp := range p.ResultParts {
-					if rp.Kind == ir.KindImage {
-						u := rp.URL
-						if u == "" && len(rp.Data) > 0 {
-							u = codec.EncodeDataURL(rp.Mime, rp.Data)
-						}
-						if u != "" {
-							images = append(images, map[string]any{"type": "image_url", "image_url": map[string]any{"url": u}})
-							imgCount++
-						}
+					if rp.Kind == ir.KindImage || rp.Kind == ir.KindFile {
+						media = append(media, rp)
+						attached++
 					} else if rp.Text != "" {
 						extra = append(extra, rp.Text)
 					}
@@ -248,11 +247,11 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 					}
 					text += e
 				}
-				if imgCount > 0 {
+				if attached > 0 {
 					if text != "" {
 						text += "\n"
 					}
-					text += "(image output attached in the next user message)"
+					text += "(images or files attached in the next user message)"
 				}
 				if p.IsError && text != "" && !strings.HasPrefix(text, "[") {
 					text = "[error] " + text
@@ -264,8 +263,8 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 					Content:    text,
 				})
 			}
-			if len(images) > 0 {
-				content := append([]map[string]any{{"type": "text", "text": "Images returned by the tool call(s) above:"}}, images...)
+			if len(media) > 0 {
+				content, _ := buildUserContent(append([]ir.Part{{Kind: ir.KindText, Text: "Images or files returned by the tool call(s) above:"}}, media...))
 				out.Messages = append(out.Messages, outChatMessage{Role: "user", Content: content})
 			}
 		}
@@ -321,6 +320,13 @@ func buildUserContent(parts []ir.Part) (any, bool) {
 			if fileData == "" && len(p.Data) > 0 {
 				fileData = codec.EncodeDataURL(p.Mime, p.Data)
 			}
+			if format := chatAudioFormat(p.Mime); format != "" && len(p.Data) > 0 {
+				arr = append(arr, map[string]any{
+					"type":        "input_audio",
+					"input_audio": map[string]any{"data": base64.StdEncoding.EncodeToString(p.Data), "format": format},
+				})
+				continue
+			}
 			if fileData != "" {
 				arr = append(arr, map[string]any{
 					"type": "file",
@@ -362,7 +368,7 @@ func buildAssistantMessage(msg ir.Message, q codec.Quirks) outChatMessage {
 			toolCalls = append(toolCalls, outChatToolRef{
 				ID:   callID,
 				Type: "function",
-				Function: outChatFuncCall{
+				Function: &outChatFuncCall{
 					Name:      p.Name,
 					Arguments: ir.ArgsOrEmpty(p.Args),
 				},

@@ -114,9 +114,22 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		}
 		out.TopK = req.TopK
 	}
+	for _, f := range []struct {
+		name        string
+		asked, sent bool
+	}{
+		{"temperature", req.Temperature != nil, out.Temperature != nil},
+		{"top_p", req.TopP != nil, out.TopP != nil},
+		{"top_k", req.TopK != nil, out.TopK != nil},
+	} {
+		if f.asked && !f.sent {
+			req.Dropped(f.name, "Claude does not take it together with thinking or temperature")
+		}
+	}
+	applyFormat(&out, req)
 
 	hasFunctionTools := false
-	for _, t := range req.Tools {
+	for _, t := range req.OfferedTools() {
 		schema := t.Schema
 		if len(schema) == 0 {
 			schema = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -160,14 +173,15 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 	}
 
 	// Convert IR messages into Anthropic alternating user/assistant messages and repair tool pairing.
-	rawMsgs := buildAnthropicMessages(ir.NormalizeToolTurns(req.Messages), &out)
+	rawMsgs := buildAnthropicMessages(req, &out)
 	out.Messages = pairToolBlocks(rawMsgs)
 	if thinkingEnabled && lastToolTurnLacksThinking(out.Messages) {
 		// Claude requires the assistant turn of an ongoing tool loop to open with its signed
 		// thinking; when the client lost it (and it is not cached), ask without thinking instead
 		// of getting a 400.
 		out.Thinking = nil
-		out.OutputConfig = nil
+		delete(out.OutputConfig, "effort")
+		req.Dropped("reasoning_effort", "the tool turn in progress has lost its signed thinking, so Claude can only go on without")
 	}
 	if len(out.Messages) == 0 {
 		out.Messages = []anthOutMessage{{
@@ -189,8 +203,15 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 	return data, nil
 }
 
-func buildAnthropicMessages(msgs []ir.Message, out *anthOutRequest) []anthOutMessage {
+func buildAnthropicMessages(req *ir.Request, out *anthOutRequest) []anthOutMessage {
 	var result []anthOutMessage
+	partToAnthropicBlock := func(p ir.Part) (any, bool) {
+		b, ok := partToAnthropicBlock(p)
+		if !ok && p.Kind == ir.KindFile {
+			req.Dropped("messages.file", "Claude takes PDF and plain-text files, not "+p.Mime)
+		}
+		return b, ok
+	}
 	claude := isClaudeModel(out.Model)
 
 	appendMsg := func(role string, blocks []any) {
@@ -204,15 +225,11 @@ func buildAnthropicMessages(msgs []ir.Message, out *anthOutRequest) []anthOutMes
 		result = append(result, anthOutMessage{Role: role, Content: blocks})
 	}
 
-	for _, msg := range msgs {
+	for _, msg := range ir.NormalizeToolTurns(req.Messages) {
 		switch msg.Role {
 		case ir.RoleSystem:
 			if txt := ir.TextOf(msg.Parts); txt != "" {
-				if cur, _ := out.System.(string); cur != "" {
-					out.System = cur + "\n\n" + txt
-				} else {
-					out.System = txt
-				}
+				appendMsg("user", []any{map[string]any{"type": "text", "text": codec.SystemNote(txt)}})
 			}
 
 		case ir.RoleUser:
@@ -232,7 +249,7 @@ func buildAnthropicMessages(msgs []ir.Message, out *anthOutRequest) []anthOutMes
 				if p.Kind != ir.KindToolResult {
 					continue
 				}
-				content := buildToolResultContent(p)
+				content := buildToolResultContent(p, partToAnthropicBlock)
 				block := map[string]any{
 					"type":        "tool_result",
 					"tool_use_id": ir.SanitizeToolID(p.CallID),
@@ -389,21 +406,27 @@ func partToAnthropicBlock(p ir.Part) (any, bool) {
 				mime, data = m, d
 			}
 		}
-		if len(data) > 0 && mime == "application/pdf" {
-			return map[string]any{
-				"type": "document",
-				"source": map[string]any{
-					"type":       "base64",
-					"media_type": mime,
-					"data":       base64.StdEncoding.EncodeToString(data),
-				},
-			}, true
+		var source map[string]any
+		switch {
+		case len(data) > 0 && mime == "application/pdf":
+			source = map[string]any{"type": "base64", "media_type": mime, "data": base64.StdEncoding.EncodeToString(data)}
+		case len(data) > 0 && (strings.HasPrefix(mime, "text/") || mime == "application/json"):
+			source = map[string]any{"type": "text", "media_type": "text/plain", "data": string(data)}
+		case len(data) == 0 && strings.HasPrefix(p.URL, "https://") && (mime == "" || mime == "application/pdf"):
+			source = map[string]any{"type": "url", "url": p.URL}
+		default:
+			return nil, false
 		}
+		doc := map[string]any{"type": "document", "source": source}
+		if p.Filename != "" {
+			doc["title"] = p.Filename
+		}
+		return doc, true
 	}
 	return nil, false
 }
 
-func buildToolResultContent(p ir.Part) any {
+func buildToolResultContent(p ir.Part, partToAnthropicBlock func(ir.Part) (any, bool)) any {
 	if len(p.ResultParts) == 0 {
 		return p.Result
 	}

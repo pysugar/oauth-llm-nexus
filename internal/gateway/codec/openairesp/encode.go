@@ -31,6 +31,8 @@ type respEncoder struct {
 	activeID    string
 	activeCall  string
 	activeName  string
+	activeTool  ir.ClientTool
+	inputBuf    ir.CustomInputReader
 	textBuf     strings.Builder
 	thoughtBuf  strings.Builder
 	argsBuf     strings.Builder
@@ -160,20 +162,28 @@ func (e *respEncoder) closeActive(w *sse.Writer) error {
 	case outTool:
 		args := ir.ArgsOrEmpty(e.argsBuf.String())
 		e.argsBuf.Reset()
-		if err := e.emit(w, "response.function_call_arguments.done", map[string]any{
-			"item_id":      e.activeID,
-			"output_index": e.outIdx,
-			"arguments":    args,
-		}); err != nil {
-			return err
-		}
-		item := map[string]any{
-			"id":        e.activeID,
-			"type":      "function_call",
-			"call_id":   e.activeCall,
-			"name":      e.activeName,
-			"arguments": args,
-			"status":    "completed",
+		item := callItem(e.activeID, e.activeCall, e.activeName, args, e.activeTool, "completed")
+		switch e.activeTool.Type {
+		case "":
+			if err := e.emit(w, "response.function_call_arguments.done", map[string]any{
+				"item_id":      e.activeID,
+				"output_index": e.outIdx,
+				"arguments":    args,
+			}); err != nil {
+				return err
+			}
+		case ir.ToolCustom:
+			input := item["input"].(string)
+			if err := e.customDelta(w, e.inputBuf.Close()); err != nil {
+				return err
+			}
+			if err := e.emit(w, "response.custom_tool_call_input.done", map[string]any{
+				"item_id":      e.activeID,
+				"output_index": e.outIdx,
+				"input":        input,
+			}); err != nil {
+				return err
+			}
 		}
 		e.outputItems = append(e.outputItems, item)
 		e.outIdx++
@@ -181,6 +191,71 @@ func (e *respEncoder) closeActive(w *sse.Writer) error {
 		return e.emit(w, "response.output_item.done", map[string]any{
 			"output_index": e.outIdx - 1,
 			"item":         item,
+		})
+	}
+	return nil
+}
+
+// callItem is a tool call the way the client declared the tool. args "" is a call still being given.
+func callItem(id, callID, name, args string, client ir.ClientTool, status string) map[string]any {
+	item := map[string]any{"id": id, "call_id": callID, "status": status}
+	switch client.Type {
+	case ir.ToolCustom:
+		item["type"], item["name"], item["input"] = "custom_tool_call", client.NameOr(name), ir.CustomInput(args)
+	case ir.ToolLocalShell:
+		item["type"], item["action"] = "local_shell_call", ir.LocalShellAction(args)
+	case ir.ToolSearch:
+		item["type"], item["execution"], item["arguments"] = "tool_search_call", "client", ir.ParseArgs(args)
+	default:
+		item["type"], item["name"], item["arguments"] = "function_call", client.NameOr(name), args
+		if client.Namespace != "" {
+			item["encrypted_function_args"] = []any{} // Codex takes a namespaced call without it as sealed
+		}
+	}
+	if client.Namespace != "" {
+		item["namespace"] = client.Namespace
+	}
+	return item
+}
+
+func callItemID(client ir.ClientTool) string {
+	switch client.Type {
+	case ir.ToolCustom:
+		return ir.NewID("ctc_")
+	case ir.ToolLocalShell:
+		return ir.NewID("lsh_")
+	case ir.ToolSearch:
+		return ir.NewID("tsc_")
+	}
+	return ir.NewID("fc_")
+}
+
+func (e *respEncoder) customDelta(w *sse.Writer, text string) error {
+	if text == "" {
+		return nil
+	}
+	return e.emit(w, "response.custom_tool_call_input.delta", map[string]any{
+		"item_id":      e.activeID,
+		"output_index": e.outIdx,
+		"delta":        text,
+	})
+}
+
+// toolArgs gives the next piece of the open call's arguments. A shell or search call has no delta
+// form; it is complete in output_item.done.
+func (e *respEncoder) toolArgs(w *sse.Writer, piece string) error {
+	if piece == "" {
+		return nil
+	}
+	e.argsBuf.WriteString(piece)
+	switch e.activeTool.Type {
+	case ir.ToolCustom:
+		return e.customDelta(w, e.inputBuf.Write(piece))
+	case "":
+		return e.emit(w, "response.function_call_arguments.delta", map[string]any{
+			"item_id":      e.activeID,
+			"output_index": e.outIdx,
+			"delta":        piece,
 		})
 	}
 	return nil
@@ -323,54 +398,30 @@ func (e *respEncoder) Encode(ev ir.Event, w *sse.Writer) error {
 			return err
 		}
 		e.activeKind = outTool
-		e.activeID = ir.NewID("fc_")
+		e.activeID = callItemID(ev.Client)
 		e.activeCall = ev.CallID
 		if e.activeCall == "" {
 			e.activeCall = ir.NewID("call_")
 		}
-		e.activeName = ev.Name
-		item := map[string]any{
-			"id":        e.activeID,
-			"type":      "function_call",
-			"call_id":   e.activeCall,
-			"name":      e.activeName,
-			"arguments": "",
-			"status":    "in_progress",
-		}
+		e.activeName, e.activeTool = ev.Name, ev.Client
+		e.inputBuf = ir.CustomInputReader{}
 		if err := e.emit(w, "response.output_item.added", map[string]any{
 			"output_index": e.outIdx,
-			"item":         item,
+			"item":         callItem(e.activeID, e.activeCall, e.activeName, "", ev.Client, "in_progress"),
 		}); err != nil {
 			return err
 		}
-		if ev.Args != "" {
-			e.argsBuf.WriteString(ev.Args)
-			return e.emit(w, "response.function_call_arguments.delta", map[string]any{
-				"item_id":      e.activeID,
-				"output_index": e.outIdx,
-				"delta":        ev.Args,
-			})
-		}
-		return nil
+		return e.toolArgs(w, ev.Args)
 
 	case ir.EventToolCallDelta:
 		if ev.Args == "" {
 			return nil
 		}
 		if e.activeKind != outTool {
-			return e.Encode(ir.Event{
-				Kind:   ir.EventToolCallStart,
-				CallID: ev.CallID,
-				Name:   ev.Name,
-				Args:   ev.Args,
-			}, w)
+			ev.Kind = ir.EventToolCallStart
+			return e.Encode(ev, w)
 		}
-		e.argsBuf.WriteString(ev.Args)
-		return e.emit(w, "response.function_call_arguments.delta", map[string]any{
-			"item_id":      e.activeID,
-			"output_index": e.outIdx,
-			"delta":        ev.Args,
-		})
+		return e.toolArgs(w, ev.Args)
 
 	case ir.EventToolCallDone:
 		if e.activeKind == outTool {
@@ -507,14 +558,7 @@ func (c *Codec) EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError) {
 			if cid == "" {
 				cid = ir.NewID("call_")
 			}
-			output = append(output, map[string]any{
-				"id":        ir.NewID("fc_"),
-				"type":      "function_call",
-				"call_id":   cid,
-				"name":      p.Name,
-				"arguments": ir.ArgsOrEmpty(p.Args),
-				"status":    "completed",
-			})
+			output = append(output, callItem(callItemID(p.Client), cid, p.Name, ir.ArgsOrEmpty(p.Args), p.Client, "completed"))
 		}
 	}
 	flushThought()

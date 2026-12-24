@@ -3,6 +3,7 @@ package anthropic
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
@@ -82,13 +83,26 @@ type anthInBlock struct {
 	Content   json.RawMessage `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
 	Source    *anthMediaSrc   `json:"source,omitempty"`
+	Title     string          `json:"title,omitempty"`     // of a document or search_result
+	Context   string          `json:"context,omitempty"`   // of a document
+	ToolName  string          `json:"tool_name,omitempty"` // of a tool_reference
 }
 
 type anthMediaSrc struct {
-	Type      string `json:"type"`
-	MediaType string `json:"media_type,omitempty"`
-	Data      string `json:"data,omitempty"`
-	URL       string `json:"url,omitempty"`
+	Type      string          `json:"type"`
+	MediaType string          `json:"media_type,omitempty"`
+	Data      string          `json:"data,omitempty"`
+	URL       string          `json:"url,omitempty"`
+	Content   json.RawMessage `json:"content,omitempty"` // a string or text blocks
+}
+
+// UnmarshalJSON also takes a search_result's source, which is a string.
+func (s *anthMediaSrc) UnmarshalJSON(raw []byte) error {
+	if json.Unmarshal(raw, &s.URL) == nil {
+		return nil
+	}
+	type plain anthMediaSrc
+	return json.Unmarshal(raw, (*plain)(s))
 }
 
 // ParseRequest parses an Anthropic Messages API JSON payload into the gateway IR.
@@ -182,6 +196,17 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 			req.WebSearch = ws
 			continue
 		}
+		if strings.HasPrefix(t.Type, "tool_search_tool") {
+			req.Dropped("tools.tool_search", "every deferred tool is listed instead")
+			continue
+		}
+		if t.Type != "" && t.Type != "custom" && len(t.InputSchema) == 0 {
+			if !clientRun(t.Type) {
+				req.NativeTools = append(req.NativeTools, ir.NativeTool{Name: t.Type})
+				continue
+			}
+			req.Rewrote("tools."+t.Name, "sent as a function without the schema built into Claude")
+		}
 		if t.Name == "" {
 			continue
 		}
@@ -212,6 +237,10 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	for _, msg := range in.Messages {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		blocks := parseAnthropicBlocks(msg.Content)
+		if role == "system" {
+			req.AddSystem(parseSystemBlocks(msg.Content))
+			continue
+		}
 		if role == "assistant" {
 			var parts []ir.Part
 			for _, b := range blocks {
@@ -256,6 +285,13 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 		// User message may interleave tool_result blocks with text/image/document blocks.
 		var toolResults []ir.Part
 		var userParts []ir.Part
+		blockToPart := func(b anthInBlock) (ir.Part, bool) {
+			p, ok := blockToPart(b)
+			if !ok && b.Type != "text" && b.Type != "" {
+				req.Dropped("messages."+b.Type, "Nexus cannot read this block")
+			}
+			return p, ok
+		}
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_result":
@@ -297,6 +333,16 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 	return req, nil
 }
 
+// clientRun reports Claude's built-in tools that the client runs itself.
+func clientRun(toolType string) bool {
+	for _, prefix := range []string{"bash_", "text_editor_", "memory_", "computer_"} {
+		if strings.HasPrefix(toolType, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func parseSystemBlocks(raw json.RawMessage) []ir.Part {
 	var str string
 	if json.Unmarshal(raw, &str) == nil {
@@ -330,10 +376,20 @@ func parseAnthropicBlocks(raw json.RawMessage) []anthInBlock {
 		return []anthInBlock{{Type: "text", Text: str}}
 	}
 	var blocks []anthInBlock
-	if json.Unmarshal(raw, &blocks) != nil {
-		return nil
-	}
+	_ = json.Unmarshal(raw, &blocks) // a field of an unexpected type leaves the rest readable
 	return blocks
+}
+
+// taggedText is a block only Claude has, as text that still says what it is.
+func taggedText(tag, title, source, text string) ir.Part {
+	head := "<" + tag
+	if title != "" {
+		head += " title=" + strconv.Quote(title)
+	}
+	if source != "" {
+		head += " source=" + strconv.Quote(source)
+	}
+	return ir.Part{Kind: ir.KindText, Text: head + ">\n" + text + "\n</" + tag + ">\n"}
 }
 
 func blockToPart(b anthInBlock) (ir.Part, bool) {
@@ -362,17 +418,50 @@ func blockToPart(b anthInBlock) (ir.Part, bool) {
 		if b.Source.URL != "" {
 			return ir.Part{Kind: ir.KindImage, URL: b.Source.URL}, true
 		}
+	case "tool_reference":
+		return ir.Part{Kind: ir.KindText, Text: "Tool " + b.ToolName + " is now available to call.\n"}, b.ToolName != ""
+	case "search_result":
+		text := ""
+		for _, p := range parseSystemBlocks(b.Content) {
+			text += p.Text
+		}
+		source := ""
+		if b.Source != nil {
+			source = b.Source.URL
+		}
+		return taggedText("search_result", b.Title, source, text), text != ""
 	case "document":
-		if b.Source != nil && b.Source.Type == "base64" && b.Source.Data != "" {
+		if b.Source == nil {
+			return ir.Part{}, false
+		}
+		text := ""
+		switch b.Source.Type {
+		case "text":
+			text = b.Source.Data
+		case "content":
+			for _, p := range parseSystemBlocks(b.Source.Content) {
+				text += p.Text
+			}
+		case "url":
+			return ir.Part{Kind: ir.KindFile, Mime: "application/pdf", URL: b.Source.URL, Filename: b.Title}, b.Source.URL != ""
+		}
+		if text != "" {
+			if b.Context != "" {
+				text = b.Context + "\n\n" + text
+			}
+			return taggedText("document", b.Title, "", text), true
+		}
+		if b.Source.Type == "base64" && b.Source.Data != "" {
 			data, err := base64.StdEncoding.DecodeString(b.Source.Data)
 			if err != nil {
 				return ir.Part{}, false
 			}
 			return ir.Part{
-				Kind: ir.KindFile,
-				Mime: b.Source.MediaType,
-				Data: data,
-				URL:  codec.EncodeDataURL(b.Source.MediaType, data),
+				Kind:     ir.KindFile,
+				Mime:     b.Source.MediaType,
+				Data:     data,
+				URL:      codec.EncodeDataURL(b.Source.MediaType, data),
+				Filename: b.Title,
 			}, true
 		}
 	}

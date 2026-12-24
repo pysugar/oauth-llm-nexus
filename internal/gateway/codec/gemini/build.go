@@ -26,17 +26,6 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 	payload := make(map[string]any)
 
 	sysText := req.SystemText()
-	for _, msg := range req.Messages {
-		if msg.Role == ir.RoleSystem {
-			if t := ir.TextOf(msg.Parts); t != "" {
-				if sysText != "" {
-					sysText += "\n\n" + t
-				} else {
-					sysText = t
-				}
-			}
-		}
-	}
 	if sysText != "" {
 		payload["systemInstruction"] = map[string]any{
 			"parts": []map[string]any{{"text": sysText}},
@@ -83,10 +72,14 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 
 	var objectFields map[string][]objectPath
 	var toolsPayload []any
-	if len(req.Tools) > 0 {
+	tools := req.OfferedTools()
+	if req.ToolChoice.Mode == "required" {
+		tools = req.Tools // allowedFunctionNames narrows them
+	}
+	if len(tools) > 0 {
 		objectFields = make(map[string][]objectPath)
-		decls := make([]map[string]any, 0, len(req.Tools))
-		for _, t := range req.Tools {
+		decls := make([]map[string]any, 0, len(tools))
+		for _, t := range tools {
 			d := map[string]any{"name": t.Name}
 			if q.GeminiToolJSONSchema {
 				if schema, paths := toolObjectSchema(t.Schema); schema != nil {
@@ -114,9 +107,11 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, _ bool, q co
 				"functionCallingConfig": map[string]any{"mode": "NONE"},
 			}
 		case "required":
-			payload["toolConfig"] = map[string]any{
-				"functionCallingConfig": map[string]any{"mode": "ANY"},
+			config := map[string]any{"mode": "ANY"}
+			if len(req.ToolChoice.Allowed) > 0 {
+				config["allowedFunctionNames"] = req.ToolChoice.Allowed
 			}
+			payload["toolConfig"] = map[string]any{"functionCallingConfig": config}
 		case "tool":
 			if req.ToolChoice.Name != "" {
 				payload["toolConfig"] = map[string]any{
@@ -241,6 +236,9 @@ func buildGeminiContents(msgs []ir.Message, objectFields map[string][]objectPath
 
 	for _, msg := range msgs {
 		switch msg.Role {
+		case ir.RoleSystem:
+			appendTurn("user", []map[string]any{{"text": codec.SystemNote(ir.TextOf(msg.Parts))}}, nil)
+
 		case ir.RoleUser:
 			var parts []map[string]any
 			for _, p := range msg.Parts {
@@ -429,9 +427,8 @@ func buildFunctionResponseObj(result string) map[string]any {
 	if trimmed == "" {
 		return map[string]any{"result": ""}
 	}
-	var obj map[string]any
-	if json.Unmarshal([]byte(trimmed), &obj) == nil && obj != nil {
-		return obj
+	if json.Valid([]byte(trimmed)) && trimmed[0] == '{' {
+		return ir.ParseArgs(trimmed) // keeps large integers exact
 	}
 	return map[string]any{"result": result}
 }

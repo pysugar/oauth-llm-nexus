@@ -2,6 +2,7 @@ package openairesp
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/codec"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
@@ -23,6 +24,8 @@ type outRespRequest struct {
 	Text              *outRespText      `json:"text,omitempty"`
 	User              string            `json:"user,omitempty"`
 	Store             *bool             `json:"store,omitempty"`
+	PromptCacheKey    string            `json:"prompt_cache_key,omitempty"`
+	ServiceTier       string            `json:"service_tier,omitempty"`
 }
 
 type outRespTool struct {
@@ -38,7 +41,8 @@ type outRespReasoning struct {
 }
 
 type outRespText struct {
-	Format map[string]any `json:"format"`
+	Format    map[string]any `json:"format,omitempty"`
+	Verbosity string         `json:"verbosity,omitempty"`
 }
 
 // BuildRequest encodes an IR Request into an OpenAI Responses API JSON payload.
@@ -64,6 +68,11 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		MaxOutputTokens: req.MaxTokens,
 		User:            req.User,
 		Store:           req.Store,
+		PromptCacheKey:  req.PromptCacheKey,
+		ServiceTier:     req.ServiceTier,
+	}
+	if req.Verbosity != "" {
+		out.Text = &outRespText{Verbosity: req.Verbosity}
 	}
 	if !(q.MaxCompletionTokens && codec.IsStrictReasoningModel(model)) {
 		out.Temperature = req.Temperature
@@ -98,11 +107,17 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 				fmtObj["strict"] = *req.Format.Strict
 			}
 		}
-		out.Text = &outRespText{Format: fmtObj}
+		out.Text = &outRespText{Format: fmtObj, Verbosity: req.Verbosity}
 	}
 
-	hasFunctionTools := false
+	toolType := make(map[string]string, len(req.Tools))
 	for _, t := range req.Tools {
+		if len(t.Native) > 0 {
+			toolType[t.Name] = "custom"
+			out.Tools = append(out.Tools, t.Native)
+			continue
+		}
+		toolType[t.Name] = "function"
 		params := t.Schema
 		if len(params) == 0 {
 			params = json.RawMessage(`{"type":"object","properties":{}}`)
@@ -112,7 +127,6 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 			v := true
 			strictPtr = &v
 		}
-		hasFunctionTools = true
 		out.Tools = append(out.Tools, outRespTool{
 			Type:        "function",
 			Name:        t.Name,
@@ -122,31 +136,40 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 		})
 	}
 
-	if hasFunctionTools {
-		switch req.ToolChoice.Mode {
-		case "auto", "none", "required":
-			out.ToolChoice = req.ToolChoice.Mode
-		case "tool":
-			if req.ToolChoice.Name != "" {
-				out.ToolChoice = map[string]any{
-					"type": "function",
-					"name": req.ToolChoice.Name,
-				}
+	if len(req.Tools) > 0 {
+		toolRef := func(name string) map[string]any {
+			typ := toolType[name]
+			if typ == "" {
+				typ = "function"
 			}
+			return map[string]any{"type": typ, "name": name}
+		}
+		switch choice := req.ToolChoice; {
+		case len(choice.Allowed) > 0:
+			refs := make([]any, 0, len(choice.Allowed))
+			for _, name := range choice.Allowed {
+				refs = append(refs, toolRef(name))
+			}
+			out.ToolChoice = map[string]any{"type": "allowed_tools", "mode": choice.Mode, "tools": refs}
+		case choice.Mode == "auto", choice.Mode == "none", choice.Mode == "required":
+			out.ToolChoice = choice.Mode
+		case choice.Mode == "tool" && choice.Name != "":
+			out.ToolChoice = toolRef(choice.Name)
 		}
 	}
+	for _, t := range req.NativeTools { // only a request that came in on this protocol gets here
+		out.Tools = append(out.Tools, t.Raw)
+	}
 
+	customCalls := make(map[string]bool) // by call id: their results are typed too
 	for _, msg := range ir.NormalizeToolTurns(req.Messages) {
 		switch msg.Role {
 		case ir.RoleSystem:
-			txt := ir.TextOf(msg.Parts)
-			if txt != "" {
-				if out.Instructions != "" {
-					out.Instructions += "\n\n" + txt
-				} else {
-					out.Instructions = txt
-				}
-			}
+			out.Input = append(out.Input, map[string]any{
+				"type":    "message",
+				"role":    "developer",
+				"content": buildUserInputItems(msg.Parts),
+			})
 
 		case ir.RoleUser:
 			content := buildUserInputItems(msg.Parts)
@@ -196,6 +219,16 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 				if cid == "" {
 					cid = ir.NewID("call_")
 				}
+				if tc.Client.Type == ir.ToolCustom {
+					customCalls[cid] = true
+					out.Input = append(out.Input, map[string]any{
+						"type":    "custom_tool_call",
+						"call_id": cid,
+						"name":    tc.Name,
+						"input":   ir.CustomInput(tc.Args),
+					})
+					continue
+				}
 				out.Input = append(out.Input, map[string]any{
 					"type":      "function_call",
 					"call_id":   cid,
@@ -209,11 +242,15 @@ func (c *Codec) BuildRequest(req *ir.Request, upstreamModel string, stream bool,
 				if p.Kind != ir.KindToolResult {
 					continue
 				}
-				out.Input = append(out.Input, map[string]any{
-					"type":    "function_call_output",
-					"call_id": p.CallID,
-					"output":  p.Result,
-				})
+				typ := "function_call_output"
+				if customCalls[p.CallID] {
+					typ = "custom_tool_call_output"
+				}
+				var output any = p.Result
+				if len(p.ResultParts) > 0 {
+					output = buildUserInputItems(append([]ir.Part{{Kind: ir.KindText, Text: p.Result}}, p.ResultParts...))
+				}
+				out.Input = append(out.Input, map[string]any{"type": typ, "call_id": p.CallID, "output": output})
 			}
 		}
 	}
@@ -257,9 +294,11 @@ func buildUserInputItems(parts []ir.Part) []map[string]any {
 				fileData = codec.EncodeDataURL(p.Mime, p.Data)
 			}
 			if fileData != "" {
-				item := map[string]any{
-					"type":      "input_file",
-					"file_data": fileData,
+				item := map[string]any{"type": "input_file"}
+				if strings.HasPrefix(fileData, "http://") || strings.HasPrefix(fileData, "https://") {
+					item["file_url"] = fileData
+				} else {
+					item["file_data"] = fileData
 				}
 				if p.Filename != "" {
 					item["filename"] = p.Filename

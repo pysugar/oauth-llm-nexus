@@ -199,8 +199,8 @@ type Request struct {
 	// Conversion lists what translation dropped or rewrote. The parser fills in what the IR cannot
 	// hold; each translation attempt adds what its target protocol cannot take.
 	Conversion []Conversion
-	// NativeTools names the declared tools that only work on the client's own protocol.
-	NativeTools []string
+	// NativeTools are the declared tools that only the client's own protocol can carry.
+	NativeTools []NativeTool
 	// UsageInjected is gateway-internal: the attempt added stream_options.include_usage the client
 	// did not ask for, so the usage-only chunk is read for accounting but not forwarded.
 	UsageInjected bool
@@ -208,6 +208,32 @@ type Request struct {
 	// privacy masking, so its turn must not enter the shared ResponseStore (a later turn could
 	// replay it, unmasked, to another backend).
 	SkipRespStore bool
+}
+
+// NativeTool is a tool the API provider runs itself (file search, code interpreter, ...), or one
+// whose calls have no function form.
+type NativeTool struct {
+	Name string
+	Raw  json.RawMessage
+}
+
+// AddSystem adds a system or developer message: to the system prompt when it opens the
+// conversation, else in its place among the messages, as it may only hold from there on.
+func (r *Request) AddSystem(parts []Part) {
+	var texts []Part
+	for _, p := range parts {
+		if p.Text != "" {
+			texts = append(texts, Part{Kind: KindText, Text: p.Text})
+		}
+	}
+	if len(texts) == 0 {
+		return
+	}
+	if len(r.Messages) == 0 && r.PreviousResponseID == "" {
+		r.System = append(r.System, texts...)
+		return
+	}
+	r.Messages = append(r.Messages, Message{Role: RoleSystem, Parts: texts})
 }
 
 // OfferedTools returns the declared tools the tool choice lets the model call.

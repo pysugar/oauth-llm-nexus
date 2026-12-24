@@ -373,7 +373,7 @@ func (d *respDecoder) wholeItem(it *respOutItem, index *int) []ir.Event {
 	case "function_call", "custom_tool_call":
 		out = d.wholeTool(it, index, firstNonEmpty(respArguments(it.Arguments), it.Input))
 	case "local_shell_call":
-		out = d.wholeTool(it, index, shellArgs(it.Action))
+		out = d.wholeTool(it, index, ir.LocalShellArgs(it.Action))
 	case "tool_search_call":
 		if it.Execution == "client" { // else the upstream searched its own tools
 			out = d.wholeTool(it, index, respArguments(it.Arguments))
@@ -402,14 +402,6 @@ func respArguments(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &s) == nil {
 		return s
 	}
-	return string(raw)
-}
-
-// shellArgs is a local shell action as function arguments: the action without its constant type.
-func shellArgs(action json.RawMessage) string {
-	args := ir.ParseArgs(string(action))
-	delete(args, "type")
-	raw, _ := json.Marshal(args)
 	return string(raw)
 }
 

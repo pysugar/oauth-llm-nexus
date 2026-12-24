@@ -37,6 +37,9 @@ type chatRequest struct {
 	EnableSearch        *bool             `json:"enable_search,omitempty"`
 	SearchParameters    json.RawMessage   `json:"search_parameters,omitempty"`
 	User                string            `json:"user,omitempty"`
+	Verbosity           string            `json:"verbosity,omitempty"`
+	PromptCacheKey      string            `json:"prompt_cache_key,omitempty"`
+	ServiceTier         string            `json:"service_tier,omitempty"`
 }
 
 type chatInPlugin struct {
@@ -74,6 +77,7 @@ type chatJSONSchema struct {
 type chatInTool struct {
 	Type              string          `json:"type"`
 	Function          *chatInFuncDef  `json:"function,omitempty"`
+	Custom            *chatInCustom   `json:"custom,omitempty"`
 	Parameters        json.RawMessage `json:"parameters,omitempty"`
 	Engine            string          `json:"engine,omitempty"`
 	MaxResults        int             `json:"max_results,omitempty"`
@@ -82,6 +86,16 @@ type chatInTool struct {
 	ExcludedDomains   []string        `json:"excluded_domains,omitempty"`
 	SearchContextSize string          `json:"search_context_size,omitempty"`
 	UserLocation      json.RawMessage `json:"user_location,omitempty"`
+}
+
+// chatInCustom declares a custom tool; a grammar is nested one level deeper than in Responses.
+type chatInCustom struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Format      *struct {
+		Type    string           `json:"type"`
+		Grammar *ir.CustomFormat `json:"grammar,omitempty"`
+	} `json:"format,omitempty"`
 }
 
 type chatInFuncDef struct {
@@ -155,6 +169,9 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 		FrequencyPenalty:  in.FrequencyPenalty,
 		ParallelToolCalls: in.ParallelToolCalls,
 		User:              in.User,
+		Verbosity:         in.Verbosity,
+		PromptCacheKey:    in.PromptCacheKey,
+		ServiceTier:       in.ServiceTier,
 	}
 
 	if in.StreamOptions != nil && in.StreamOptions.IncludeUsage != nil {
@@ -224,6 +241,21 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 			}
 			ws.SourceDialect = "openai"
 			req.WebSearch = ws
+			continue
+		}
+		if t.Custom != nil && t.Custom.Name != "" {
+			format := &ir.CustomFormat{}
+			if f := t.Custom.Format; f != nil {
+				if f.Grammar != nil {
+					*format = *f.Grammar
+				}
+				format.Type = f.Type
+			}
+			req.AddTool(ir.NewCustomTool("", t.Custom.Name, t.Custom.Description, format))
+			continue
+		}
+		if t.Function == nil && t.Type != "" && t.Type != "function" {
+			req.NativeTools = append(req.NativeTools, ir.NativeTool{Name: t.Type})
 			continue
 		}
 		if t.Function == nil || t.Function.Name == "" {
@@ -331,13 +363,9 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
 		switch role {
 		case "system", "developer":
-			parts := parseContentParts(msg.Content)
-			for _, p := range parts {
-				if p.Text != "" {
-					req.System = append(req.System, ir.Part{Kind: ir.KindText, Text: p.Text})
-				}
-			}
+			req.AddSystem(parseContentParts(msg.Content))
 		case "user":
+			codec.NoteUploads(req, msg.Content)
 			parts := parseContentParts(msg.Content)
 			req.Messages = append(req.Messages, ir.Message{
 				Role:  ir.RoleUser,
@@ -358,6 +386,11 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 				parts = append(parts, ir.Part{Kind: ir.KindRefusal, Text: msg.Refusal})
 			}
 			for _, tc := range msg.ToolCalls {
+				var client ir.ClientTool
+				if tc.Custom != nil {
+					client.Type = ir.ToolCustom
+					tc.Function = &chatInFuncCall{Name: tc.Custom.Name, Arguments: ir.CustomArgs(tc.Custom.Input)}
+				}
 				if tc.Function == nil {
 					continue
 				}
@@ -370,6 +403,7 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 					CallID: callID,
 					Name:   tc.Function.Name,
 					Args:   tc.Function.Arguments,
+					Client: client,
 				})
 			}
 			if msg.FunctionCall != nil && msg.FunctionCall.Name != "" {
@@ -429,14 +463,34 @@ func parseToolChoice(raw json.RawMessage) ir.ToolChoice {
 	if err := json.Unmarshal(raw, &str); err == nil {
 		return ir.ToolChoice{Mode: strings.ToLower(str)}
 	}
-	var obj struct {
-		Type     string `json:"type"`
-		Function *struct {
-			Name string `json:"name"`
-		} `json:"function"`
+	type named struct {
+		Name string `json:"name"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function != nil && obj.Function.Name != "" {
-		return ir.ToolChoice{Mode: "tool", Name: obj.Function.Name}
+	type ref struct {
+		Function named `json:"function"`
+		Custom   named `json:"custom"`
+	}
+	var obj struct {
+		ref
+		Allowed *struct {
+			Mode  string `json:"mode"`
+			Tools []ref  `json:"tools"`
+		} `json:"allowed_tools"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
+		return ir.ToolChoice{}
+	}
+	if obj.Allowed != nil {
+		choice := ir.ToolChoice{Mode: obj.Allowed.Mode}
+		for _, t := range obj.Allowed.Tools {
+			if name := t.Function.Name + t.Custom.Name; name != "" {
+				choice.Allowed = append(choice.Allowed, name)
+			}
+		}
+		return choice
+	}
+	if name := obj.Function.Name + obj.Custom.Name; name != "" {
+		return ir.ToolChoice{Mode: "tool", Name: name}
 	}
 	return ir.ToolChoice{}
 }
@@ -466,6 +520,10 @@ func parseContentParts(raw json.RawMessage) []ir.Part {
 			Filename string `json:"filename"`
 			MimeType string `json:"mime_type"`
 		} `json:"file"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil
@@ -499,6 +557,14 @@ func parseContentParts(raw json.RawMessage) []ir.Part {
 				}
 				parts = append(parts, p)
 			}
+		case "input_audio":
+			if it.InputAudio == nil {
+				continue
+			}
+			if data, err := codec.DecodeBase64Lenient(it.InputAudio.Data); err == nil && len(data) > 0 {
+				mime := "audio/" + it.InputAudio.Format
+				parts = append(parts, ir.Part{Kind: ir.KindFile, Mime: mime, Data: data, URL: codec.EncodeDataURL(mime, data)})
+			}
 		case "file":
 			if it.File != nil && it.File.FileData != "" {
 				p := ir.Part{
@@ -516,6 +582,17 @@ func parseContentParts(raw json.RawMessage) []ir.Part {
 		}
 	}
 	return parts
+}
+
+// chatAudioFormat is the input_audio format of an audio type, or "" when Chat has none for it.
+func chatAudioFormat(mime string) string {
+	switch strings.ToLower(mime) {
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return "wav"
+	case "audio/mp3", "audio/mpeg":
+		return "mp3"
+	}
+	return ""
 }
 
 func nonTextParts(parts []ir.Part) []ir.Part {
