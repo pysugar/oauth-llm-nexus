@@ -1486,7 +1486,8 @@ button.rq-stat:hover strong { color: var(--accent); }
 .rq-table tr.go.current { background: var(--accent-soft); }
 .rq-table tr.go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rq-table td.rq-model { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
-.rq-table td.rq-target { width: 100%; max-width: 0; min-width: 220px; }
+.rq-table td.rq-caller { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.rq-table td.rq-target { width: 100%; max-width: 0; min-width: 180px; }
 .rq-target > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; white-space: normal; overflow-wrap: anywhere; }
 .rq-error { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; color: var(--red); }
 .rq-more { display: flex; justify-content: center; padding-top: 10px; }

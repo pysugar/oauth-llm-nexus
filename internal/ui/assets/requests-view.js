@@ -288,7 +288,7 @@ window.createRequestsView = function ({el, apiJSON, state, t, showToast, setView
             r.converted ? tag("warn", tr("转换改动 " + r.converted + " 处", r.converted + " changed")) : null,
             r.test ? tag("", tr("测试", "Test")) : null),
           r.error ? el("div", {class:"rq-error", text:r.error, title:r.error}) : null),
-        el("td", {text:r.caller || (r.test ? tr("测试台", "Test console") : "—")}),
+        el("td", {class:"rq-caller", text:r.caller || (r.test ? tr("测试台", "Test console") : "—"), title:r.caller || ""}),
         el("td", {class:"r", text:(r.ttft_ms ? seconds(r.ttft_ms) + " / " : "") + seconds(r.latency_ms)}),
         el("td", {class:"r", text:r.input_tokens || r.output_tokens ? tokens(r.input_tokens) + " / " + tokens(r.output_tokens) : "—"}),
         el("td", {class:"r", text:r.cost_usd == null ? "—" : formatUSD(r.cost_usd)}));
