@@ -336,6 +336,9 @@ brew services restart oauth-llm-nexus
 | `X-Nexus-Upstream-Model` | 响应 | 实际发送到上游的模型名 |
 | `X-Nexus-Route` | 响应 | 路由执行模式（`passthrough`、`translated:<proto>`） |
 | `X-Nexus-Route-Source` | 响应 | 路由决策来源（`header`、`prefix`、`db`、`catalog`） |
+| `X-Nexus-Conversion` | 响应 | 协议转换后的请求有几处没有原样送达，并列出前几项：`2; seed=dropped, tools.custom=rewritten` |
+
+厂商托管的工具（`file_search`、`code_execution` 等）如果所选后端的协议表达不了，不会被悄悄丢掉：请求换下一个候选，都不行时返回 HTTP 400 `tool_not_convertible`。
 
 ## 🔀 多后端 API 聚合网关
 

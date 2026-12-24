@@ -336,6 +336,9 @@ The test bench checks four protocols for chat models, two indexed vectors for em
 | `X-Nexus-Upstream-Model` | Response | Resolved target model sent upstream |
 | `X-Nexus-Route` | Response | Execution path (`passthrough` or `translated:<proto>`) |
 | `X-Nexus-Route-Source` | Response | Route decision source (`header`, `prefix`, `db`, `catalog`) |
+| `X-Nexus-Conversion` | Response | On translated requests, how many parts did not reach the upstream as written, and the first of them: `2; seed=dropped, tools.custom=rewritten` |
+
+A provider-hosted tool that the chosen backend's protocol has no form for (`file_search`, `code_execution`, ...) is never dropped silently: the request moves on to the next candidate, and returns HTTP 400 `tool_not_convertible` when none can take it.
 
 ## 🔀 Multi-Backend API Aggregation
 
