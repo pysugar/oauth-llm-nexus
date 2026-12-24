@@ -528,6 +528,8 @@ func parseRespContent(raw json.RawMessage) []ir.Part {
 		FileURL  string          `json:"file_url"`
 		Filename string          `json:"filename"`
 		MimeType string          `json:"mime_type"`
+
+		InputAudio codec.InputAudio `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil
@@ -554,6 +556,8 @@ func parseRespContent(raw json.RawMessage) []ir.Part {
 				}
 				parts = append(parts, p)
 			}
+		case "input_audio":
+			parts = append(parts, it.InputAudio.Parts()...)
 		case "input_file":
 			if it.FileURL != "" && it.FileData == "" {
 				parts = append(parts, ir.Part{Kind: ir.KindFile, URL: it.FileURL, Filename: it.Filename, Mime: it.MimeType})

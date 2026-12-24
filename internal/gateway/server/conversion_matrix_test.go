@@ -85,6 +85,7 @@ var conversionMatrix = []struct {
 		`LSCMD.*LSOUT.*U2`, [4]string{"ok", "ok", "ok", "ok"}},
 	{ir.ProtoOpenAIResp, "developer message midway", `{"input":[{"role":"user","content":"U1"},{"role":"assistant","content":"A1"},{"role":"developer","content":"LATESYS"},{"role":"user","content":"U2"}]}`,
 		`U1.*LATESYS.*U2`, [4]string{"~messages.system", "ok", "~messages.system", "~messages.system"}},
+	{ir.ProtoOpenAIResp, "audio", `{"input":[{"role":"user","content":[{"type":"input_text","text":"x"},{"type":"input_audio","input_audio":{"data":"QVVESU8=","format":"wav"}}]}]}`, `QVVESU8=`, [4]string{"ok", "ok", "-messages.file", "ok"}},
 	{ir.ProtoOpenAIResp, "image in a tool result", `{"input":[{"role":"user","content":"U1"},{"type":"function_call","call_id":"c1","name":"f1","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"R1"},{"type":"input_image","image_url":"` + mPNG + `"}]}]}`,
 		`R1.*iVBORw0KGgo`, [4]string{"ok", "ok", "ok", "ok"}},
 	{ir.ProtoOpenAIResp, "PDF", `{"input":[{"role":"user","content":[{"type":"input_file","filename":"a.pdf","file_data":"data:application/pdf;base64,JVBERi0xLjQK"}]}]}`, `JVBERi0xLjQK`, [4]string{"ok", "ok", "ok", "ok"}},

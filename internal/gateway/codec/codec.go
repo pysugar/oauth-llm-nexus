@@ -411,3 +411,19 @@ func DecodeBase64Lenient(s string) ([]byte, error) {
 	}
 	return nil, err
 }
+
+// InputAudio is the input_audio content part of the OpenAI protocols.
+type InputAudio struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
+// Parts returns the audio as a file part, or nothing when there is no readable data.
+func (a InputAudio) Parts() []ir.Part {
+	data, err := DecodeBase64Lenient(a.Data)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	mime := "audio/" + a.Format
+	return []ir.Part{{Kind: ir.KindFile, Mime: mime, Data: data, URL: EncodeDataURL(mime, data)}}
+}

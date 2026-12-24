@@ -520,10 +520,7 @@ func parseContentParts(raw json.RawMessage) []ir.Part {
 			Filename string `json:"filename"`
 			MimeType string `json:"mime_type"`
 		} `json:"file"`
-		InputAudio *struct {
-			Data   string `json:"data"`
-			Format string `json:"format"`
-		} `json:"input_audio"`
+		InputAudio codec.InputAudio `json:"input_audio"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil
@@ -558,13 +555,7 @@ func parseContentParts(raw json.RawMessage) []ir.Part {
 				parts = append(parts, p)
 			}
 		case "input_audio":
-			if it.InputAudio == nil {
-				continue
-			}
-			if data, err := codec.DecodeBase64Lenient(it.InputAudio.Data); err == nil && len(data) > 0 {
-				mime := "audio/" + it.InputAudio.Format
-				parts = append(parts, ir.Part{Kind: ir.KindFile, Mime: mime, Data: data, URL: codec.EncodeDataURL(mime, data)})
-			}
+			parts = append(parts, it.InputAudio.Parts()...)
 		case "file":
 			if it.File != nil && it.File.FileData != "" {
 				p := ir.Part{
