@@ -22,11 +22,15 @@ const failed = "(status >= 400 OR error != '')"
 // healthCheck matches calls from the test console, marked X-Nexus-Test or sent with a probe key.
 const healthCheck = "(test OR caller_id IN (SELECT id FROM client_keys WHERE probe))"
 
+// upstreamModel is the backend's name for the model; a call that reached no backend has only the client's.
+const upstreamModel = "COALESCE(NULLIF(upstream_model, ''), client_model)"
+
 // Filter selects ledger rows. The request list, its totals and its chart share one.
 type Filter struct {
 	From, To  time.Time // To defaults to now, From to a day before
 	Status    string    // "ok", "err" or an HTTP status
 	Model     string    // the name the client asked for
+	Upstream  string    // the backend's own model name
 	Provider  string
 	Caller    string
 	Search    string // in models, errors, the request ID and the logged bodies
@@ -54,7 +58,7 @@ func (f Filter) rows(db *gorm.DB) *gorm.DB {
 	case err == nil:
 		tx = tx.Where("status = ?", code)
 	}
-	for col, v := range map[string]string{"client_model": f.Model, "provider": f.Provider, "caller_name": f.Caller} {
+	for col, v := range map[string]string{"client_model": f.Model, upstreamModel: f.Upstream, "provider": f.Provider, "caller_name": f.Caller} {
 		if v != "" {
 			tx = tx.Where(col+" = ?", v)
 		}
@@ -152,7 +156,7 @@ func ListFacets(db *gorm.DB, f Filter) (Facets, error) {
 // Query is what Summarize groups.
 type Query struct {
 	Filter
-	GroupBy string         // provider | model | caller | key | status | hour | day
+	GroupBy string         // provider | model | target | caller | key | status | hour | day
 	Zone    *time.Location // whose hours and days; nil means the server's
 }
 
@@ -190,6 +194,7 @@ const quarter = 15 * time.Minute
 var groupCols = map[string]string{
 	"provider": "provider",
 	"model":    "client_model",
+	"target":   "provider || '/' || " + upstreamModel,
 	"caller":   "caller_name",
 	"key":      "provider || '#' || key_fp",
 	"status":   "status",
@@ -240,7 +245,7 @@ type aggRow struct {
 func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 	col, ok := groupCols[q.GroupBy]
 	if !ok {
-		return Summary{}, fmt.Errorf("unsupported group_by %q (provider, model, caller, key, status, hour, day)", q.GroupBy)
+		return Summary{}, fmt.Errorf("unsupported group_by %q (provider, model, target, caller, key, status, hour, day)", q.GroupBy)
 	}
 	q.setDefaults()
 	byKey := map[string]*Row{}
@@ -273,7 +278,7 @@ func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 
 	var aggs []aggRow
 	if err := q.rows(db).
-		Select(col + ` AS g, provider, COALESCE(NULLIF(upstream_model, ''), client_model) AS model,
+		Select(col + ` AS g, provider, ` + upstreamModel + ` AS model,
  cost_usd IS NOT NULL AS stored, COALESCE(SUM(cost_usd),0) AS cost_usd,
 			COUNT(*) AS requests, SUM(CASE WHEN ` + failed + ` THEN 1 ELSE 0 END) AS errors,
 			SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read,
@@ -349,7 +354,7 @@ func Summarize(db *gorm.DB, q Query, price Pricer) (Summary, error) {
 func SpendSince(db *gorm.DB, from time.Time, price Pricer, where string, args ...any) (float64, int64, error) {
 	var aggs []aggRow
 	tx := db.Model(&models.UsageRecord{}).
-		Select(`provider, COALESCE(NULLIF(upstream_model, ''), client_model) AS model,
+		Select(`provider, `+upstreamModel+` AS model,
  cost_usd IS NOT NULL AS stored, COALESCE(SUM(cost_usd),0) AS cost_usd,
 			SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write`).
 		Where("ts >= ?", from.UnixMilli())

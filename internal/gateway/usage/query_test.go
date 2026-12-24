@@ -65,6 +65,24 @@ func TestSummarizeByTime(t *testing.T) {
 		t.Fatalf("hours: %+v %v", sum.Rows, err)
 	}
 
+	// A target is a backend and its own model name, whatever the client called it.
+	for _, r := range []models.UsageRecord{
+		{Provider: "p", ClientModel: "writer", UpstreamModel: "org/m-1"}, {Provider: "p", ClientModel: "org/m-1"}, {Provider: "q", ClientModel: "writer", UpstreamModel: "org/m-1"},
+	} {
+		r.TS, r.Status = at("2026-12-10T00:00:00Z").UnixMilli(), 200
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets := Query{GroupBy: "target", Filter: Filter{From: at("2026-12-09T00:00:00Z"), To: at("2026-12-11T00:00:00Z")}}
+	if sum, err = Summarize(db, targets, nil); err != nil || len(sum.Rows) != 2 || sum.Rows[0].Key != "p/org/m-1" || sum.Rows[0].Requests != 2 || sum.Rows[1].Key != "q/org/m-1" {
+		t.Fatalf("targets: %+v %v", sum.Rows, err)
+	}
+	targets.Upstream, targets.Provider = "org/m-1", "p"
+	if rows, err := List(db, targets.Filter, 0, 10); err != nil || len(rows) != 2 {
+		t.Fatalf("calls of a target: %+v %v", rows, err)
+	}
+
 	q.GroupBy, q.From = "status", at("2026-12-20T00:00:00Z")
 	if sum, err = Summarize(db, q, nil); err != nil || len(sum.Rows) != 2 || sum.Rows[0].Key != "200" {
 		t.Fatalf("statuses: %+v %v", sum.Rows, err)

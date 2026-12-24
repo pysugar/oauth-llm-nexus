@@ -51,11 +51,11 @@ func (s *Server) requestFilter(w http.ResponseWriter, r *http.Request) (f usage.
 		return f, false
 	}
 	s.Ledger.Flush()
-	return usage.Filter{From: from, To: to, Status: q.Get("status"), Model: q.Get("model"), Provider: q.Get("provider"),
+	return usage.Filter{From: from, To: to, Status: q.Get("status"), Model: q.Get("model"), Upstream: q.Get("upstream"), Provider: q.Get("provider"),
 		Caller: q.Get("caller"), Search: strings.TrimSpace(q.Get("q")), Converted: q.Get("converted") != "", Tests: q.Get("tests") != ""}, true
 }
 
-// HandleUsage serves GET /api/gateway/usage?group_by=provider|model|caller|key|status|hour|day with
+// HandleUsage serves GET /api/gateway/usage?group_by=provider|model|target|caller|key|status|hour|day with
 // the filters of /requests, priced from model metadata. tz names the zone hours and days follow.
 func (s *Server) HandleUsage(w http.ResponseWriter, r *http.Request) {
 	f, ok := s.requestFilter(w, r)
