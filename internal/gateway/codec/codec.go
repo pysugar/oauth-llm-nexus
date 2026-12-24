@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,27 @@ type Codec interface {
 	NewEncoder(model string) StreamEncoder
 	EncodeResult(res *ir.Result) ([]byte, *ir.GatewayError)
 	EncodeError(err *ir.GatewayError) []byte
+}
+
+// DropSearchTools takes the hosted web search tools out of a request body and leaves the rest as sent.
+func DropSearchTools(body []byte) []byte {
+	var obj map[string]json.RawMessage
+	var tools []json.RawMessage
+	if json.Unmarshal(body, &obj) != nil || json.Unmarshal(obj["tools"], &tools) != nil {
+		return body
+	}
+	tools = slices.DeleteFunc(tools, func(raw json.RawMessage) bool {
+		var tool struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(raw, &tool) == nil && (strings.HasPrefix(tool.Type, "web_search") || tool.Type == "x_search")
+	})
+	obj["tools"], _ = json.Marshal(tools)
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 // RewriteModelJSON updates the top-level "model" field in raw JSON while preserving all other fields.

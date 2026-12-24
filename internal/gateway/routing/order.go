@@ -48,6 +48,8 @@ type Plan struct {
 	Candidates     []Candidate
 	SkippedReasons []string
 	Trace          []Decision
+	// SearchDropped: no candidate can search the web, and the request goes out without that tool.
+	SearchDropped bool
 }
 
 // KeysCooling reports whether every configured key of p is cooling down. Such a backend would

@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -265,12 +266,32 @@ func coolingError() *ir.GatewayError {
 	return ir.NewError(503, "all_backends_cooling_down", "all matched backends are cooling down")
 }
 
+// searchIsOptional reports a web search that is only one of the tools on offer. Coding agents list
+// it on every request, whether or not the task needs it.
+func searchIsOptional(req *ir.Request) bool {
+	switch req.ToolChoice.Mode {
+	case "", "auto", "none":
+	default:
+		return false
+	}
+	return len(req.Tools) > 0 && !req.WebSearch.Forced && slices.Contains([]string{"openai", "anthropic"}, req.WebSearch.SourceDialect)
+}
+
+// FilterSearch keeps the candidates that can search the web when input asks for it. When none can,
+// an optional search is dropped and any other is refused.
 func (p *Plan) FilterSearch(input *ir.Request, proto ir.Protocol, firstParty bool) *ir.GatewayError {
 	if input == nil || input.WebSearch == nil {
 		return nil
 	}
+	supports := func(c Candidate) bool {
+		return SupportsWebSearch(c, proto, input.WebSearch, firstParty, len(input.Tools) > 0)
+	}
+	if searchIsOptional(input) && !slices.ContainsFunc(p.Candidates, supports) {
+		p.SearchDropped = true
+		return nil
+	}
 	if !p.keep(6, func(c Candidate) string {
-		if SupportsWebSearch(c, proto, input.WebSearch, firstParty, len(input.Tools) > 0) {
+		if supports(c) {
 			return ""
 		}
 		return "web_search_unsupported"

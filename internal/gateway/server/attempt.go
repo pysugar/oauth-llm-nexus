@@ -91,6 +91,15 @@ candidates:
 			continue
 		}
 
+		var searchDropped []ir.Conversion
+		if irReq.WebSearch != nil && plan.SearchDropped {
+			irReq = irReq.ForAttempt()
+			irReq.WebSearch = nil
+			note := ir.Conversion{Field: "tools.web_search", Action: ir.ConversionDropped, Reason: "no backend of this model can search the web"}
+			irReq.Dropped(note.Field, note.Reason)
+			rawBody, searchDropped = codec.DropSearchTools(rawBody), []ir.Conversion{note}
+		}
+
 		var searchAdapter, searchMode string
 		if irReq.WebSearch != nil {
 			a, ok := websearch.For(cand.Provider.Quirks.WebSearchMode)
@@ -243,7 +252,7 @@ candidates:
 				continue candidates
 			}
 
-			route, conversion := "passthrough", []ir.Conversion(nil)
+			route, conversion := "passthrough", searchDropped
 			if !passthrough {
 				route, conversion = "translated:"+string(targetProto), effectiveReq.Conversion
 			}

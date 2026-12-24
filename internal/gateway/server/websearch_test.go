@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/routing"
 	"io"
 	"net/http"
@@ -648,5 +649,48 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	anthTools := lastAnth.body["tools"].([]any)[0].(map[string]any)
 	if anthTools["type"] != "web_search_20250305" {
 		t.Fatalf("expected web_search_20250305 sent to Anthropic, got %+v", anthTools)
+	}
+}
+
+// A coding agent offers web search next to its own tools on every request. A model whose backends
+// cannot search still answers, without that tool; a request that is about searching is refused.
+func TestOptionalSearchIsDropped(t *testing.T) {
+	var sent map[string]any
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = nil
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"r","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer upstream.Close()
+	_, g := setupTestServer(t, &mockUpstreamBehavior{})
+	s := New(provider.NewRegistryWithProviders(upstream.Client(),
+		&provider.Provider{ID: "nvidia", Enabled: true, NoKey: true, StaticModels: []string{"glm"}, Endpoints: provider.Endpoints{OpenAIChat: upstream.URL}},
+		&provider.Provider{ID: "amd", Enabled: true, NoKey: true, StaticModels: []string{"qwen"}, Native: []ir.Protocol{ir.ProtoOpenAIResp}, Endpoints: provider.Endpoints{OpenAIResponses: upstream.URL}}), g, nil)
+	call := func(model, extra string) (int, string) {
+		sent = nil
+		rec := httptest.NewRecorder()
+		s.HandleOpenAIResponses(rec, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"`+model+`","input":"hi",`+extra+`}`)))
+		return rec.Code, rec.Header().Get("X-Nexus-Conversion") + rec.Body.String()
+	}
+	const both = `"tools":[{"type":"function","name":"run","parameters":{"type":"object"}},{"type":"web_search"}]`
+	for _, model := range []string{"glm", "qwen"} {
+		code, out := call(model, both)
+		if tools, _ := sent["tools"].([]any); code != 200 || len(tools) != 1 || strings.Contains(fmt.Sprint(sent), "web_search") {
+			t.Fatalf("%s: %d %s %v", model, code, out, sent)
+		}
+		if model == "glm" && !strings.Contains(out, "tools.web_search") {
+			t.Fatal(out)
+		}
+	}
+	for _, extra := range []string{`"tools":[{"type":"web_search"}]`, both + `,"tool_choice":{"type":"web_search"}`, both + `,"tool_choice":"required"`} {
+		if code, out := call("glm", extra); code != 400 || !strings.Contains(out, "web_search_not_supported") || sent != nil {
+			t.Fatalf("%s: %d %s", extra, code, out)
+		}
 	}
 }

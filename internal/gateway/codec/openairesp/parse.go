@@ -168,6 +168,12 @@ func (c *Codec) ParseRequest(modelHint string, body []byte) (*ir.Request, *ir.Ga
 
 	if len(in.ToolChoice) > 0 && string(in.ToolChoice) != "null" {
 		req.ToolChoice = parseRespToolChoice(in.ToolChoice)
+		var named struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(in.ToolChoice, &named) == nil && req.WebSearch != nil {
+			req.WebSearch.Forced = strings.HasPrefix(named.Type, "web_search")
+		}
 	}
 
 	if err := parseRespInput(in.Input, req); err != nil {

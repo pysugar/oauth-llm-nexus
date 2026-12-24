@@ -136,6 +136,7 @@ type WebSearchConfig struct {
 	SearchContextSize string // "", "low", "medium", "high"
 	UserLocation      *WebSearchLocation
 	Recency           string // "", "hour", "day", "week", "month", "year"
+	Forced            bool   // The client's tool_choice names the search itself
 	IncludeSocial     bool   // Enable x_search alongside web_search on xAI
 	ToolVersion       string // Preserves versioned tool names (e.g. web_search_20260209)
 	SourceDialect     string // "openrouter", "openai", "anthropic", "gemini", "litellm", "xai", "perplexity", "alibaba"
