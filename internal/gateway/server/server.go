@@ -53,7 +53,10 @@ type Server struct {
 	routing routingState
 	// respRefused remembers provider|model pairs whose native Responses API refused a request
 	// shape, so later Responses requests for them go through Chat translation at once.
-	respRefused       sync.Map
+	respRefused sync.Map
+	// toolsRefused remembers provider|model pairs whose Chat API refused tools with reasoning, so
+	// later requests for both go to the Responses API at once.
+	toolsRefused      sync.Map
 	rejectedReasoning rejectedReasoningCache
 	masking           *maskState
 	chatRules         chatRulesStore

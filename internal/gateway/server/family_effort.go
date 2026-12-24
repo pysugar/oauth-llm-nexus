@@ -129,6 +129,18 @@ func openAIReasoningFamily(p *provider.Provider, model string) string {
 	return match[1]
 }
 
+// defaultEffort is the effort a request to cand gets when it names none; "" leaves it to the upstream.
+func (s *Server) defaultEffort(cand routing.Candidate, family string) string {
+	effort := cand.ReasoningEffort
+	if effort == "" {
+		effort = s.familyEffort(family)
+	}
+	if effort == "upstream" {
+		return ""
+	}
+	return effort
+}
+
 func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand routing.Candidate) ([]byte, *ir.GatewayError) {
 	if proto != ir.ProtoOpenAIChat && proto != ir.ProtoOpenAIResp {
 		return payload, nil
@@ -137,14 +149,7 @@ func (s *Server) applyFamilyEffort(proto ir.Protocol, payload []byte, cand routi
 	if family == "" {
 		return payload, nil
 	}
-	effort := cand.ReasoningEffort
-	if effort == "" {
-		effort = s.familyEffort(family)
-	}
-	if effort == "upstream" {
-		effort = ""
-	}
-	body, err := codec.ApplyOpenAIFamilyEffort(proto, payload, effort)
+	body, err := codec.ApplyOpenAIFamilyEffort(proto, payload, s.defaultEffort(cand, family))
 	if err != nil {
 		return nil, ir.NewError(http.StatusBadRequest, "invalid_reasoning", err.Error())
 	}

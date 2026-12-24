@@ -237,6 +237,7 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 `
 	srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
 	var paths []string
+	var client ir.Protocol
 	srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		w.Header().Set("Content-Type", "application/json")
@@ -268,7 +269,7 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 				len(body.Tools) != 1 || body.Tools[0].Type != "function" || body.Tools[0].Name != "get_weather" {
 				t.Fatalf("wrong Responses target, reasoning or tool: %s %+v", r.URL, body)
 			}
-			if len(paths) > 1 && (body.Store == nil || *body.Store) {
+			if client != ir.ProtoOpenAIResp && (body.Store == nil || *body.Store) {
 				t.Fatal("stateless tool call did not set store:false on Responses")
 			}
 			if body.Stream {
@@ -286,9 +287,10 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 	if _, err := srv.Registry.Catalog().Refresh(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
+	refused := false // Chat is asked once, then known to refuse
 	for _, proto := range []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp, ir.ProtoAnthropic, ir.ProtoGemini} {
 		for _, streaming := range []bool{false, true} {
-			paths = nil
+			paths, client = nil, proto
 			input, _ := json.Marshal(gatewayTestRequest{Protocol: string(proto), Model: model, Provider: "openai", Native: true, Tools: true, Stream: streaming})
 			w := httptest.NewRecorder()
 			srv.HandleGatewayTest(w, httptest.NewRequest("POST", "/api/gateway/test", bytes.NewReader(input)))
@@ -297,9 +299,11 @@ data: {"type":"response.completed","response":{"id":"resp_weather","status":"com
 				t.Fatal(err)
 			}
 			wantRoute := "translated:openai-responses"
-			wantPaths := []string{"/v1/chat/completions", "/v1/responses"}
+			wantPaths := []string{"/v1/responses"}
 			if proto == ir.ProtoOpenAIResp {
-				wantRoute, wantPaths = "passthrough", []string{"/v1/responses"}
+				wantRoute = "passthrough"
+			} else if !refused {
+				refused, wantPaths = true, []string{"/v1/chat/completions", "/v1/responses"}
 			}
 			if !result.OK || result.StatusCode != 200 || result.Text != "get_weather("+arguments+")" || result.Route != wantRoute || !slices.Equal(paths, wantPaths) {
 				t.Errorf("%s stream=%v: status=%d route=%q text=%q upstream=%v error=%s", proto, streaming, result.StatusCode, result.Route, result.Text, paths, result.Error)

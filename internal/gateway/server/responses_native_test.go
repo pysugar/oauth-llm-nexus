@@ -236,6 +236,60 @@ func TestChatToolRetryPreservesToolHistoryAndOptions(t *testing.T) {
 	}
 }
 
+// Chat's refusal of tools with reasoning is remembered per model, and only for requests it applies to.
+func TestChatToolRefusalIsRemembered(t *testing.T) {
+	srv, _ := setupTestServer(t, &mockUpstreamBehavior{})
+	upstream := &respMock{}
+	var paths []string
+	srv.Registry.HTTPClient().Transport = rtFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		if r.Method == http.MethodGet {
+			w.WriteString(`{"data":[]}`)
+			return w.Result(), nil
+		}
+		paths = append(paths, strings.TrimPrefix(r.URL.Path, "/v1/"))
+		if r.URL.Path != "/v1/chat/completions" {
+			return upstream.roundTrip(r)
+		}
+		var sent struct {
+			Effort string `json:"reasoning_effort"`
+			Tools  []any
+		}
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		if len(sent.Tools) > 0 && sent.Effort != "none" {
+			w.WriteHeader(http.StatusBadRequest)
+			w.WriteString(chatToolRefusalReworded)
+			return w.Result(), nil
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteString(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+		return w.Result(), nil
+	})
+	const tools, both = `,"tools":` + chatWeatherTools, "chat/completions responses"
+	for _, c := range []struct{ name, model, options, want string }{
+		{"first", "gpt-6-luna", tools + `,"reasoning_effort":"high"`, both},
+		{"again", "gpt-6-luna", tools + `,"reasoning_effort":"high"`, "responses"},
+		{"default effort", "gpt-6-luna", tools, "responses"},
+		{"reasoning off", "gpt-6-luna", tools + `,"reasoning_effort":"none"`, "chat/completions"},
+		{"no tools", "gpt-6-luna", `,"reasoning_effort":"high"`, "chat/completions"},
+		{"another model", "gpt-6.1-terra", tools + `,"reasoning_effort":"high"`, both},
+		{"default off", "gpt-6-luna", tools, "chat/completions"},
+	} {
+		if c.name == "default off" {
+			srv.efforts.values["luna"] = "none"
+		}
+		paths = nil
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(
+			`{"model":"`+c.model+`","messages":[{"role":"user","content":"Weather?"}]`+c.options+`}`))
+		req.Header.Set("X-Nexus-Provider", "openai")
+		rec := httptest.NewRecorder()
+		srv.HandleOpenAIChat(rec, req)
+		if got := strings.Join(paths, " "); rec.Code != 200 || got != c.want {
+			t.Errorf("%s: went to %q, want %q (%d %s)", c.name, got, c.want, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestNativeResponsesContinuationsAcrossStatefulAndStatelessBackends(t *testing.T) {
 	m := &respMock{refuse: map[string]bool{}}
 	srv := setupResponsesServer(t, m)

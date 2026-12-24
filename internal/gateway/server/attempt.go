@@ -107,6 +107,23 @@ candidates:
 			targetProto, passthrough = ir.ProtoOpenAIChat, false
 		}
 
+		// A Chat endpoint can serve the model but require Responses for tools with reasoning. Stay on
+		// this candidate and preserve the effort. Never reverse a Responses-to-Chat retry.
+		toolsMayMove := targetProto == ir.ProtoOpenAIChat && clientProto != ir.ProtoOpenAIResp && len(irReq.Tools) > 0 &&
+			!firstPartyChat(r) && cand.Provider.IsNative(ir.ProtoOpenAIResp)
+		moveToResponses := func() {
+			if irReq.Store == nil {
+				// The client did not ask for a stored Responses turn.
+				stateless := *irReq
+				stateless.Store = new(bool)
+				irReq = &stateless
+			}
+			targetProto, passthrough = ir.ProtoOpenAIResp, false
+		}
+		if toolsMayMove && s.chatRefusesTools(cand, irReq) {
+			moveToResponses()
+		}
+
 		for {
 			effectiveReq := irReq
 			if !passthrough && irReq.PreviousResponseID != "" {
@@ -193,17 +210,9 @@ candidates:
 				// Bytes have already been flushed to the client, or client closed the connection.
 				return outcome, lastErrOrNil(committed, lastErr)
 			}
-			// A Chat endpoint can serve the model but require Responses for tools with reasoning.
-			// Stay on this candidate and preserve the effort. Never reverse a Responses-to-Chat retry.
-			if targetProto == ir.ProtoOpenAIChat && clientProto != ir.ProtoOpenAIResp && len(irReq.Tools) > 0 &&
-				!firstPartyChat(r) && cand.Provider.IsNative(ir.ProtoOpenAIResp) && toolsRequireResponses(attemptErr) {
-				if irReq.Store == nil {
-					// This retry does not need a stored Responses turn.
-					stateless := *irReq
-					stateless.Store = new(bool)
-					irReq = &stateless
-				}
-				targetProto, passthrough = ir.ProtoOpenAIResp, false
+			if toolsMayMove && targetProto == ir.ProtoOpenAIChat && toolsRequireResponses(attemptErr) {
+				s.toolsRefused.Store(cand.Provider.ID+"|"+cand.UpstreamModel, true)
+				moveToResponses()
 				continue
 			}
 			if irReq.WebSearch == nil && passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp &&
@@ -714,6 +723,21 @@ func toolsRequireResponses(ge *ir.GatewayError) bool {
 	message := strings.ToLower(ge.Message)
 	return ge.HTTPStatus == http.StatusBadRequest && strings.Contains(message, "function tools") &&
 		strings.Contains(message, "reasoning_effort") && strings.Contains(message, "/v1/responses")
+}
+
+// chatRefusesTools reports that cand's Chat API refused tools with reasoning before, and that req has
+// reasoning on. With reasoning off the same API takes tools.
+func (s *Server) chatRefusesTools(cand routing.Candidate, req *ir.Request) bool {
+	if _, refused := s.toolsRefused.Load(cand.Provider.ID + "|" + cand.UpstreamModel); !refused {
+		return false
+	}
+	effort := ir.EffectiveEffort(req.Reasoning)
+	if effort == "" {
+		if family := openAIReasoningFamily(cand.Provider, cand.UpstreamModel); family != "" {
+			effort = s.defaultEffort(cand, family)
+		}
+	}
+	return effort != "none"
 }
 
 func (s *Server) responsesShapeRefused(cand routing.Candidate) bool {
