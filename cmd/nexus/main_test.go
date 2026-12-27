@@ -84,6 +84,9 @@ func TestLegacyKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(http.MethodGet, list, named, false, http.StatusOK)
+	const suggestions = "/api/gateway/keys/fixture-client/models"
+	call(http.MethodGet, suggestions, named, false, http.StatusUnauthorized)
+	call(http.MethodGet, suggestions, "", true, http.StatusOK)
 }
 
 func TestRegisteredProviderHTTPBoundary(t *testing.T) {

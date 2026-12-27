@@ -19,6 +19,7 @@ import (
 
 type aggregatedModel struct {
 	ID           string
+	Alias        bool
 	Provider     string
 	OwnedBy      string
 	Native       string
@@ -45,14 +46,14 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request, geminiList b
 func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, caller *clientkey.Caller) ([]aggregatedModel, []string, int) {
 	seen := make(map[string]aggregatedModel)
 	order := make([]string, 0)
-	add := func(id, ownedBy, providerID, native string) {
+	add := func(id, ownedBy, providerID, native string, alias bool) {
 		if id == "" {
 			return
 		}
 		if _, ok := seen[id]; ok {
 			return
 		}
-		seen[id] = aggregatedModel{ID: id, OwnedBy: ownedBy, Provider: providerID, Native: native}
+		seen[id] = aggregatedModel{ID: id, Alias: alias, OwnedBy: ownedBy, Provider: providerID, Native: native}
 		order = append(order, id)
 	}
 
@@ -87,7 +88,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 					owned = owner
 				}
 			}
-			add(name, owned, p.ID, target.Upstream)
+			add(name, owned, p.ID, target.Upstream, entry.Origin == routing.Alias)
 			break
 		}
 	}
@@ -96,7 +97,7 @@ func (s *Server) collectModelsForCaller(ctx context.Context, geminiList bool, ca
 			for _, m := range cat.EmbeddingModels(ctx, p) {
 				if e, _ := table.Lookup(m.ID); caller.AllowsModel(m.ID) && !e.Excludes[p.ID] &&
 					(e.Mode != routing.Manual || e.Shared() && slices.ContainsFunc(e.Targets, func(t routing.Target) bool { return t.Provider == p.ID })) {
-					add(m.ID, p.ID, p.ID, p.MapModel(m.ID))
+					add(m.ID, p.ID, p.ID, p.MapModel(m.ID), false)
 				}
 			}
 		}

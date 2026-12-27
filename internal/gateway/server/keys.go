@@ -14,6 +14,40 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/db/models"
 )
 
+// HandleClientKeyModels lists suggested model IDs for ordinary agent requests.
+// Start with the same names and grants as /v1/models. The wider text-chat
+// policy is specific to that endpoint and cannot grant an agent access.
+func (s *Server) HandleClientKeyModels(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	row, err := clientkey.Get(s.DB.WithContext(r.Context()), chi.URLParam(r, "id"))
+	if err != nil {
+		writeClientKeyLookupError(w, err)
+		return
+	}
+	type suggestion struct {
+		ID    string `json:"id"`
+		Alias bool   `json:"alias,omitempty"`
+		Chat  string `json:"chat"`
+	}
+	out := []suggestion{}
+	incomplete := false
+	if !row.Disabled {
+		models, cold, _ := s.collectModelsForCaller(r.Context(), false, clientkey.ToCaller(*row))
+		incomplete = len(cold) > 0
+		today := time.Now().UTC().Format(time.DateOnly)
+		for _, m := range models {
+			p, ok := s.Registry.Get(m.Provider)
+			if !ok {
+				continue
+			}
+			if chat := chatSupport(p, m.Details, today); chat != "unsupported" {
+				out = append(out, suggestion{ID: m.ID, Alias: m.Alias, Chat: chat})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": out, "disabled": row.Disabled, "incomplete": incomplete})
+}
+
 type adminClientKeyDTO struct {
 	ID               uint               `json:"id"`
 	Name             string             `json:"name"`

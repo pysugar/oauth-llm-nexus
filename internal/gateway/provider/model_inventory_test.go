@@ -179,3 +179,37 @@ func TestInventoryRuntimeDateSemantics(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogProtocolHintsAreAdvisory(t *testing.T) {
+	p := &Provider{ID: "relay", Endpoints: Endpoints{OpenAIChat: "https://example.invalid/v1"}}
+	items, err := parseInventory(p, ir.ProtoOpenAIChat, []byte(`{"data":[
+		{"id":"private-alias","supported_endpoint_types":["openai","chat","openai-response","openai-response-compact"]},
+		{"id":"gpt-4o","supported_endpoints":["/v1/messages","/messages/","/responses"]},
+		{"id":"text-embedding-3-small","supported_endpoint_types":["OpenAI-Response"]},
+		{"id":"gpt-4.1","supported_endpoint_types":"chat","supported_endpoints":{}},
+		{"id":"opaque","supported_endpoint_types":[null,22,{},"gemini","unknown"]},
+		{"id":"gpt-5","endpoints":["/v1/chat/completions"],"supported_endpoint_types":["openai-chat","anthropic"]}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []struct {
+		kind      ModelKind
+		protocols []ir.Protocol
+	}{
+		{Unknown, []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoOpenAIResp}},
+		{Chat, []ir.Protocol{ir.ProtoAnthropic, ir.ProtoOpenAIResp}},
+		{Embedding, []ir.Protocol{ir.ProtoOpenAIResp}},
+		{Chat, nil},
+		{Unknown, []ir.Protocol{ir.ProtoGemini}},
+		{Chat, []ir.Protocol{ir.ProtoOpenAIChat, ir.ProtoAnthropic}},
+	}
+	if len(items) != len(expected) {
+		t.Fatal(items)
+	}
+	for i, want := range expected {
+		if items[i].Kind != want.kind || !slices.Equal(items[i].AdvertisedProtocols, want.protocols) {
+			t.Fatalf("%s: got %s and %v, want %+v", items[i].ID, items[i].Kind, items[i].AdvertisedProtocols, want)
+		}
+	}
+}

@@ -170,6 +170,11 @@ func ClassifyGatewayError(ge *ir.GatewayError) (FailureAction, time.Duration) {
 		// try the next backend without blaming the key or cooling the provider.
 		return FailureAction{Failover: true}, 0
 	}
+	if EndpointUnsupported(ge) {
+		// A relay may serve the model through a different API. A 403 here says
+		// nothing about this key's ability to serve other requests.
+		return FailureAction{Failover: true}, 0
+	}
 	hay := strings.ToLower(ge.Code + " " + ge.Type + " " + ge.Message)
 	if ge.HTTPStatus < 500 && containsAny(hay, contextOverflowWords) {
 		// Every backend would refuse the same oversized prompt: tell the client so it compacts.
@@ -201,6 +206,19 @@ func ClassifyGatewayError(ge *ir.GatewayError) (FailureAction, time.Duration) {
 		}, 15 * time.Second
 	}
 	return ClassifyFailure(ge.HTTPStatus, nil), 0
+}
+
+// EndpointUnsupported only accepts an explicit API mismatch, never a generic
+// model, permission, quota or parameter error that happens to mention a path.
+func EndpointUnsupported(ge *ir.GatewayError) bool {
+	if ge == nil {
+		return false
+	}
+	switch ge.HTTPStatus {
+	case 400, 403, 404, 405, 422:
+		return strings.EqualFold(ge.Code, "endpoint_not_supported") || strings.EqualFold(ge.Type, "endpoint_not_supported")
+	}
+	return false
 }
 
 func isUpstreamKeyRejectedError(ge *ir.GatewayError) bool {

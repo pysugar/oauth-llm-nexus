@@ -20,7 +20,6 @@ import (
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/ir"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/provider"
 	"github.com/pysugar/oauth-llm-nexus/internal/gateway/router"
-	"github.com/pysugar/oauth-llm-nexus/internal/gateway/websearch"
 )
 
 // executePlan tries the plan's candidates in turn. A reply that holds only reasoning is kept back
@@ -84,13 +83,6 @@ candidates:
 			irReq, rawBody = req, plain.body
 		}
 
-		targetProto, passthrough, ok := cand.Provider.TargetFor(clientProto)
-		if !ok {
-			skip(cand, ir.NewError(502, "no_supported_protocol",
-				"provider "+cand.Provider.ID+" has no compatible upstream endpoint"))
-			continue
-		}
-
 		var searchDropped []ir.Conversion
 		if irReq.WebSearch != nil && plan.SearchDropped {
 			irReq = irReq.ForAttempt()
@@ -100,67 +92,21 @@ candidates:
 			rawBody, searchDropped = codec.DropSearchTools(rawBody), []ir.Conversion{note}
 		}
 
-		var searchAdapter, searchMode string
-		if irReq.WebSearch != nil {
-			a, ok := websearch.For(cand.Provider.Quirks.WebSearchMode)
-			if !ok {
-				skip(cand, ir.NewError(400, "web_search_not_supported",
-					"provider "+cand.Provider.ID+" does not support web search"))
-				continue
-			}
-			dec := a.Plan(websearch.RouteContext{
-				ClientProto: clientProto,
-				TargetProto: targetProto,
-				Passthrough: passthrough,
-				Model:       cand.UpstreamModel,
-				FirstParty:  firstPartyChat(r),
-				FreeOnly:    cand.Provider.IsFreeOnly(),
-				HasTools:    len(irReq.Tools) > 0,
-				HasEndpoint: func(p ir.Protocol) bool { return cand.Provider.EndpointFor(p) != "" },
-			}, irReq.WebSearch)
-			if !dec.Supported {
-				skip(cand, ir.NewError(400, "web_search_not_supported",
-					"provider "+cand.Provider.ID+" does not support web search for "+cand.UpstreamModel))
-				continue
-			}
-			targetProto = dec.TargetProto
-			passthrough = dec.Passthrough
-			if dec.Stateless && irReq.Store == nil {
-				stateless := *irReq
-				stateless.Store = new(bool)
-				irReq = &stateless
-			}
-			searchAdapter = a.Name()
-			searchMode = dec.Mode
+		choice, ge := s.chooseProtocol(cand, clientProto, irReq, firstPartyChat(r))
+		if ge != nil {
+			skip(cand, ge)
+			continue
 		}
-
-		// Responses continuations: a raw previous_response_id only goes to a stateful provider that
-		// issued it; any other backend gets the conversation expanded from the ResponseStore.
-		if passthrough && targetProto == ir.ProtoOpenAIResp && irReq.PreviousResponseID != "" &&
-			!s.forwardsPreviousID(cand.Provider, irReq.PreviousResponseID) {
-			passthrough = false
-		}
-		// A model whose native Responses API refused a request shape before goes through Chat.
-		if irReq.WebSearch == nil && passthrough && targetProto == ir.ProtoOpenAIResp && clientProto == ir.ProtoOpenAIResp &&
-			!cand.Provider.ResponsesStateful && s.responsesShapeRefused(cand) && cand.Provider.EndpointFor(ir.ProtoOpenAIChat) != "" {
-			targetProto, passthrough = ir.ProtoOpenAIChat, false
-		}
-
-		// A Chat endpoint can serve the model but require Responses for tools with reasoning. Stay on
-		// this candidate and preserve the effort. Never reverse a Responses-to-Chat retry.
-		toolsMayMove := targetProto == ir.ProtoOpenAIChat && clientProto != ir.ProtoOpenAIResp && len(irReq.Tools) > 0 &&
-			!firstPartyChat(r) && cand.Provider.IsNative(ir.ProtoOpenAIResp)
-		moveToResponses := func() {
+		targetProto, passthrough := choice.target, choice.passthrough
+		var refused ir.Protocol
+		makeStateless := func() {
 			if irReq.Store == nil {
-				// The client did not ask for a stored Responses turn.
-				stateless := *irReq
-				stateless.Store = new(bool)
-				irReq = &stateless
+				irReq = irReq.ForAttempt()
+				irReq.Store = new(bool)
 			}
-			targetProto, passthrough = ir.ProtoOpenAIResp, false
 		}
-		if toolsMayMove && s.chatRefusesTools(cand, irReq) {
-			moveToResponses()
+		if choice.stateless {
+			makeStateless()
 		}
 
 		// raised is the reply limit of a second try, after unanswered: a reply all spent on reasoning.
@@ -252,9 +198,9 @@ candidates:
 				continue candidates
 			}
 
-			route, conversion := "passthrough", searchDropped
+			route, conversion := attemptRoute(passthrough, targetProto), searchDropped
 			if !passthrough {
-				route, conversion = "translated:"+string(targetProto), effectiveReq.Conversion
+				conversion = effectiveReq.Conversion
 			}
 			var added []ir.Conversion
 			if effort != "" {
@@ -266,9 +212,12 @@ candidates:
 			s.noteUpstream(r, cand.Provider, route, slices.Concat(conversion, added), payload)
 
 			outcome, committed, attemptErr := s.attemptWithKeys(
-				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced, searchAdapter, searchMode,
+				w, r, clientProto, clientCodec, targetProto, passthrough, streamCollect, effectiveReq, cand, endpointURL, payload, plan.Forced, choice.searchAdapter, choice.searchMode,
 			)
 			if attemptErr == nil {
+				if refused != "" && outcome.StreamErr == nil && !outcome.ReasoningOnly {
+					s.rememberProtocol(cand, refused)
+				}
 				return outcome, nil
 			}
 			lastErr, lastProvider = attemptErr, cand.Provider.ID
@@ -276,17 +225,15 @@ candidates:
 				// Bytes have already been flushed to the client, or client closed the connection.
 				return outcome, lastErrOrNil(committed, lastErr)
 			}
-			if toolsMayMove && targetProto == ir.ProtoOpenAIChat && toolsRequireResponses(attemptErr) {
-				s.toolsRefused.Store(cand.Provider.ID+"|"+cand.UpstreamModel, true)
-				moveToResponses()
+			// Try a different protocol at most once, before the first client byte.
+			if refused == "" && choice.mayTryResponses && targetProto == ir.ProtoOpenAIChat && toolsRequireResponses(attemptErr) {
+				refused, targetProto, passthrough = targetProto, ir.ProtoOpenAIResp, false
+				makeStateless()
 				continue
 			}
-			if irReq.WebSearch == nil && passthrough && clientProto == ir.ProtoOpenAIResp && targetProto == ir.ProtoOpenAIResp &&
-				!cand.Provider.ResponsesStateful && isShapeRefusal(attemptErr) && cand.Provider.EndpointFor(ir.ProtoOpenAIChat) != "" {
-				// The backend's Responses API does not take this request's shape (an item type or
-				// field it lacks): ask the same backend through Chat, and remember it for the model.
-				s.markResponsesShapeRefused(cand)
-				targetProto, passthrough = ir.ProtoOpenAIChat, false
+			if refused == "" && choice.mayTryChat && passthrough && (suggestsChat(attemptErr) ||
+				clientProto == ir.ProtoOpenAIResp && !router.EndpointUnsupported(attemptErr) && isShapeRefusal(attemptErr)) {
+				refused, targetProto, passthrough = targetProto, ir.ProtoOpenAIChat, false
 				continue
 			}
 			if outcome.send != nil && *held == nil {
@@ -491,6 +438,9 @@ func (s *Server) attemptWithKeys(
 			if hints.RetryAfter > 0 {
 				ge.RetryAfter = hints.RetryAfter
 			}
+			if router.EndpointUnsupported(ge) {
+				return attemptOutcome{ProviderID: cand.Provider.ID}, false, ge
+			}
 			if recoverReasoning(ge) {
 				retrySameKey = true
 				continue
@@ -529,11 +479,7 @@ func (s *Server) attemptWithKeys(
 		if passthrough && !streamCollect {
 			outcome, committed, pipeErr = s.servePassthrough(w, resp, irReq, clientCodec, targetProto, cand, apiKey, searchAdapter, searchMode)
 		} else {
-			routeLabel := "translated:" + string(targetProto)
-			if passthrough {
-				routeLabel = "passthrough"
-			}
-			outcome, committed, pipeErr = s.serveTranslated(w, resp, irReq, clientCodec, targetProto, cand, apiKey, routeLabel, searchAdapter, searchMode)
+			outcome, committed, pipeErr = s.serveTranslated(w, resp, irReq, clientCodec, targetProto, cand, apiKey, attemptRoute(passthrough, targetProto), searchAdapter, searchMode)
 		}
 		resp.Body.Close()
 		if cancel != nil {
@@ -567,6 +513,9 @@ func (s *Server) attemptWithKeys(
 		}
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return outcome, false, ir.NewError(499, "request_canceled", "client canceled request")
+		}
+		if router.EndpointUnsupported(pipeErr) {
+			return outcome, false, pipeErr
 		}
 		if recoverReasoning(pipeErr) {
 			retrySameKey = true
@@ -809,36 +758,4 @@ func isShapeRefusal(ge *ir.GatewayError) bool {
 		}
 	}
 	return false
-}
-
-// toolsRequireResponses recognizes OpenAI's refusal of tools with reasoning on Chat. It has no code of
-// its own and its wording changes, so only the terms every version names are matched.
-func toolsRequireResponses(ge *ir.GatewayError) bool {
-	message := strings.ToLower(ge.Message)
-	return ge.HTTPStatus == http.StatusBadRequest && strings.Contains(message, "function tools") &&
-		strings.Contains(message, "reasoning_effort") && strings.Contains(message, "/v1/responses")
-}
-
-// chatRefusesTools reports that cand's Chat API refused tools with reasoning before, and that req has
-// reasoning on. With reasoning off the same API takes tools.
-func (s *Server) chatRefusesTools(cand routing.Candidate, req *ir.Request) bool {
-	if _, refused := s.toolsRefused.Load(cand.Provider.ID + "|" + cand.UpstreamModel); !refused {
-		return false
-	}
-	effort := ir.EffectiveEffort(req.Reasoning)
-	if effort == "" {
-		if family := openAIReasoningFamily(cand.Provider, cand.UpstreamModel); family != "" {
-			effort = s.defaultEffort(cand, family)
-		}
-	}
-	return effort != "none"
-}
-
-func (s *Server) responsesShapeRefused(cand routing.Candidate) bool {
-	_, ok := s.respRefused.Load(cand.Provider.ID + "|" + cand.UpstreamModel)
-	return ok
-}
-
-func (s *Server) markResponsesShapeRefused(cand routing.Candidate) {
-	s.respRefused.Store(cand.Provider.ID+"|"+cand.UpstreamModel, true)
 }

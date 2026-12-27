@@ -238,6 +238,7 @@ func newHTTPHandler(gatewayServer *gwserver.Server) http.Handler {
 		r.Delete("/gateway/prices", gatewayServer.HandleDeletePrice)
 		// Named per-caller client keys with provider/model allowlists (plaintext shown once on create)
 		r.Get("/gateway/keys", gatewayServer.HandleListClientKeys)
+		r.Get("/gateway/keys/{id}/models", gatewayServer.HandleClientKeyModels)
 		r.Post("/gateway/keys", gatewayServer.HandleCreateClientKey)
 		r.Patch("/gateway/keys/{id}", gatewayServer.HandleUpdateClientKey)
 		r.Post("/gateway/keys/{id}/rotate", gatewayServer.HandleRotateClientKey)

@@ -16,6 +16,12 @@ func TestCountTokens(t *testing.T) {
 	var sent map[string]any
 	status := 200
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A lookup miss can refresh several catalogs concurrently. Those
+		// requests have no part in the single count-tokens exchange below.
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"data":[],"models":[]}`))
+			return
+		}
 		path, sent = r.URL.Path, nil
 		_ = json.NewDecoder(r.Body).Decode(&sent)
 		w.WriteHeader(status)

@@ -307,6 +307,11 @@ func streamErrorAs(ge *ir.GatewayError, words ...string) *ir.GatewayError {
 			break
 		}
 	}
+	// An endpoint refusal may be the first event inside a successful HTTP
+	// response. Preserve any explicit status, including auth and quota errors.
+	if status == 0 && (strings.EqualFold(ge.Code, "endpoint_not_supported") || strings.EqualFold(ge.Type, "endpoint_not_supported")) {
+		status = 400
+	}
 	if status == 0 {
 		return ge
 	}

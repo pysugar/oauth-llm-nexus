@@ -33,7 +33,11 @@ func (s *Server) HandleRoutingPreview(w http.ResponseWriter, r *http.Request) {
 	if !decodeRouting(w, r, &in) {
 		return
 	}
-	proto, ok := map[string]ir.Protocol{"openai": ir.ProtoOpenAIChat, "responses": ir.ProtoOpenAIResp, "anthropic": ir.ProtoAnthropic, "gemini": ir.ProtoGemini}[in.Protocol]
+	proto, ok := map[string]ir.Protocol{
+		"openai": ir.ProtoOpenAIChat, "responses": ir.ProtoOpenAIResp,
+		"openai-chat": ir.ProtoOpenAIChat, "openai-responses": ir.ProtoOpenAIResp,
+		"anthropic": ir.ProtoAnthropic, "gemini": ir.ProtoGemini,
+	}[in.Protocol]
 	if !ok || strings.TrimSpace(in.Name) == "" || in.InputTokens < 0 || !slices.Contains([]provider.ModelKind{provider.Chat, provider.Embedding, provider.Rerank}, in.Kind) || (in.TextChat && in.Kind != provider.Chat) {
 		routingError(w, 422, "invalid preview parameters")
 		return
@@ -47,6 +51,13 @@ func (s *Server) HandleRoutingPreview(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			routingError(w, 500, "could not read key policy")
+			return
+		}
+		if row.Disabled {
+			writeJSON(w, 200, map[string]any{
+				"plan": map[string]any{"candidates": []any{}}, "trace": []any{},
+				"error": map[string]any{"status": 403, "code": "key_disabled", "message": "client key is disabled"},
+			})
 			return
 		}
 		caller = clientkey.ToCaller(*row)

@@ -57,18 +57,20 @@ type modelCatalogItem struct {
 	Task                string   `json:"pipeline_tag"`
 	SupportedParameters []string `json:"supported_parameters"`
 	openAIModelCatalogItem
-	Name         string          `json:"name"`
-	Methods      []string        `json:"supportedGenerationMethods"`
-	Endpoints    []string        `json:"endpoints"`
-	Capabilities json.RawMessage `json:"capabilities"`
-	Created      json.RawMessage `json:"created"`
-	CreatedAt    string          `json:"created_at"`
-	ReleasedOn   string          `json:"release_date"`
-	ListedOn     string          `json:"listed_at"`
-	RetiresAt    string          `json:"retires_at"`
-	Shutdown     string          `json:"shutdown_date"`
-	Expiration   string          `json:"expiration_date"`
-	Lifecycle    string          `json:"lifecycle"`
+	Name               string          `json:"name"`
+	Methods            []string        `json:"supportedGenerationMethods"`
+	Endpoints          []string        `json:"endpoints"`
+	SupportedEndpoints json.RawMessage `json:"supported_endpoints"`
+	EndpointTypes      json.RawMessage `json:"supported_endpoint_types"`
+	Capabilities       json.RawMessage `json:"capabilities"`
+	Created            json.RawMessage `json:"created"`
+	CreatedAt          string          `json:"created_at"`
+	ReleasedOn         string          `json:"release_date"`
+	ListedOn           string          `json:"listed_at"`
+	RetiresAt          string          `json:"retires_at"`
+	Shutdown           string          `json:"shutdown_date"`
+	Expiration         string          `json:"expiration_date"`
+	Lifecycle          string          `json:"lifecycle"`
 }
 
 func parseInventory(p *Provider, proto ir.Protocol, body []byte) ([]ModelInfo, error) {
@@ -185,10 +187,51 @@ func declaredKind(op string) ModelKind {
 	}
 }
 
+// Some relays list paths, others list endpoint types. Keep only recognized
+// names for diagnostics. The list can be partial and says nothing about key
+// access or text support, so it never adds a route or changes model grants.
+func (item modelCatalogItem) advertisedProtocols() []ir.Protocol {
+	var out []ir.Protocol
+	add := func(name string) {
+		var protocol ir.Protocol
+		switch strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), "/") {
+		case "openai", "openai-chat", "chat", "/chat/completions", "/v1/chat/completions", "/api/v1/chat/completions":
+			protocol = ir.ProtoOpenAIChat
+		case "openai-response", "openai-responses", "responses", "/responses", "/v1/responses", "/api/v1/responses":
+			protocol = ir.ProtoOpenAIResp
+		case "anthropic", "messages", "/messages", "/v1/messages", "/api/v1/messages":
+			protocol = ir.ProtoAnthropic
+		case "gemini", "generatecontent", "streamgeneratecontent":
+			protocol = ir.ProtoGemini
+		default:
+			return
+		}
+		if !slices.Contains(out, protocol) {
+			out = append(out, protocol)
+		}
+	}
+	for _, path := range item.Endpoints {
+		add(path)
+	}
+	for _, raw := range []json.RawMessage{item.SupportedEndpoints, item.EndpointTypes} {
+		var names []any
+		if len(raw) == 0 || json.Unmarshal(raw, &names) != nil {
+			continue
+		}
+		for _, name := range names {
+			if value, ok := name.(string); ok {
+				add(value)
+			}
+		}
+	}
+	return out
+}
+
 func describeModel(p *Provider, id string, item modelCatalogItem) ModelInfo {
 	m := ModelInfo{ID: id, ProviderID: p.ID, OwnedBy: p.ID, Kind: Unknown, TypeSource: "unknown"}
 	m.Task = strings.ToLower(strings.Join(strings.Fields(item.Task), "-"))
 	m.SupportedParameters = item.SupportedParameters
+	m.AdvertisedProtocols = item.advertisedProtocols()
 	if item.Architecture != nil {
 		m.InputModalities = item.Architecture.InputModalities
 		m.OutputModalities = item.Architecture.OutputModalities

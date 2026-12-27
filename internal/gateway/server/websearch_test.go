@@ -574,8 +574,8 @@ func TestWebSearchReviewServerRegressions(t *testing.T) {
 	if recShape.Code != 400 || len(shapeCalls) != 1 || shapeCalls[0].path != "/v1/responses" {
 		t.Fatalf("expected single Responses attempt without Chat downgrade, got code=%d calls=%+v", recShape.Code, shapeCalls)
 	}
-	if srv.responsesShapeRefused(routing.Candidate{Provider: oai, UpstreamModel: "gpt-5"}) {
-		t.Fatalf("expected web search shape refusal not to poison responsesShapeRefused")
+	if srv.hasProtocolHint(routing.Candidate{Provider: oai, UpstreamModel: "gpt-5"}, ir.ProtoOpenAIResp) {
+		t.Fatalf("expected web search shape refusal not to change the protocol of later requests")
 	}
 
 	// P2-4: Native tier preference must beat Tier 2 session stickiness on fresh turns,

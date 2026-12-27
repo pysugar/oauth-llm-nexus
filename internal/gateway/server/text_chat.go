@@ -28,13 +28,24 @@ func textChatCaller(caller *clientkey.Caller) *clientkey.Caller {
 
 func (s *Server) supportsTextChat(candidate routing.Candidate, today string) bool {
 	p := candidate.Provider
-	if _, _, ok := p.TargetFor(ir.ProtoOpenAIChat); !ok {
-		return false
+	return p != nil && chatSupport(p, s.Registry.Catalog().ModelDetails(p, candidate.UpstreamModel), today) == "supported"
+}
+
+// Opaque deployment IDs are valid for ordinary clients. A published
+// text-chat route still requires positive evidence of text support.
+func chatSupport(p *provider.Provider, m provider.ModelInfo, today string) string {
+	if _, _, ok := p.TargetFor(ir.ProtoOpenAIChat); !ok || m.StatusOn(today) == "retired" ||
+		(len(m.InputModalities) > 0 && !slices.Contains(m.InputModalities, "text")) ||
+		(len(m.OutputModalities) > 0 && !slices.Contains(m.OutputModalities, "text")) {
+		return "unsupported"
 	}
-	m := s.Registry.Catalog().ModelDetails(p, candidate.UpstreamModel)
-	return m.StatusOn(today) != "retired" && slices.Contains(m.Operations, provider.Chat) &&
-		(len(m.InputModalities) == 0 || slices.Contains(m.InputModalities, "text")) &&
-		(len(m.OutputModalities) == 0 || slices.Contains(m.OutputModalities, "text"))
+	if slices.Contains(m.Operations, provider.Chat) {
+		return "supported"
+	}
+	if m.Kind == provider.Unknown && m.TypeSource == "unknown" {
+		return "unknown"
+	}
+	return "unsupported"
 }
 
 type chatRoute struct {

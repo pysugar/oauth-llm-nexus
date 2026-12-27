@@ -274,6 +274,7 @@ func (s *Server) HandleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	if body.ClearCooldown || (body.Enabled != nil && *body.Enabled) || strings.TrimSpace(body.AddAPIKey) != "" {
 		s.Cooldown.Clear(p.ID)
 		s.modelHealth.clear(p.ID)
+		s.clearProtocolHints(p.ID)
 		if p.Keys != nil {
 			p.Keys.ClearCooldowns()
 		}
@@ -316,6 +317,7 @@ func (s *Server) HandleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.modelHealth.clear(p.ID)
+	s.clearProtocolHints(p.ID)
 	_, err := s.Registry.Catalog().RefreshNow(r.Context(), p, "admin")
 	catModels, _, _ := s.Registry.Catalog().ModelEntries(p)
 	ids := make([]string, 0, len(catModels))
@@ -363,6 +365,7 @@ func (s *Server) HandleClearCooldown(w http.ResponseWriter, r *http.Request) {
 	provID := strings.ToLower(strings.TrimSpace(body.Provider))
 	s.Cooldown.Clear(provID)
 	s.modelHealth.clear(provID)
+	s.clearProtocolHints(provID)
 	if s.Registry != nil {
 		if provID != "" {
 			if p, ok := s.Registry.Get(provID); ok && p.Keys != nil {
