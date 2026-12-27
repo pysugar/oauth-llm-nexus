@@ -1,54 +1,10 @@
-# Claude Code + OAuth-LLM-Nexus 配置指南
+# Claude Code 接入 Nexus
 
-Claude Code 可以使用 Nexus 的 Anthropic Messages 入口访问已注册的后端，包括使用官方 API Key 的 Gemini。
+在 [Claude Code 接入模板](client-integration.md#claude-code) 查看完整设置和验证命令。使用桌面版第三方网关时，参见 [Claude Desktop](client-integration.md#claude-desktop)。
 
-## 🚀 快速开始
+1. 在 `/ui#models` 添加上游 API Key，在「路由」按需创建稳定别名。
+2. 在 `/ui#connect` 为 Claude Code 签发命名密钥，选择获准的对话模型。保留 `/anthropic` 后缀，Claude Code 会追加 `/v1/messages`。
+3. 把生成的 `env` 字段合并到个人的 `~/.claude/settings.json`，保留其他设置。`ANTHROPIC_AUTH_TOKEN` 使用客户端密钥。检查启动进程有没有继承旧地址或其他密钥。
+4. 新开会话，运行模板的验证命令，按时间核对请求。工具调用、图像和多轮对话请按用途分别测试。
 
-### 1. 启动 Nexus 代理
-
-```bash
-# 使用 Homebrew
-brew services start oauth-llm-nexus
-
-# 或手动运行
-./nexus
-```
-
-打开 `/ui`（发布版默认端口 8086，源码开发版默认 8080）。在后端页面启用目标 Provider 并配置上游密钥，在路由页面将别名 `team-chat` 绑定到它的实际对话模型。在接入页面创建用于 Claude Code 的客户端密钥。
-
-### 2. 配置 Claude Code
-
-在 `~/.claude/settings.json` 中添加以下配置：
-
-```json
-{
-  "env": {
-    "ANTHROPIC_AUTH_TOKEN": "sk-your-api-key-here",
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8086/anthropic",
-    "ANTHROPIC_MODEL": "team-chat",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "team-chat",
-    "ANTHROPIC_DEFAULT_SONNET_MODEL": "team-chat",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL": "team-chat"
-  },
-  "model": "sonnet"
-}
-```
-
-### 3. 验证效果
-
-发起一次对话并在 Nexus 请求监控中检查实际后端。可先用同一把客户端密钥调用 `GET /anthropic/v1/models`，确认返回的模型中包含 `team-chat`。
-
-## 📋 配置说明
-
-| 环境变量 | 说明 |
-|:---------|:-----|
-| `ANTHROPIC_AUTH_TOKEN` | 从 Nexus Dashboard 获取的 API Key |
-| `ANTHROPIC_BASE_URL` | Nexus 代理地址（默认 8086 端口） |
-| `ANTHROPIC_MODEL` | 默认使用的模型 |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL` | Claude 请求 haiku 时路由到的模型 |
-| `ANTHROPIC_DEFAULT_SONNET_MODEL` | Claude 请求 sonnet 时路由到的模型 |
-| `ANTHROPIC_DEFAULT_OPUS_MODEL` | Claude 请求 opus 时路由到的模型 |
-
-## 🗺️ 模型路由
-
-可以在路由页面将不同别名分别绑定到快速、推理或本地对话模型。`pinned` 固定首选后端，`failover` 按优先级使用已配置的可用后端。若模型未出现在列表中，请核对后端是否启用、上游 API Key 是否就绪，以及客户端密钥的模型与后端权限。
+首次接入可以把 Haiku、Sonnet、Opus 和子代理指向同一个公开别名。后续拆分时检查每个别名的授权和已保存路由。`GET /anthropic/v1/models` 可查看这把密钥能发现的模型。

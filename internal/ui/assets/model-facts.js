@@ -57,6 +57,20 @@ window.createModelFacts = function ({el, apiJSON, state}) {
 
   const capabilityText = id => CAPABILITY[id] ? tr(...CAPABILITY[id]) : id;
   const said = text => state.lang === "zh" && SAID[text] || text;
+  const protocolReason = reason => ({
+    tools_require_responses: tr("带推理的工具调用改走 Responses", "Tools with reasoning require Responses"),
+    chat_fallback: tr("该模型此前拒绝此入口，已通过 Chat 调用", "Previously refused this endpoint and succeeded on Chat"),
+    expand_history: tr("网关补全历史消息", "Gateway expands previous messages"),
+    web_search: tr("联网搜索适配", "Web search adapter"),
+    web_search_not_supported: tr("不支持联网搜索", "Web search unsupported"),
+    no_supported_protocol: tr("没有可用的上游协议", "No supported upstream protocol")
+  })[reason] || reason;
+
+  function catalogNotice({ upstream_protocol, advertised_protocols }) {
+    if (!upstream_protocol || !advertised_protocols?.length || advertised_protocols.includes(upstream_protocol)) return "";
+    const names = advertised_protocols.map(id => PROTO[id] || id).join(" / ");
+    return tr("上游目录列出 " + names + "，未列出预演入口，请实测。", "The catalog lists " + names + " and omits the planned endpoint. Test this path.");
+  }
 
   // checkTag sums up the checkups of some backend models, [[provider, model], ...]; null when there are none.
   function checkTag(targets) {
@@ -69,7 +83,7 @@ window.createModelFacts = function ({el, apiJSON, state}) {
   }
 
   return {
-    load, note, said, checkTag, capabilityText,
+    load, note, said, checkTag, capabilityText, protocolReason, catalogNotice,
     proto:id => PROTO[id] || id,
     kind:id => state.lang === "zh" ? KIND[id] || KIND.unknown : id || "unknown",
     week:(provider, model) => usage.get(key(provider, model)),

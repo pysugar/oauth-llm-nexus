@@ -23,6 +23,8 @@ window.createCommandPalette = function ({el, apiJSON, state, setView, openTester
     }
     for (const p of state.providers) out.push([p.display_name || p.id, tr("后端", "Backend"), () => openProvider(p.id), p.id]);
     for (const k of state.keys.list) if (k.name) out.push([k.name, tr("客户端密钥", "Client key"), () => setView("connect/" + encodeURIComponent(k.name))]);
+    for (const h of window.NexusConnectGuide.HARNESSES) out.push([h.name, tr("客户端接入", "Client setup"),
+      () => setView("connect?client=" + h.id), [h.id, ...(h.aliases || [])].join(" ")]);
     return out.concat(actions());
   }
 
@@ -69,7 +71,7 @@ window.createCommandPalette = function ({el, apiJSON, state, setView, openTester
 
   function open() {
     input.value = "";
-    input.placeholder = tr("模型、路由、后端、密钥或请求 ID", "Model, route, backend, key or request ID");
+    input.placeholder = tr("客户端、模型、路由、后端、密钥或请求 ID", "Client, model, route, backend, key or request ID");
     dialog.setAttribute("aria-label", tr("搜索", "Search"));
     input.setAttribute("aria-label", tr("搜索", "Search"));
     at = 0;

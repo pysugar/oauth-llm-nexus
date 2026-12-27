@@ -26,11 +26,7 @@
 -   **安全性**：API Key 认证保护客户端访问。
 -   **Homebrew 支持**：通过 `brew tap` 轻松安装，支持服务管理。
 
-📚 **快速入门**：[Claude Code 配置指南](docs/CLAUDE_CODE_SETUP.md) | [English](README.md) | [中文](README_CN.md)
-
-📌 **OpenClaw 集成 SOP**：[docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
-
-🔌 **客户端接入指南（Claude Code、Codex、Gemini CLI、OpenCode、Cline、Continue、Aider、聊天客户端、SDK）**：[docs/client-integration.md](docs/client-integration.md)；`/ui` 的「客户端接入」页有同一份指南，并自动填入本实例地址与密钥。
+[客户端接入指南](docs/client-integration.md) · [Claude Code](docs/client-integration.md#claude-code) · [Codex](docs/client-integration.md#codex) · [Antigravity CLI](docs/client-integration.md#agy) · [OpenCode](docs/client-integration.md#opencode) · [OpenClaw](docs/client-integration.md#openclaw) · [English](README.md)
 
 ## 🖼️ 界面预览
 
@@ -171,7 +167,7 @@ NEXUS_VERBOSE=1 ./nexus
 
 ## 📖 使用方法
 
-打开 `/ui`，在「模型与后端」中为后端添加密钥，再从 `GET /v1/models` 选一个对话模型。使用 Gemini 时，可为 `gemini` 后端添加官方 Developer API 密钥，或在启动前设置 `NEXUS_GEMINI_API_KEY`。在「接入」中创建客户端密钥，供 SDK 使用。
+打开 `/ui`，在「模型与后端」为目标后端配置上游 API Key。需要稳定名称时，在「路由」定义对话别名。
 
 「模型与后端」（`/ui#models`）一个模型一行，最近 7 天用得多的排在前面。带日期的快照和不能对话的模型默认隐藏，勾选后显示。点左侧的后端可管理密钥和设置。行菜单可以做体检、看请求、取别名、从聊天目录隐藏和改标签。标签按后端和原始模型 ID 保存在 SQLite，除 `chat-hidden` 外不影响路由。
 
@@ -187,51 +183,25 @@ NEXUS_VERBOSE=1 ./nexus
 
 ### 配置客户端
 
-**OpenAI SDK / 兼容应用（Cursor、Continue 等）**：
-```
-Base URL: http://localhost:8086/v1
-API Key: sk-xxxxxxxx...
-Model: gpt-4o, gpt-4, 或 gemini-2.5-pro
-```
+1. 打开 `/ui#connect` 的「客户端目录」，按工具名、别名或协议筛选，先预览模板。选择已有密钥或点「新建接入」签发独立密钥，限制可用的模型与后端。
+2. 在「密钥与配置」核对客户端版本和协议。页面会按实际授权列出对话模型，并预演客户端协议、上游协议和候选后端。预演不发推理请求。
+3. 按[接入指南](docs/client-integration.md)合并对应配置。复制默认保留 `YOUR_NEXUS_KEY`，刚签发时可勾选带密钥复制。发送短消息后在「接入验证」核对模型、协议和状态。
 
-**Anthropic / Claude Code**：
-```bash
-export ANTHROPIC_BASE_URL=http://localhost:8086/anthropic
-export ANTHROPIC_API_KEY=sk-xxxxxxxx...
-# Model: claude-sonnet-4-5, claude-3-5-sonnet, 等
-```
-
-**Google GenAI SDK (v0.2+)**:
-```python
-from google import genai
-
-client = genai.Client(
-    api_key="sk-xxx",
-    http_options={"base_url": "http://localhost:8086"}
-)
-
-response = client.models.generate_content(
-    model="gemini-3-flash", 
-    contents="你好，世界"
-)
-print(response.text)
-```
-
-**OpenClaw（通过 Nexus 使用 google provider）**：
-```bash
-# OpenClaw 运行环境：
-# GEMINI_API_KEY 需要填写 Nexus API key（sk-...），不是真实上游 Gemini/Vertex key
-export GEMINI_API_KEY="sk-your-nexus-key"
-
-# OpenClaw 配置中：
-# models.providers.google.baseUrl = "http://127.0.0.1:8080"
-```
-
-完整步骤见：[docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
+| 客户端 | 网关地址 |
+| --- | --- |
+| [Claude Code](docs/client-integration.md#claude-code) | 根地址 + `/anthropic` |
+| [Codex CLI](docs/client-integration.md#codex) / [Codex App](docs/client-integration.md#codex-app) | 根地址 + `/v1`，使用 Responses |
+| [Antigravity CLI](docs/client-integration.md#agy) | 根地址，按网关模式选 Gemini 或 Chat。旧 [Gemini CLI](docs/client-integration.md#gemini-cli) 单独保留 |
+| [OpenCode](docs/client-integration.md#opencode)、[Pi](docs/client-integration.md#pi-coding-agent)、[Hermes](docs/client-integration.md#hermes-agent)、[OpenClaw](docs/client-integration.md#openclaw) | 按客户端的协议模板填写，避免重复版本路径 |
+| [DeepSeek Harness](docs/client-integration.md#deepseek-harness)、[Oh My Pi](docs/client-integration.md#oh-my-pi)、[MiniMax Code](docs/client-integration.md#minimax-code) | 根据协议合并各自的 YAML 配置，注意环境变量和配置目录 |
+| [CodeBuddy](docs/client-integration.md#codebuddy)、[WorkBuddy](docs/client-integration.md#workbuddy)、[TRAE](docs/client-integration.md#trae) | 填写完整请求 URL。TRAE 需打开「完整 URL」开关 |
+| [其他支持自定义地址的客户端](docs/client-integration.md#custom) | 先核对协议，再按表单要求选用基址或完整请求 URL |
 
 ## 模型路由
 
 在 `/ui#routing` 按名字查看别名、已调整的名字、多后端和问题名。输入至少两个字符可搜索全部目录，最多返回 50 个名字。拖动、固定、排除和推理强度修改先进入草稿，一次保存。预演使用已保存的配置，可选择客户端密钥检查权限和实际顺序。每个目标显示最近 7 天的请求、失败和体检结果。
+
+预演显示首试协议。若后端通过 `endpoint_not_supported` 明确要求使用 Chat，符合条件的 Messages 或无状态 Responses 请求可在输出前向同一后端换协议重试一次。网关按后端、模型和被拒协议记住成功的切换，最长 24 小时。刷新后端或清理冷却可提前清除记忆。模型目录里的协议声明只用于提示。
 
 路由把客户端别名绑定到上游模型。可在 `/ui` 创建绑定，或用 `config/model_routes.yaml` 初始化新库。将示例中的目标替换为当前后端实际提供的模型 ID。
 
@@ -318,7 +288,8 @@ brew services restart oauth-llm-nexus
 | `POST /api/gateway/providers/{id}/refresh` | 内部 | 刷新指定后端的线上模型目录 |
 | `GET /api/gateway/routing/names` | 内部 | 按 `view` 和 `q` 查询别名、已配置的自动发现名、多目标名或问题名。`view=all` 返回全部名字；`q` 匹配名字或后端。 |
 | `GET/PUT/DELETE /api/gateway/routing/names/{name}` | 内部 | 读取、替换或删除名字文档。写入时用 GET 返回的 ETag 作为 If-Match，新建时取 404 响应的 ETag。 |
-| `POST /api/gateway/routing/preview` | 内部 | 按可选客户端权限预演候选顺序与决策轨迹，不消耗探测配额。 |
+| `GET /api/gateway/keys/{id}/models` | 管理 | 当前命名密钥的对话模型建议，含别名标记、目录是否完整、密钥是否停用。 |
+| `POST /api/gateway/routing/preview` | 管理 | 按可选 `key_id` 和协议预演候选顺序与决策轨迹。对话候选含 `upstream_protocol`、`route` 及可选的 `protocol_reason` 和 `advertised_protocols`，不消耗探测配额。 |
 | `GET /api/gateway/routing/catalog` | 内部 | 查看目录新鲜度、刷新失败和下次重试时间。 |
 | `POST /api/gateway/routing/cleanup` | 内部 | 清理已删除后端的成员与排除项，返回总行数和每个名字的删除行数。 |
 | `GET /api/gateway/routing/inputs` | 内部 | 导出路由输入（后端顺序、目录模型 ID 与类型、绑定、策略），不含 Key、URL 和请求头，用于路由等价测试 |

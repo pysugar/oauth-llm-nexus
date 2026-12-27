@@ -10,7 +10,7 @@
       nav_requests: "请求与用量",
       nav_tester: "试用",
       nav_connect: "接入",
-      guide_model: "示例模型",
+
       sync: "同步状态",
       menu: "语言、主题和同步",
       find: "搜索",
@@ -31,10 +31,13 @@
       strategy_fastest: "最快",
       cleared_cd: "已恢复，冷却中的后端和密钥重新参与路由",
       keys_title: "客户端密钥",
+      keys_load_failed: "无法读取客户端密钥。请检查管理连接后重试。",
+      caps_load_failed: "花费上限暂时无法读取",
+      btn_retry: "重试",
       btn_new_access: "+ 新建接入",
       new_access_rail: "新建接入…",
       new_access_title: "新建客户端接入",
-      new_access_sub: "每个客户端一把命名密钥：用量和日志按名称统计，停用时只吊销这一把。签发后明文只显示一次，下方给出已填入密钥的配置。",
+      new_access_sub: "为每个客户端单独签发密钥，便于查看用量、限制权限和独立停用。",
       new_access_tool: "客户端工具（可选，用于命名和给出对应配置）",
       key_name: "名称",
       key_name_hint: "字母、数字、. _ -，最多 64 个字符；建议用客户端名，如 claude-code、pkm-app。",
@@ -52,7 +55,7 @@
       key_probe_hint: "「请求与用量」默认不显示这把密钥的请求，之前的也一起隐藏；勾选「包含探活」可以看到。",
       key_full_chat_hint: "文本对话接口可使用全部已发布的聊天路由。其他接口继续按原有白名单授权。",
       btn_create_key: "签发密钥",
-      key_issued: "密钥「{name}」的明文只显示这一次，请立即保存。下方接入配置已填入该密钥，刷新页面后改为占位符。",
+      key_issued: "密钥「{name}」只显示这一次，请立即保存。下方配置默认使用占位符。",
       btn_dismiss: "我已保存",
       btn_copy: "复制",
       btn_remove: "移除",
@@ -127,18 +130,13 @@
       verify_target: "实际去向",
       verify_time: "时间",
       verify_no_backend: "没有发到后端",
-      verify_ok: "已接通。",
+      verify_ok: "这次请求已成功。",
       verify_failed: "请求到了 Nexus，但没有成功，原因见请求详情。",
       verify_open: "看这次请求",
       access_title: "接入配置",
-      access_sub: "选择客户端工具，配置里已填入本实例地址、这把密钥和示例模型。",
-      access_key_filled: "配置已填入刚签发的密钥：页面上打码显示，复制得到完整值。",
-      access_key_placeholder: "密钥只保存哈希，配置里用 <{name} 的密钥> 占位，请换成保存的明文；丢失了可以轮换。",
-      btn_show_key: "显示密钥",
-      btn_hide_key: "隐藏密钥",
-      access_generic: "按协议的通用片段（环境变量 / curl / Python）",
-      access_sop: "接入说明",
-      key_placeholder: "<{name} 的密钥>"
+      access_sub: "选择客户端和模型，预演转发路径后复制配置。",
+      verify_other: "最近请求的模型或协议与当前选择不同。",
+      verify_protocol: "请求协议"
     },
     en: {
       nav_overview: "Overview",
@@ -147,7 +145,7 @@
       nav_requests: "Requests & Usage",
       nav_tester: "Try",
       nav_connect: "Connect",
-      guide_model: "Example model",
+
       sync: "Sync",
       menu: "Language, theme and sync",
       find: "Search",
@@ -168,10 +166,13 @@
       strategy_fastest: "Fastest",
       cleared_cd: "Cooldowns ended; those backends and keys are back in routing",
       keys_title: "Client keys",
+      keys_load_failed: "Could not load client keys. Check the admin connection and retry.",
+      caps_load_failed: "Spend limits unavailable",
+      btn_retry: "Retry",
       btn_new_access: "+ New client",
       new_access_rail: "New client…",
       new_access_title: "Connect a new client",
-      new_access_sub: "One named key per client: usage and logs are counted by name, and retiring a client revokes only its key. The plaintext is shown once after issuing, with setup filled in below.",
+      new_access_sub: "Issue a named key for each client to track usage, restrict access and revoke it independently.",
       new_access_tool: "Client tool (optional; names the key and picks its setup)",
       key_name: "Name",
       key_name_hint: "Letters, digits, . _ -, up to 64 characters; name it after the client, such as claude-code or pkm-app.",
@@ -189,7 +190,7 @@
       key_probe_hint: "Requests & Usage leaves this key's requests out, earlier ones too, unless you include health checks.",
       key_full_chat_hint: "The text-chat API can use all published chat routes. Other APIs continue to use the key's allowlists.",
       btn_create_key: "Issue key",
-      key_issued: "The plaintext of key \"{name}\" is shown only once; store it now. The setup below has it filled in until the page reloads.",
+      key_issued: "The plaintext of key \"{name}\" is shown only once. Store it now. Examples use a placeholder by default.",
       btn_dismiss: "I've saved it",
       btn_copy: "Copy",
       btn_remove: "Remove",
@@ -264,18 +265,13 @@
       verify_target: "Went to",
       verify_time: "Time",
       verify_no_backend: "Reached no backend",
-      verify_ok: "Connected.",
+      verify_ok: "This request succeeded.",
       verify_failed: "The request reached Nexus but failed; its details say why.",
       verify_open: "Open this request",
       access_title: "Setup",
-      access_sub: "Pick the client tool; its config has this instance's address, this key and an example model filled in.",
-      access_key_filled: "Filled in with the key just issued: masked on screen, copied in full.",
-      access_key_placeholder: "Only a hash of the key is kept, so the config shows <{name} key>; replace it with the plaintext you stored, or rotate the key if it is lost.",
-      btn_show_key: "Show key",
-      btn_hide_key: "Hide key",
-      access_generic: "Generic snippets by protocol (env / curl / Python)",
-      access_sop: "Setup notes",
-      key_placeholder: "<{name} key>"
+      access_sub: "Choose a client and model, preview the route, then copy the settings.",
+      verify_other: "The latest request used a different model or protocol.",
+      verify_protocol: "Request protocol"
     }
   };
 
@@ -289,27 +285,22 @@
     selectedProviderId: "", // on the Models page; empty shows every backend
     modelsTab: "", // "rules" shows the chat catalog rules
     routing: { selected: "", creating: false },
-    connect: {
-      flavor: "openai-chat",
-      lang: "shell",
-      apiKey: "", // the legacy key
-      masked: false
-    },
     keys: {
+      browse: true,
+      catalog: { tool: "", protocol: "", search: "", filter: "" },
       list: [],
       loaded: false,
+      loadError: false,
       caps: [],
       selected: "",
       creating: false,
       create: null, // new-access form values
       draft: null, // permission edits of the selected key
-      secrets: {}, // key name -> plaintext issued by this page; kept in memory only
-      issued: "", // key name whose one-time plaintext banner is showing
-      harness: {}, // key name -> harness shown in its setup section
-      guideModel: "",
-      reveal: false,
+      issued: "", // one-time banner and optional copy, never persisted
+      secret: "",
+      guides: Object.create(null), // named key -> client, protocol, mode and selected public model
       open: {},
-      lastCall: {}, // key name -> the newest call its check has seen
+      lastCall: Object.create(null), // key name -> the newest call its check has seen
       busy: false
     }
   };
@@ -318,6 +309,9 @@
     el, apiJSON, chinese: () => state.lang === "zh", togglePill: renderTogglePill
   });
   const facts = window.createModelFacts({el, apiJSON, state});
+  const connectView = window.createConnectView({ el, apiJSON, state, facts, t, keyCap, copyText, setView, syncConnectHash,
+    onChange: row => document.getElementById("keyVerifyResult")?.replaceChildren(verifyResult(row, state.keys.lastCall[row.name]))
+  });
   const openTester = (to) => testerView.open(to);
   const openProvider = (id) => setView("models/" + encodeURIComponent(id));
   const requestsView = window.createRequestsView({
@@ -423,8 +417,9 @@
         ta.style.opacity = "0";
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
+        try {
+          if (!document.execCommand("copy")) throw new Error("Copy failed");
+        } finally { ta.remove(); }
       }
       showToast(okMsg || t("copied"));
     } catch (_) {
@@ -496,6 +491,7 @@
   }
 
   function toggleLang() {
+    $("#topMenu").open = false;
     state.lang = state.lang === "zh" ? "en" : "zh";
     writePref("nexus.ui.lang", state.lang);
     applyStaticTranslations();
@@ -504,6 +500,7 @@
   }
 
   function applyStaticTranslations() {
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
     const navMap = {
       overview: t("nav_overview"),
       requests: t("nav_requests"),
@@ -533,13 +530,19 @@
     if (state.view === "requests") return "#requests" + (requestsView.query() ? "?" + requestsView.query() : "");
     let sel = "";
     if (state.view === "routing" && !state.routing.creating) sel = state.routing.selected;
-    if (state.view === "connect" && !state.keys.creating) sel = state.keys.selected;
+    if (state.view === "connect") {
+      const { browse, catalog, creating, selected } = state.keys;
+      if (browse) return catalog.tool ? "#connect?" + new URLSearchParams({ client: catalog.tool, protocol: catalog.protocol }) : "#connect";
+      if (creating || !selected) return creating ? "#connect?new" : "#connect?keys";
+      sel = selected;
+    }
     if (state.view === "models") sel = state.modelsTab || state.selectedProviderId;
     return "#" + state.view + (sel ? "/" + encodeURIComponent(sel) : "");
   }
 
   function setView(viewName, syncHash = true) {
     const entered = syncHash || state.view !== "requests";
+    const fromConnect = state.view === "connect";
     const mark = viewName.indexOf("?");
     const query = mark > 0 ? viewName.slice(mark + 1) : "";
     if (mark > 0) viewName = viewName.slice(0, mark);
@@ -559,12 +562,21 @@
         state.modelsTab = arg === "rules" ? arg : "";
         state.selectedProviderId = arg === "rules" ? "" : arg;
       }
-      if (viewName === "connect" && arg && arg !== state.keys.selected) {
+      if (viewName === "connect" && arg) {
+        if (arg !== state.keys.selected) state.keys.draft = null;
         state.keys.selected = arg;
         state.keys.creating = false;
-        state.keys.draft = null;
-        state.keys.guideModel = "";
       }
+    }
+    if (viewName === "connect") {
+      const params = new URLSearchParams(query);
+      const keys = state.keys;
+      keys.browse = slash < 0 && !params.has("keys") && !params.has("new");
+      if (keys.browse) {
+        const h = window.NexusConnectGuide.HARNESSES.find(h => h.id === params.get("client"));
+        keys.catalog.tool = h?.id || "";
+        keys.catalog.protocol = h?.protocols.includes(params.get("protocol")) ? params.get("protocol") : h?.protocols[0] || "";
+      } else if (params.has("new")) keys.creating = true;
     }
     const allowed = ["overview", "requests", "models", "routing", "tester", "connect"];
     if (!allowed.includes(viewName)) viewName = "overview";
@@ -584,7 +596,9 @@
     if (viewName === "models") { modelsView.draw(); modelsView.load(); if (state.modelsTab) chatCatalog.load(); }
     if (viewName === "tester") testerView.enter();
     if (viewName === "connect") {
-      loadConnectData();
+      renderConnectView();
+      if (!fromConnect || !state.keys.loaded) loadConnectData();
+      if (syncHash || state.keys.catalog.tool) window.scrollTo(0, 0);
     }
     if (viewName === "requests") entered ? requestsView.reload() : requestsView.render();
   }
@@ -601,16 +615,11 @@
     const syncBtn = $("#syncAllBtn");
     if (syncBtn) syncBtn.disabled = true;
     try {
-      const [provRes, namesRes, matrixRes, keyRes] = await Promise.all([
+      const [provRes, namesRes, matrixRes] = await Promise.all([
         apiJSON("/api/gateway/providers"),
         apiJSON("/api/gateway/routing/names"),
-        apiJSON("/api/gateway/models/matrix"),
-        state.connect.apiKey ? Promise.resolve({ ok: false }) : apiJSON("/api/config/apikey")
+        apiJSON("/api/gateway/models/matrix")
       ]);
-      if (keyRes && keyRes.ok) {
-        state.connect.apiKey = keyRes.data.api_key || "";
-        state.connect.masked = !!keyRes.data.masked;
-      }
       if (provRes.ok) {
         state.providers = sortProvidersForDisplay(provRes.data.providers || []);
         if (provRes.data.providers?.length && !state.providers.some((p) => p.id === state.selectedProviderId)) state.selectedProviderId = "";
@@ -683,6 +692,7 @@
 
   function refreshPage() {
     facts.load(true).then(renderAll);
+    if (state.view === "connect") loadConnectData();
     if (state.view === "models" && state.modelsTab) chatCatalog.load();
     if (state.view === "requests") requestsView.reload();
     syncAll();
@@ -713,27 +723,32 @@
   }
 
   // Client keys and connect. The rail lists keys; the pane shows the selected key's usage,
-  // permissions, spend limits and setup snippets filled in with that key.
+  // permissions, spend limits and per-client setup examples.
   const KEY_STALE_DAYS = 30;
   const KEY_QUIET_DAYS = 7; // the window of the usage numbers a key comes with
 
+  let connectLoad = 0;
   async function loadConnectData() {
-    await Promise.all([loadClientKeys(), loadKeyCaps()]);
+    const current = ++connectLoad;
+    const readList = async name => {
+      try {
+        const r = await apiJSON("/api/gateway/" + name);
+        if (r.ok && Array.isArray(r.data?.[name])) return r.data[name];
+      } catch (_) { /* Show the same retry action for network and HTTP errors. */ }
+      return null;
+    };
+    const [keys, caps] = await Promise.all([readList("keys"), readList("caps")]);
+    if (current !== connectLoad) return;
+    state.keys.loadError = !keys;
+    state.keys.loaded = !!keys;
+    state.keys.list = keys || [];
+    state.keys.caps = caps;
+    if (state.view === "connect") renderConnectView();
   }
 
-  async function loadClientKeys() {
-    const r = await apiJSON("/api/gateway/keys");
-    if (r.ok) {
-      state.keys.list = r.data.keys || [];
-      state.keys.loaded = true;
-    }
-    renderConnectView();
-  }
-
-  async function loadKeyCaps() {
-    const r = await apiJSON("/api/gateway/caps");
-    if (r.ok) state.keys.caps = r.data.caps || [];
-    if (state.keys.loaded) renderConnectView();
+  function retryNotice(message) {
+    return el("div", { class: "notice-banner warn", role: "alert" }, t(message), " ",
+      el("button", { type: "button", class: "btn sm", text: t("btn_retry"), onClick: loadConnectData }));
   }
 
   function relTime(iso) {
@@ -806,14 +821,6 @@
     return a.every((x) => sb.has(x));
   }
 
-  function maskSecret(secret) {
-    return secret.length > 12 ? secret.slice(0, 8) + "…" + secret.slice(-4) : secret;
-  }
-
-  function harnessList() {
-    return (window.NexusConnectGuide && window.NexusConnectGuide.HARNESSES) || [];
-  }
-
   function selectedKey() {
     if (state.keys.creating) return null;
     return state.keys.list.find((k) => k.name === state.keys.selected) || null;
@@ -824,20 +831,19 @@
   }
 
   function selectKey(name) {
+    state.keys.browse = false;
     state.keys.selected = name;
     state.keys.creating = false;
     state.keys.draft = null;
-    state.keys.guideModel = "";
-    state.keys.reveal = false;
     syncConnectHash();
     renderConnectView();
   }
 
-  function startNewKey() {
+  function startNewKey(tool = "", protocol = "") {
     state.keys.creating = true;
-    state.keys.create = null;
-    syncConnectHash();
-    renderConnectView();
+    state.keys.create ||= newKeyDraft();
+    if (tool) draftTool(state.keys.create, tool, protocol);
+    setView("connect?new");
   }
 
   async function clientKeyCall(method, path, body) {
@@ -872,18 +878,16 @@
         probe: c.probe
       });
       if (!r.ok) return;
-      state.keys.secrets[name] = r.data.api_key;
+      state.keys.secret = r.data.api_key;
       state.keys.issued = name;
-      if (c.tool) state.keys.harness[name] = c.tool;
+      if (c.tool) state.keys.guides[name] = { id: c.tool, protocol: c.protocol };
       state.keys.create = null;
       showToast(t("key_created_toast", { name }));
       state.keys.selected = name;
       state.keys.creating = false;
       state.keys.draft = null;
-      state.keys.guideModel = "";
-      state.keys.reveal = false;
       syncConnectHash();
-      await loadClientKeys();
+      await loadConnectData();
     } finally {
       state.keys.busy = false;
     }
@@ -893,7 +897,7 @@
     const r = await clientKeyCall("PATCH", "/api/gateway/keys/" + row.id, patch);
     if (!r.ok) return false;
     showToast(t("key_updated_toast", { name: row.name }));
-    await loadClientKeys();
+    await loadConnectData();
     return true;
   }
 
@@ -915,26 +919,16 @@
     const path = row.legacy ? "/api/config/apikey/regenerate" : "/api/gateway/keys/" + row.id + "/rotate";
     const r = await clientKeyCall("POST", path);
     if (!r.ok) return;
-    if (row.legacy) {
-      state.connect.apiKey = r.data.api_key || "";
-      state.connect.masked = !!r.data.masked;
-    }
-    if (r.data.api_key && !r.data.masked) {
-      state.keys.secrets[row.name] = r.data.api_key;
-      state.keys.issued = row.name;
-    } else {
-      delete state.keys.secrets[row.name];
-      state.keys.issued = "";
-    }
-    state.keys.reveal = false;
+    state.keys.secret = r.data.masked ? "" : r.data.api_key || "";
+    state.keys.issued = state.keys.secret ? row.name : "";
     showToast(t("key_rotated_toast", { name: row.name }));
-    await loadClientKeys();
+    await loadConnectData();
   }
 
   function forgetKey(name) {
-    delete state.keys.secrets[name];
-    delete state.keys.harness[name];
-    if (state.keys.issued === name) state.keys.issued = "";
+    delete state.keys.guides[name];
+    delete state.keys.lastCall[name];
+    if (state.keys.issued === name) state.keys.issued = state.keys.secret = "";
     if (state.keys.selected === name) {
       state.keys.selected = "";
       state.keys.draft = null;
@@ -947,10 +941,6 @@
     const path = row.legacy ? "/api/config/apikey" : "/api/gateway/keys/" + row.id;
     const r = await clientKeyCall("DELETE", path);
     if (!r.ok) return;
-    if (row.legacy) {
-      state.connect.apiKey = "";
-      state.connect.masked = false;
-    }
     forgetKey(row.name);
     showToast(t("key_deleted_toast", { name: row.name }));
     syncConnectHash();
@@ -973,7 +963,7 @@
   }
 
   function keyCap(name, period) {
-    return state.keys.caps.find((c) => c.subject === "caller:" + name && c.period === period) || null;
+    return state.keys.caps?.find((c) => c.subject === "caller:" + name && c.period === period) || null;
   }
 
   async function saveKeyCaps(row) {
@@ -1006,7 +996,7 @@
       if (!r.ok) return;
     }
     showToast(t("cap_saved", { name: row.name }));
-    await loadKeyCaps();
+    await loadConnectData();
   }
 
   function renderProviderPills(selected, onToggle) {
@@ -1082,6 +1072,15 @@
       nodes.push(el("div", { class: "rail-group", text: t("key_admin_group") }), keyRailItem(legacy));
     }
     list.replaceChildren(...nodes);
+    const choices = legacy ? [...named, legacy] : named;
+    const compact = $("#keysRailCompact");
+    compact.replaceChildren();
+    if (choices.length) compact.append(el("select", { "aria-label": t("keys_title"), onChange: e => selectKey(e.target.value) },
+      state.keys.creating && el("option", { text: t("new_access_rail"), selected: true, disabled: true }),
+      choices.map(k => el("option", {
+        text: k.name + (k.legacy ? " · " + t("key_admin_tag") : k.disabled ? " · " + t("key_disabled") : ""),
+        value: k.name, selected: !state.keys.creating && k.name === state.keys.selected
+      }))));
 
     const stale = named.filter(keyIsStale);
     foot.hidden = stale.length === 0;
@@ -1126,6 +1125,7 @@
               "aria-label": t("btn_remove") + " " + m,
               text: "×",
               onClick: () => {
+                if (m === "pkm-*") d.pkmPreset = false;
                 d.models = d.models.filter((x) => x !== m);
                 rerender();
               }
@@ -1190,22 +1190,30 @@
   }
 
   function suggestKeyName(toolId) {
-    const base = { "chat-apps": "chat-app", sdk: "my-app" }[toolId] || toolId || "";
+    const base = toolId === "sdk" ? "my-app" : toolId;
     if (!base) return "";
     let name = base;
     for (let i = 2; state.keys.list.some((k) => k.name === name); i++) name = base + "-" + i;
     return name;
   }
 
+  function newKeyDraft() {
+    return { tool: "", name: "", nameTouched: false, providers: [], models: [], modelInput: "", fullChatCatalog: false, probe: false };
+  }
+
+  function draftTool(c, id, protocol = "") {
+    c.tool = id;
+    c.protocol = protocol;
+    if (!c.nameTouched) c.name = suggestKeyName(c.tool);
+    if (c.pkmPreset) c.models = c.models.filter(m => m !== "pkm-*");
+    c.pkmPreset = id === "pkm-app" && !c.models.length && !c.modelInput.trim();
+    if (c.pkmPreset) c.models = ["pkm-*"];
+  }
+
   function renderNewKeyCard() {
-    if (!state.keys.create) {
-      state.keys.create = { tool: "", name: "", nameTouched: false, providers: [], models: [], modelInput: "", fullChatCatalog: false, probe: false };
-    }
-    const c = state.keys.create;
-    const pickTool = (id) => {
-      c.tool = c.tool === id ? "" : id;
-      if (!c.nameTouched) c.name = suggestKeyName(c.tool);
-      if (c.tool === "pkm-app" && !c.models.length) c.models = ["pkm-*"];
+    const c = state.keys.create ||= newKeyDraft();
+    const pickTool = id => {
+      draftTool(c, id);
       renderConnectView();
     };
     const hasNamed = state.keys.list.some((k) => !k.legacy);
@@ -1213,9 +1221,10 @@
       el("h2", { text: t("new_access_title") }),
       el("p", { class: "sub", text: t("new_access_sub") }),
       el("div", { class: "field" },
-        el("label", { text: t("new_access_tool") }),
-        el("div", { class: "pill-row" }, harnessList().map((h) => renderTogglePill(h.name, c.tool === h.id, () => pickTool(h.id))))
+        el("label", { for: "newKeyTool", text: t("new_access_tool") }),
+        connectView.picker("newKeyTool", c.tool, pickTool, true)
       ),
+      c.tool ? connectView.sample(c) : null,
       el("div", { class: "field" },
         el("label", { for: "newKeyName", text: t("key_name") }),
         el("input", {
@@ -1266,7 +1275,7 @@
           class: "btn sm subtle",
           text: t("btn_dismiss"),
           onClick: () => {
-            state.keys.issued = "";
+            state.keys.issued = state.keys.secret = "";
             renderConnectView();
           }
         })
@@ -1334,7 +1343,7 @@
     const caps = ["day", "month"].map((p) => [p, keyCap(row.name, p)]).filter(([, c]) => c && c.usd)
       .map(([p, c]) => t("cap_" + p) + " " + formatUSD(c.usd));
     const summary = [some(row.allowed_providers, "rules_all_providers", "rules_n_providers"), some(row.allowed_models, "rules_all_models", "rules_n_models"),
-      caps.length ? caps.join(" / ") : t("rules_no_cap")].join(" · ");
+      !state.keys.caps ? t("caps_load_failed") : caps.length ? caps.join(" / ") : t("rules_no_cap")].join(" · ");
     return foldCard("rules", t("rules_title"), summary,
       el("h3", { class: "perm-title", text: t("key_perm_title") }),
       el("p", { class: "sub", text: t("key_perm_sub") }),
@@ -1353,7 +1362,7 @@
       ),
       el("h3", { class: "perm-title", text: t("key_limits_title") }),
       el("p", { class: "sub", text: t("key_limits_sub") }),
-      el("div", { class: "cap-rows" }, ["day", "month"].map((period) => {
+      !state.keys.caps ? retryNotice("caps_load_failed") : el("div", { class: "cap-rows" }, ["day", "month"].map((period) => {
         const cap = keyCap(row.name, period);
         return el("div", { class: "cap-row" },
           el("label", { for: "keyCap-" + period, text: t("cap_" + period) }),
@@ -1371,7 +1380,7 @@
           }) : null
         );
       })),
-      el("div", { class: "form-actions" },
+      state.keys.caps && el("div", { class: "form-actions" },
         el("button", { type: "button", class: "btn sm", text: t("btn_save_limits"), onClick: () => saveKeyCaps(row) }))
     );
   }
@@ -1397,17 +1406,22 @@
       return el("div", { class: "verify-wait" }, el("i", { class: "dot warn" }),
         el("div", null, el("b", { text: row.disabled ? t("key_disabled") : t("verify_waiting") }), el("p", { class: "sub", text: t("verify_hint") })));
     }
-    const failed = call.status >= 400 || !!call.error;
+    const failed = call.status < 200 || call.status >= 300 || !!call.error;
+    const choice = state.keys.guides[row.name];
+    const different = choice?.model && (call.client_model !== choice.model || call.proto !== choice.protocol);
+    const translated = call.route?.startsWith("translated:") && call.route.slice(11);
+    const protocol = (facts.proto(call.proto) || "—") + (translated ? " → " + facts.proto(translated) : "");
     const target = call.provider ? call.provider + (call.upstream_model ? " → " + call.upstream_model : "") : t("verify_no_backend");
     return el("div", { class: "verify-call" },
       el("div", { class: "kv-grid" },
         el("div", { class: "kv-box" }, el("div", { class: "kv-label", text: t("verify_status") }), el("div", { class: "kv-val" }, requestsView.parts.statusTag(call))),
         kvBox(t("verify_model"), call.client_model || "—"),
+        kvBox(t("verify_protocol"), protocol),
         kvBox(t("verify_target"), target),
         kvBox(t("verify_time"), relTime(new Date(call.ts).toISOString()), new Date(call.ts).toLocaleString())),
       call.error ? el("p", { class: "verify-error", text: call.error }) : null,
       el("div", { class: "form-actions" },
-        el("span", { class: "sub", text: failed ? t("verify_failed") : t("verify_ok") }),
+        el("span", { class: different ? "warn-text" : "sub", text: different ? t("verify_other") : failed ? t("verify_failed") : t("verify_ok") }),
         el("button", {
           type: "button",
           class: "btn sm",
@@ -1435,177 +1449,19 @@
         const box = $("#keyVerifyResult");
         if (box && (!shown || shown.id !== call.id || !box.querySelector(".verify-call"))) box.replaceChildren(verifyResult(row, call));
         $("#keyFoldNote-verify").textContent = t("verify_seen", { ago: relTime(new Date(call.ts).toISOString()) });
-        if (!shown && !keyLastUsed(row)) loadClientKeys(); // the first call: the list and totals change too
+        if (!shown && !keyLastUsed(row)) loadConnectData(); // the first call: the list and totals change too
       }
     }
     clearTimeout(verifyTimer);
     verifyTimer = setTimeout(watchFirstCall, VERIFY_EVERY_MS);
   }
 
-  function connectFlavorSpec(key, model) {
-    const origin = window.location.origin;
-    switch (state.connect.flavor) {
-      case "openai-responses":
-        return {
-          baseUrl: origin + "/v1",
-          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1/responses" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","input":"Say OK."}\'',
-          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.responses.create(model="' + model + '", input="Say OK.")\nprint(resp.output_text)'
-        };
-      case "anthropic":
-        return {
-          baseUrl: origin + "/anthropic",
-          envVars: 'export ANTHROPIC_BASE_URL="' + origin + '/anthropic"\nexport ANTHROPIC_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/anthropic/v1/messages" \\\n  -H "x-api-key: ' + key + '" \\\n  -H "anthropic-version: 2023-06-01" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","max_tokens":128,"messages":[{"role":"user","content":"Say OK."}]}\'',
-          python: 'import anthropic\n\nclient = anthropic.Anthropic(base_url="' + origin + '/anthropic", api_key="' + key + '")\nmsg = client.messages.create(\n    model="' + model + '",\n    max_tokens=128,\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(msg.content[0].text)'
-        };
-      case "gemini":
-        return {
-          baseUrl: origin + "/v1beta",
-          envVars: 'export GOOGLE_GEMINI_BASE_URL="' + origin + '"\nexport GEMINI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1beta/models/' + model + ':generateContent" \\\n  -H "x-goog-api-key: ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"contents":[{"role":"user","parts":[{"text":"Say OK."}]}]}\'',
-          python: 'from google import genai\nfrom google.genai import types\n\nclient = genai.Client(\n    api_key="' + key + '",\n    http_options=types.HttpOptions(base_url="' + origin + '"),\n)\nresp = client.models.generate_content(model="' + model + '", contents="Say OK.")\nprint(resp.text)'
-        };
-      default:
-        return {
-          baseUrl: origin + "/v1",
-          envVars: 'export OPENAI_BASE_URL="' + origin + '/v1"\nexport OPENAI_API_KEY="' + key + '"',
-          curl: 'curl -s "' + origin + '/v1/chat/completions" \\\n  -H "Authorization: Bearer ' + key + '" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"' + model + '","messages":[{"role":"user","content":"Say OK."}]}\'',
-          python: 'from openai import OpenAI\n\nclient = OpenAI(base_url="' + origin + '/v1", api_key="' + key + '")\nresp = client.chat.completions.create(\n    model="' + model + '",\n    messages=[{"role": "user", "content": "Say OK."}],\n)\nprint(resp.choices[0].message.content)'
-        };
-    }
-  }
-
-  // The key that goes into copied snippets (the plaintext when this page issued it, else a
-  // placeholder) and the form shown on screen (masked unless revealed).
-  function snippetKeys(row) {
-    const secret = state.keys.secrets[row.name] || "";
-    const key = secret || t("key_placeholder", { name: row.name });
-    return { secret, key, shown: secret && !state.keys.reveal ? maskSecret(secret) : key };
-  }
-
-  // The example model: what was typed, else the first routed alias this key may call.
-  function guideModel(row) {
-    return state.keys.guideModel || defaultGuideModel(row);
-  }
-
-  function defaultGuideModel(row) {
-    const ordered = routableModelIds();
-    const pats = (row && row.allowed_models) || [];
-    const allowed = pats.length ? ordered.filter((id) => pats.some((p) => patternMatches(p, id))) : ordered;
-    return ["pkm-chat"].find((id) => allowed.includes(id)) || allowed[0] ||
-      pats.find((p) => !p.endsWith("*")) || "pkm-chat";
-  }
-
-  function keyHarness(row) {
-    const list = harnessList();
-    const saved = state.keys.harness[row.name];
-    if (saved) return saved;
-    const byName = list.find((h) => row.name === h.id || row.name.startsWith(h.id + "-"));
-    return byName ? byName.id : (list[0] ? list[0].id : "");
-  }
-
-  const SNIPPET_LANGS = [["shell", "Shell env"], ["curl", "curl"], ["python", "Python SDK"]];
-  const SNIPPET_FLAVORS = [["openai-chat", "OpenAI Chat"], ["openai-responses", "Responses"], ["anthropic", "Anthropic"], ["gemini", "Gemini"]];
-
-  function genericSnippet(row, key) {
-    const spec = connectFlavorSpec(key, guideModel(row));
-    return spec[state.connect.lang === "shell" ? "envVars" : state.connect.lang] || spec.envVars;
-  }
-
-  function renderGenericSnippets(row) {
-    const seg = (items, current, onPick) => el("div", { class: "seg" }, items.map(([id, label]) => el("button", {
-      type: "button",
-      class: "seg-btn" + (id === current ? " on" : ""),
-      text: label,
-      onClick: () => onPick(id)
-    })));
-    return el("div", { class: "generic-snippets" },
-      el("div", { class: "snip-tabs-row" },
-        seg(SNIPPET_FLAVORS, state.connect.flavor, (id) => {
-          state.connect.flavor = id;
-          renderConnectView();
-        }),
-        seg(SNIPPET_LANGS, state.connect.lang, (id) => {
-          state.connect.lang = id;
-          renderConnectView();
-        }),
-        el("button", { type: "button", class: "btn sm", text: t("btn_copy"), onClick: () => copyText(genericSnippet(row, snippetKeys(row).key)) })
-      ),
-      el("pre", { class: "code-block", id: "genericSnippetCode", text: genericSnippet(row, snippetKeys(row).shown) })
-    );
-  }
-
-  function renderHarnessGuide(row) {
-    if (!window.NexusConnectGuide || !row) return;
-    const k = snippetKeys(row);
-    window.NexusConnectGuide.render({
-      origin: window.location.origin,
-      key: k.key,
-      displayKey: k.shown,
-      model: guideModel(row),
-      lang: state.lang,
-      el,
-      copy: copyText,
-      selected: keyHarness(row),
-      onSelect: (id) => {
-        state.keys.harness[row.name] = id;
-        renderHarnessGuide(row);
-      }
-    });
-    const code = $("#genericSnippetCode");
-    if (code) code.textContent = genericSnippet(row, k.shown);
-  }
-
-  function renderKeyAccess(row) {
-    const k = snippetKeys(row);
-    const detailsOpen = (id) => !!state.keys.open[id];
-    const details = (id, summary, body) => el("details", {
-      class: "access-more",
-      open: detailsOpen(id) ? "" : null,
-      onToggle: (ev) => { state.keys.open[id] = ev.target.open; }
-    }, el("summary", { text: summary }), body);
-    return foldCard("setup", t("access_title"), t("access_sub"),
-      el("div", { class: "guide-pick" },
-        el("div", { class: "field", id: "guideHarnessList" }),
-        el("div", { class: "field guide-model-field" },
-          el("label", { for: "guideModelInput", text: t("guide_model") }),
-          el("input", {
-            type: "text",
-            id: "guideModelInput",
-            list: "allModelOptions",
-            autocomplete: "off",
-            spellcheck: "false",
-            value: state.keys.guideModel,
-            placeholder: defaultGuideModel(row),
-            onInput: (ev) => {
-              state.keys.guideModel = ev.target.value.trim();
-              renderHarnessGuide(row);
-            }
-          }))
-      ),
-      el("div", { class: "notice-banner access-key-note" + (k.secret ? "" : " warn") },
-        el("span", { text: k.secret ? t("access_key_filled") : t("access_key_placeholder", { name: row.name }) }),
-        k.secret
-          ? el("button", {
-            type: "button",
-            class: "btn sm subtle",
-            text: state.keys.reveal ? t("btn_hide_key") : t("btn_show_key"),
-            onClick: () => {
-              state.keys.reveal = !state.keys.reveal;
-              renderConnectView();
-            }
-          })
-          : el("button", { type: "button", class: "btn sm subtle", text: t("btn_rotate_key"), onClick: () => rotateClientKey(row) })
-      ),
-      el("div", { class: "guide-detail", id: "guideHarnessDetail" }),
-      details("generic", t("access_generic"), renderGenericSnippets(row)),
-      details("sop", t("access_sop"), el("div", { id: "guideSop" }))
-    );
+  function renderKeyAccess() {
+    return foldCard("setup", t("access_title"), t("access_sub"), el("div", { id: "guideHarnessDetail" }));
   }
 
   function renderKeyDetail(row) {
-    const secret = state.keys.issued === row.name ? state.keys.secrets[row.name] : "";
+    const secret = state.keys.issued === row.name ? state.keys.secret : "";
     return [
       el("div", { class: "card detail-card" },
         el("div", { class: "panel-head" },
@@ -1630,7 +1486,7 @@
         row.disabled ? el("div", { class: "notice-banner err", text: t("key_disabled_banner") }) : null,
         renderKeyUsageGrid(row)
       ),
-      renderKeyAccess(row),
+      renderKeyAccess(),
       renderKeyRules(row),
       renderKeyVerify(row)
     ];
@@ -1638,7 +1494,7 @@
 
   function renderLegacyKeyDetail(row) {
     const calls = keyUsage(row).calls_7d;
-    const secret = state.keys.issued === row.name && state.keys.secrets[row.name];
+    const secret = state.keys.issued === row.name && state.keys.secret;
     return [el("div", { class: "card detail-card" },
       el("div", { class: "route-head-row" },
         el("h2", { class: "key-title", text: t("key_admin_title") }),
@@ -1660,6 +1516,14 @@
   function renderConnectView() {
     const pane = $("#keyDetailPane");
     if (!pane) return;
+    const { browse } = state.keys;
+    $("#connectKeys").hidden = browse;
+    $("#clientDirectory").hidden = !browse;
+    connectView.directory($("#connectModes"), $("#clientDirectory"), sortedNamedKeys(), startNewKey);
+    if (browse) {
+      pane.replaceChildren();
+      return;
+    }
     if (state.keys.loaded && !state.keys.creating && !selectedKey()) {
       // Open the most recently used key, or the new-access form when there is none yet.
       const first = sortedNamedKeys()[0];
@@ -1668,6 +1532,15 @@
       syncConnectHash();
     }
     renderKeysRail();
+    $("#newKeyBtn").disabled = !state.keys.loaded;
+    if (state.keys.loadError) {
+      $("#keysRailCount").textContent = "—";
+      const { issued, secret } = state.keys;
+      pane.replaceChildren(retryNotice("keys_load_failed"));
+      // Creation or rotation may have succeeded even when the next list read failed.
+      if (issued && secret) pane.prepend(renderIssuedBanner(issued, secret, issued === "legacy" ? t("key_legacy_issued") : undefined));
+      return;
+    }
     if (!state.keys.loaded) {
       pane.replaceChildren();
       return;
@@ -1682,7 +1555,7 @@
       return;
     }
     pane.replaceChildren(...renderKeyDetail(row));
-    renderHarnessGuide(row);
+    connectView.mount($("#guideHarnessDetail"), row);
     watchFirstCall();
   }
 
@@ -1708,7 +1581,7 @@
     $("#themeToggleBtn").addEventListener("click", cycleTheme);
 
     // Connect bindings
-    $("#newKeyBtn").addEventListener("click", startNewKey);
+    $("#newKeyBtn").addEventListener("click", () => startNewKey());
   }
 
   async function init() {

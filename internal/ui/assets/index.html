@@ -141,12 +141,15 @@
     </section>
 
     <section class="view" id="view-connect" data-view-panel="connect" hidden>
-      <div class="split-layout">
+      <div class="connect-modes" id="connectModes"></div>
+      <div id="clientDirectory"></div>
+      <div class="split-layout" id="connectKeys" hidden>
         <aside class="rail card key-rail">
           <div class="rail-head">
             <h2><span id="keysRailTitle"></span> <span class="muted-count" id="keysRailCount">0</span></h2>
             <button type="button" class="btn sm" id="newKeyBtn"></button>
           </div>
+          <div id="keysRailCompact"></div>
           <div class="rail-list" id="keysRailList"></div>
           <div class="rail-foot" id="keysRailFoot" hidden></div>
         </aside>
@@ -162,6 +165,7 @@
   <script src="/ui/backend-settings.js"></script>
   <script src="/ui/chat-catalog.js"></script>
   <script src="/ui/connect-guide.js"></script>
+  <script src="/ui/connect-view.js"></script>
   <script src="/ui/routing-view.js"></script>
   <script src="/ui/requests-view.js"></script>
   <script src="/ui/models-view.js"></script>

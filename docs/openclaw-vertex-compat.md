@@ -1,46 +1,9 @@
-# OpenClaw Vertex Compatibility Proxy
+# OpenClaw and the Vertex publisher endpoint
 
-This document describes the transparent Gemini-compatible proxy endpoints for OpenClaw.
+Use the [OpenClaw setup guide](openclaw-integration-sop.md) for ordinary chat. The Gemini frontend at `/v1beta/models/{model}:generateContent` or `:streamGenerateContent` follows Nexus model routing. To choose a specific registered backend, configure a public alias and restrict the named client key to the intended backend.
 
-## Overview
+## Direct publisher requests
 
-When `NEXUS_VERTEX_API_KEY` is set, nexus automatically enables Gemini-compatible endpoints:
+Nexus registers `POST /v1/publishers/google/models/{model}:{action}` only when the provider registry contains `vertex`. Configure its Gemini endpoint and upstream credentials on the server. The allowed actions are `generateContent`, `streamGenerateContent` and `countTokens`. This transparent path requires a client key with access to that provider and uses its configured endpoint.
 
-- `POST /v1beta/models/{model}:generateContent`
-- `POST /v1beta/models/{model}:streamGenerateContent`
-- `POST /v1beta/models/{model}:countTokens`
-
-These endpoints accept Gemini-style requests and proxy them to Vertex:
-
-- `/v1/publishers/google/models/{model}:generateContent`
-- `/v1/publishers/google/models/{model}:streamGenerateContent`
-- `/v1/publishers/google/models/{model}:countTokens`
-
-## Environment Variables
-
-- `NEXUS_VERTEX_API_KEY` (required to enable this feature)
-- `NEXUS_VERTEX_BASE_URL` (optional, default: `https://aiplatform.googleapis.com`)
-- `NEXUS_VERTEX_PROXY_TIMEOUT` (optional, Go duration format, default: `5m`)
-
-## Security Model
-
-- Client authentication still uses the nexus API key.
-- Incoming `Authorization`, `x-goog-api-key`, and query `key` are stripped before upstream forwarding.
-- Upstream requests always use server-side `NEXUS_VERTEX_API_KEY`.
-
-## Example
-
-```bash
-curl "http://127.0.0.1:8080/v1beta/models/gemini-3-flash-preview:streamGenerateContent" \
-  -X POST \
-  -H "Authorization: Bearer sk-your-nexus-key" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "contents": [
-      {
-        "role": "user",
-        "parts": [{"text": "Explain how AI works in a few words"}]
-      }
-    ]
-  }'
-```
+Check [route registration](../cmd/nexus/main.go) and [publisher forwarding](../internal/proxy/handlers/compat_proxy.go) for details. Setting a key alone does not register a provider.

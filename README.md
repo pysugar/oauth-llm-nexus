@@ -26,11 +26,7 @@
 -   **Secure**: API Key authentication for client access.
 -   **Homebrew Support**: Easy installation via `brew tap` with service management.
 
-📚 **Quick Start Guide**: [Claude Code Setup](docs/CLAUDE_CODE_SETUP.md) | [English README](README.md) | [中文文档](README_CN.md)
-  
-📌 **OpenClaw Integration SOP**: [docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
-
-🔌 **Client integration (Claude Code, Codex, Gemini CLI, OpenCode, Cline, Continue, Aider, chat apps, SDKs)**: [docs/client-integration.md](docs/client-integration.md) — the same guide, filled in with your instance's URL and key, is in `/ui` → Connect.
+[Client integration guide](docs/client-integration.md) · [Claude Code](docs/client-integration.md#claude-code) · [Codex](docs/client-integration.md#codex) · [Antigravity CLI](docs/client-integration.md#agy) · [OpenCode](docs/client-integration.md#opencode) · [OpenClaw](docs/client-integration.md#openclaw) · [中文](README_CN.md)
 
 ## 🖼️ Preview
 
@@ -171,7 +167,7 @@ Pass provider credentials to the service environment. Set `NEXUS_PROVIDERS_FILE`
 
 ## 📖 Usage
 
-Open `/ui`, add a key to a backend under **Models & backends**, and choose a text model exposed by `GET /v1/models`. For Gemini, add an official Developer API key to the `gemini` backend or set `NEXUS_GEMINI_API_KEY` before startup. In **Connect**, issue a client key and copy it into your SDK configuration.
+Open `/ui` and add an upstream API key under **Models & backends**. Use **Routing** to create a stable chat alias if needed.
 
 **Models & backends** (`/ui#models`) has one row per model, most used in the last 7 days first. Dated snapshots and models that cannot chat are hidden until you ask for them. Pick a backend on the left for its keys and settings. The row menu runs a checkup, opens its requests, adds an alias, hides the model from the chat catalog and edits its tags. Tags are stored per backend and model in SQLite and do not affect routing, except `chat-hidden`.
 
@@ -187,51 +183,25 @@ When two or more backends list the same chat or embedding model, Nexus treats it
 
 ### Configure Clients
 
-**OpenAI SDK / Compatible Apps (Cursor, Continue, etc.)**:
-```
-Base URL: http://localhost:8086/v1
-API Key: sk-xxxxxxxx...
-Model: gpt-4o, gpt-4, or gemini-2.5-pro
-```
+1. Open the **Client directory** at `/ui#connect`. Search by tool, alias or protocol and preview a template. Select an enabled key or issue a dedicated key with access to the intended models and backends. Keep upstream credentials on the gateway.
+2. In **Keys & setup**, check the client version and protocol and select a chat model. The preview shows the incoming and outgoing protocols and candidate backends under that key's grants without sending an inference request.
+3. Merge the selected [client template](docs/client-integration.md). Copies use `YOUR_NEXUS_KEY` by default. You can opt in to copying a newly issued key. Send a short message and check its model, protocol and status in **Check the connection**.
 
-**Anthropic / Claude Code**:
-```bash
-export ANTHROPIC_BASE_URL=http://localhost:8086/anthropic
-export ANTHROPIC_API_KEY=sk-xxxxxxxx...
-# Model: claude-sonnet-4-5, claude-3-5-sonnet, etc.
-```
-
-**Google GenAI SDK (v0.2+)**:
-```python
-from google import genai
-
-client = genai.Client(
-    api_key="sk-xxx",
-    http_options={"base_url": "http://localhost:8086"}
-)
-
-response = client.models.generate_content(
-    model="gemini-3-flash", 
-    contents="Hello world"
-)
-print(response.text)
-```
-
-**OpenClaw (google provider via Nexus proxy)**:
-```bash
-# In OpenClaw runtime env:
-# GEMINI_API_KEY must be Nexus API key (sk-...), not real upstream Gemini/Vertex key
-export GEMINI_API_KEY="sk-your-nexus-key"
-
-# In OpenClaw config:
-# models.providers.google.baseUrl = "http://127.0.0.1:8080"
-```
-
-See full SOP: [docs/openclaw-integration-sop.md](docs/openclaw-integration-sop.md)
+| Client | Gateway URL |
+| --- | --- |
+| [Claude Code](docs/client-integration.md#claude-code) | Root URL + `/anthropic` |
+| [Codex CLI](docs/client-integration.md#codex) / [Codex App](docs/client-integration.md#codex-app) | Root URL + `/v1` using Responses |
+| [Antigravity CLI](docs/client-integration.md#agy) | Root URL for both Gemini and Chat gateway modes. See [Gemini CLI](docs/client-integration.md#gemini-cli) for existing installations |
+| [OpenCode](docs/client-integration.md#opencode), [Pi](docs/client-integration.md#pi-coding-agent), [Hermes](docs/client-integration.md#hermes-agent), [OpenClaw](docs/client-integration.md#openclaw) | Follow the selected protocol template to avoid duplicate version paths |
+| [DeepSeek Harness](docs/client-integration.md#deepseek-harness), [Oh My Pi](docs/client-integration.md#oh-my-pi), [MiniMax Code](docs/client-integration.md#minimax-code) | Merge the client’s YAML for the selected protocol and check the active profile and key source |
+| [CodeBuddy](docs/client-integration.md#codebuddy), [WorkBuddy](docs/client-integration.md#workbuddy), [TRAE](docs/client-integration.md#trae) | Use the full request URL. Enable Full URL in TRAE |
+| [Other clients with custom endpoints](docs/client-integration.md#custom) | Choose the protocol, then use the base URL or full endpoint required by the client |
 
 ## Model routing
 
 Open `/ui#routing` to inspect aliases, adjusted names, multiple backends and problems. Search the full catalog with at least two characters for up to 50 names. Reorder, pin, exclude and edit reasoning effort in a draft, then save once. Preview the saved plan with an optional client key. Each target shows its 7-day requests, failures and checkup result.
+
+The preview shows the first attempt. When a backend explicitly requests Chat with `endpoint_not_supported`, eligible Messages or stateless Responses requests can retry once through Chat on that backend before output starts. Nexus remembers successful switches by backend, model and refused protocol for up to 24 hours. Refreshing the backend or clearing cooldowns resets the hints. Protocols advertised in model catalogs are advisory.
 
 A route binds a client-facing alias to an upstream model. Create it in `/ui`, or seed a fresh database with `config/model_routes.yaml`. Use a model ID available to your provider account.
 
@@ -318,7 +288,8 @@ If you're running in an air-gapped or firewall-restricted environment:
 | `POST /api/gateway/providers/{id}/refresh` | Internal | Refresh cached upstream model catalog for a backend |
 | `GET /api/gateway/routing/names` | Internal | List aliases, configured auto names, multi-target names or problems. `view=all` returns every name; `q` matches a name or its provider. |
 | `GET/PUT/DELETE /api/gateway/routing/names/{name}` | Internal | Read, replace or delete a routing document. Use the GET ETag (also returned on 404) as If-Match for writes. |
-| `POST /api/gateway/routing/preview` | Internal | Preview candidate order and decision trace with optional client key policy, without spending probes. |
+| `GET /api/gateway/keys/{id}/models` | Admin | Suggested chat model IDs for a named key, with alias markers, catalog completeness and disabled state. |
+| `POST /api/gateway/routing/preview` | Admin | Preview candidates and trace under an optional `key_id` and protocol. Chat targets include `upstream_protocol`, `route` and optional `protocol_reason` and `advertised_protocols`. No probes are spent. |
 | `GET /api/gateway/routing/catalog` | Internal | Inspect catalog freshness, refresh failures and retry times. |
 | `POST /api/gateway/routing/cleanup` | Internal | Remove members and exclusions for deleted backends. Returns total and per-name row counts. |
 | `GET /api/gateway/routing/inputs` | Internal | Export routing inputs (provider order, catalog model IDs and kinds, bindings, policies) without keys, URLs or headers, for routing equivalence tests |

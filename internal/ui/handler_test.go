@@ -42,6 +42,7 @@ func TestHandler_ServesIndexAndAssets(t *testing.T) {
 		{path: "/ui/models-view.js", want: "/api/gateway/model-catalog/tags"},
 		{path: "/ui/backend-settings.js", want: `"PATCH"`},
 		{path: "/ui/app.js", want: "/api/gateway/keys"},
+		{path: "/ui/connect-view.js", want: "/api/gateway/routing/preview"},
 		{path: "/ui/app.js", want: "/rotate"},
 		{path: "/ui/app.css", want: ".chip-input"},
 		{path: "/ui/favicon.svg", want: "<svg"},
@@ -77,12 +78,13 @@ func TestHandler_NavOrderAndConnectGuide(t *testing.T) {
 		}
 	}
 	if !strings.Contains(body, `id="requestsDetail"`) || !strings.Contains(body, `id="keyDetailPane"`) ||
-		!strings.Contains(body, "/ui/connect-guide.js") {
+		!strings.Contains(body, `id="clientDirectory"`) || !strings.Contains(body, `id="connectKeys"`) ||
+		!strings.Contains(body, "/ui/connect-guide.js") || !strings.Contains(body, "/ui/connect-view.js") {
 		t.Fatal("index is missing the requests view or the connect view")
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/connect-guide.js", nil))
-	for _, want := range []string{"Claude Code", "Codex CLI", "Gemini CLI", "OpenCode", "wire_api", "ANTHROPIC_BASE_URL"} {
+	for _, want := range []string{"Claude Code", "Codex CLI", "Gemini CLI", "OpenCode", "Oh My Pi", "DeepSeek Harness", "Kilo Code", "wire_api", "ANTHROPIC_BASE_URL"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("connect guide missing %q", want)
 		}

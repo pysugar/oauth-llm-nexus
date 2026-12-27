@@ -206,8 +206,12 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
   const customText = () => tr("自定义名字默认只使用手动添加的成员。","Custom names use manual members by default.");
 
   function previewPanel() {
+    const alertIfCatalogDiffers = candidate => {
+      const notice = facts.catalogNotice(candidate);
+      return notice ? alert(notice) : null;
+    };
     const key = select([["",tr("不受限","Unrestricted")]],"");
-    const protocol = select(["openai","responses","anthropic","gemini"]);
+    const protocol = select(["openai-chat","openai-responses","anthropic","gemini"].map(id => [id, facts.proto(id)]));
     const kind = select(["chat","embedding","rerank"]);
     const backend = select([["",tr("默认","Default")],...state.providers.map(p => p.id)]);
     const flags = {};
@@ -219,7 +223,10 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       const body = {name:detail.entry.name,key_id:Number(key.value)||null,protocol:protocol.value,kind:kind.value,provider:backend.value,...flags};
       const result = await read(root+"preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       if (current !== sequence) return;
-      output.replaceChildren(...result.plan.candidates.map((x,i) => el("b",{text:"#"+(i+1)+" "+label(x)})),
+      output.replaceChildren(...result.plan.candidates.map((x,i) => line(el("b",{text:"#"+(i+1)+" "+label(x)}),
+        x.upstream_protocol && small(facts.proto(body.protocol)+" → "+facts.proto(x.upstream_protocol)+
+          (x.route === "passthrough" ? tr(" · 直传"," · direct") : tr(" · 转换"," · translated"))),
+        x.protocol_reason && small(facts.protocolReason(x.protocol_reason)), alertIfCatalogDiffers(x))),
         ...(result.error ? [alert(errorText(result.error))] : []),
         ...result.trace.map(d => line(small(d.stage+" · "+tr(stages[d.stage],d.stage_name.replaceAll("_"," "))),
           d.target.provider ? label(d.target) : "",el("span",{class:"tag",text:d.outcome}),d.reason,small(d.detail || ""))));
@@ -233,7 +240,7 @@ window.createRoutingView = function ({el, apiJSON, state, t, showToast, setView,
       line(["text_chat","stream","tools","images","web_search"].map(k => toggle(k,false,on => {
         flags[k] = on;
         if (k === "text_chat") {
-          if (on) { kind.value = "chat"; protocol.value = "openai"; }
+          if (on) { kind.value = "chat"; protocol.value = "openai-chat"; }
           kind.disabled = protocol.disabled = on;
         }
       })),button(tr("运行预演","Run preview"),run,"primary")),output);
