@@ -1342,6 +1342,7 @@ textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border
 textarea.mono { font-family: var(--code); font-size: 12px; }
 textarea:focus { border-color: var(--accent); }
 .field > span:first-child { font-size: 12px; color: var(--fg-2); }
+#testerInputs { border:0; padding:0; margin:0; min-width:0; }
 .try-slot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin-bottom: 12px; }
 .try-slot .try-plan { flex-basis: 100%; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .try-more { margin: 10px 0; }
@@ -1353,6 +1354,9 @@ textarea:focus { border-color: var(--accent); }
 .try-image img { height: 32px; border-radius: 6px; }
 .try-send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .try-send .btn { height: 32px; }
+.try-send .try-protocols { color:var(--accent); background:var(--accent-soft); border-color:transparent; font-weight:600; }
+.try-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 12px; font-size:13px; color:var(--fg-2); }
+.try-summary strong { color:var(--fg); overflow-wrap:anywhere; }
 .try-send .sub { margin: 0; }
 .try-results.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .try-result { overflow-wrap: anywhere; }

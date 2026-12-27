@@ -580,6 +580,7 @@
     }
     const allowed = ["overview", "requests", "models", "routing", "tester", "connect"];
     if (!allowed.includes(viewName)) viewName = "overview";
+    if (state.view === "tester" && viewName !== "tester") testerView.stopAll();
     state.view = viewName;
     if (syncHash && window.location.hash !== viewHash()) {
       window.location.hash = viewHash();
