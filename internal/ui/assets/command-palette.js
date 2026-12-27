@@ -12,6 +12,8 @@ window.createCommandPalette = function ({el, apiJSON, state, setView, openTester
 
   function entries() {
     const out = [...document.querySelectorAll("#mainNav [data-view]")].map(b => [b.firstChild?.textContent || "", tr("页面", "Page"), () => setView(b.dataset.view)]);
+    out.push([tr("密钥与配置", "Keys & setup"), tr("接入", "Connect"), () => setView("connect?keys"), "keys"]);
+    out.push([tr("客户端目录", "Client directory"), tr("接入", "Connect"), () => setView("connect?clients"), "clients"]);
     const saved = new Set();
     for (const n of state.routingNames) {
       saved.add(n.name);

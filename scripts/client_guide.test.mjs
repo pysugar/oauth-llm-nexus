@@ -192,6 +192,22 @@ test("directory search handles alias punctuation, language, filters and selected
   assert.ok(accessNotes.some(note => note.name.includes("Devin")));
 });
 
+test("live streaming and tool evidence stays scoped to the tested client protocol and model", () => {
+  for (const [id, check] of Object.entries(cliChecks)) {
+    for (const [p, models] of Object.entries(check.live || {})) {
+      assert.ok(check.protocols.includes(p) && guide(id).h.protocols.includes(p));
+      assert.ok(models.length && models.every(validModel));
+      assert.equal(new Set(models).size, models.length);
+    }
+  }
+  for (const id of ["opencode", "pi-coding-agent"]) {
+    assert.equal(makeGuide({id, origin, model}).protocol, responses);
+    assert.ok(cliChecks[id].live[responses].includes("gpt-6.2-sol"));
+  }
+  assert.ok(cliChecks["pi-coding-agent"].live[gemini].includes("gemini-4-hydrogen"));
+  assert.ok(!cliChecks["gemini-cli"].live);
+});
+
 test("full endpoints, base URLs and protocol flags match each adapter", () => {
   for (const id of ["workbuddy", "codebuddy"]) {
     const [entry] = json(id).models;

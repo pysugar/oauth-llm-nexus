@@ -147,9 +147,9 @@
       note: ["流式请求使用 :streamGenerateContent。若辅助任务单独请求内置模型，请在请求记录里查出名称，再检查别名和密钥权限。", "Streams use :streamGenerateContent. For auxiliary calls to built-in models, check their names in Requests before adjusting aliases and grants."]
     },
     {
-      id: "opencode", name: "OpenCode 2.x", group: "coding", protocols: custom, messagesV1: true,
+      id: "opencode", name: "OpenCode 2.x", group: "coding", protocols: [RESP, CHAT, MSG], messagesV1: true,
       source: sources.openCode,
-      setup: ["把条目合并进 providers，在 /models 中选择新增的 Nexus 模型。1.x 请选旧版模板。", "Merge the entry into providers and select the new Nexus model in /models. Use the legacy template for 1.x."],
+      setup: ["OpenAI 模型优先选 Responses。把条目合并进 providers，在 /models 选择 Nexus 模型。已有 OpenCode 1.x 请选旧版模板。", "Start with Responses for OpenAI models. Merge the entry into providers and select the Nexus model in /models. Use the legacy template for 1.x."],
       snippets: openCodeConfig,
       verify: ({ provider, model }) => cliCheck("opencode run --standalone --model", ref(provider, model)),
       byProtocol: { [MSG]: ["Messages 适配器只追加 /messages，配置里保留 /anthropic/v1。", "The Messages adapter appends /messages only. Keep /anthropic/v1 in its base URL."] }
@@ -166,9 +166,9 @@
       verify: ({ provider, model }) => "copilot --model " + sh(ref(provider, model)) + ' -p "Reply OK"'
     },
     {
-      id: "pi-coding-agent", name: "Pi Coding Agent", group: "coding", protocols: all, aliases: ["pi", "pi-agent"],
+      id: "pi-coding-agent", name: "Pi Coding Agent", group: "coding", protocols: [RESP, GEM, CHAT, MSG], aliases: ["pi", "pi-agent"],
       source: "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models-configuration.md",
-      setup: ["合并 providers，重启 Pi 并用 /model 选择。指定 PI_CODING_AGENT_DIR 时使用该目录的 models.json。", "Merge providers and restart Pi. Choose the model with /model. If set, PI_CODING_AGENT_DIR contains models.json."],
+      setup: ["同时使用 OpenAI 和 Gemini 时，分别生成 Responses 和 Gemini 模板，将两个条目合并到同一个 providers 对象。重启 Pi 后用 /model 切换。指定 PI_CODING_AGENT_DIR 时使用该目录的 models.json。", "For OpenAI and Gemini, generate Responses and Gemini templates and merge both entries into one providers object. Restart Pi and switch with /model. If set, PI_CODING_AGENT_DIR contains models.json."],
       snippets: ({ clientBase, key, spec, model, provider }) => [env(key), json("~/.pi/agent/models.json", {
         $schema: "https://pi.dev/schemas/models.schema.json",
         providers: { [provider]: { baseUrl: clientBase, api: spec.api, apiKey: "$NEXUS_API_KEY", models: [{ id: model, name: model }] } }
@@ -658,7 +658,7 @@
       setup: ["在「设置 → 连接 Gateway」填写根地址和命名密钥。按工作区需要授权 pkm-* 别名，确认所选模型和工作区配置一致。命令行可用以下环境变量。", "In Settings → Connect Gateway enter the root URL and a named key. Allow the required pkm-* aliases and match your workspace model. For the CLI use these variables."],
       snippets: ({ origin, key }) => [shell(exportsFor({ GATEWAY_URL: origin, PKM_GATEWAY_KEY: key }) +
         '\npkm serve --workspace "$LOCALKB_ROOT/dedao" --vault "$PKM_VAULT"')],
-      note: ["私有 API 档位走 /v1/policies/openai-api/chat/completions，需另行检查策略权限。此处预演普通对话。", "Private API uses /v1/policies/openai-api/chat/completions. Check that policy separately. The preview covers regular chat."]
+      note: ["私有 API 走 /v1/policies/openai-api/chat/completions。标准云端对话用 /v1/policies/text-chat/models 查目录，再发往 /v1/policies/text-chat/chat/completions。此处只预演普通对话，策略权限需在 PKM 内验证。需要本地重排时，单独核对 pkm-rerank 的授权和固定后端。", "Private API uses /v1/policies/openai-api/chat/completions. Standard cloud chat lists /v1/policies/text-chat/models and calls /v1/policies/text-chat/chat/completions. This preview covers regular chat. Verify policy access in PKM. For local reranking, check the pkm-rerank grant and pinned backend separately."]
     },
     {
       id: "roo-code", name: "Roo Code", group: "legacy", protocols: [CHAT], aliases: ["roo", "roocode"],
@@ -764,13 +764,15 @@
     ] }
   ];
 
-  // Pin the specific wire formats exercised with a real client and an isolated test upstream.
+  // All listed protocols ran against a simulated upstream. Live entries also verified
+  // the tool result in the next request, the streamed reply and the final CLI output.
+  const flash = "deepseek-flash", hydrogen = "gemini-4-hydrogen", sol = "gpt-6.2-sol";
   const cliChecks = {
-    "claude-code": { version: "2.1.353", protocols: [MSG] },
-    codex: { version: "0.180.0", protocols: [RESP] },
+    "claude-code": { version: "2.1.353", protocols: [MSG], live: { [MSG]: [flash, hydrogen] } },
+    codex: { version: "0.180.0", protocols: [RESP], live: { [RESP]: [flash, hydrogen] } },
     agy: { version: "1.6.1", protocols: [GEM, CHAT] },
-    opencode: { version: "2.6.7", protocols: [CHAT, RESP, MSG] },
-    "pi-coding-agent": { version: "1.11.0", protocols: [CHAT, RESP, MSG, GEM] },
+    opencode: { version: "2.6.7", protocols: [CHAT, RESP, MSG], live: { [RESP]: [sol, hydrogen], [CHAT]: [flash, hydrogen], [MSG]: [flash] } },
+    "pi-coding-agent": { version: "1.11.0", protocols: [CHAT, RESP, MSG, GEM], live: { [RESP]: [sol, hydrogen], [GEM]: [hydrogen], [CHAT]: [flash], [MSG]: [flash] } },
     "cline-cli-v2": { version: "2.11.0", protocols: [CHAT] },
     "gemini-cli": { version: "0.49.0", protocols: [GEM] }
   };

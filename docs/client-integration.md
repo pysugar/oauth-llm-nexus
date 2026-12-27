@@ -1,6 +1,6 @@
 # Nexus 客户端接入指南
 
-打开 `/ui#connect` 的「客户端目录」，按工具名、别名或协议筛选。可以先看模板，再选择已启用的密钥或「新建接入」。从「密钥与配置」也可以进入已有密钥的授权模型和路由预演。
+打开 `/ui#connect`，默认进入「密钥与配置」，可查看授权模型和预演路由。也可以直接到「客户端目录」`/ui#connect?clients`，按工具名、别名或协议筛选模板。点「返回目录」或按 Esc 可回到原位置。
 
 目录有 **69 个模板、133 种协议组合**，含不同版本、桌面应用和 SDK。绿色勾标记[已用真实 CLI 验证的版本](#已验证的版本)。其余按文档和适配源码整理。
 
@@ -28,9 +28,9 @@
 | 编程 Agent | [Claude Code](#claude-code) | Messages |
 | 编程 Agent | [Codex CLI](#codex) | Responses |
 | 编程 Agent | [Antigravity CLI · agy](#agy) | Gemini / Chat |
-| 编程 Agent | [OpenCode 2.x](#opencode) | Chat / Responses / Messages |
+| 编程 Agent | [OpenCode 2.x](#opencode) | Responses / Chat / Messages |
 | 编程 Agent | [GitHub Copilot CLI](#copilot-cli) | Chat / Responses / Messages |
-| 编程 Agent | [Pi Coding Agent](#pi-coding-agent) | Chat / Responses / Messages / Gemini |
+| 编程 Agent | [Pi Coding Agent](#pi-coding-agent) | Responses / Gemini / Chat / Messages |
 | 编程 Agent | [Qwen Code 1.x](#qwen-code) | Chat |
 | 编程 Agent | [Kimi Code CLI](#kimi-code) | Chat / Responses / Messages |
 | 编程 Agent | [Step Code CLI](#stepcode) | Chat / Responses / Messages |
@@ -102,6 +102,24 @@
 **Kiro IDE / Kiro CLI**　Kiro 自身的登录密钥与模型网关密钥用途不同。使用 Kiro Crew 时，可在它调用的 OpenCode 中配置 Nexus。 [参考 ↗](https://kiro.dev/docs/getting-started/authentication/)
 
 ### 已验证的版本
+
+2026-12-27 通过 Nexus 和真实上游验证了下列组合。每次在临时目录中生成随机内容，由客户端执行读文件工具。核对下一轮请求含有工具结果，流式回复正常结束，客户端最终答案包含所读内容。
+
+| 客户端 | 版本 | 客户端协议 | 实测上游模型 |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.353 | Messages | `deepseek-flash`、`gemini-4-hydrogen` |
+| Codex CLI | 0.180.0 | Responses | `deepseek-flash`、`gemini-4-hydrogen` |
+| OpenCode 2.x | 2.6.7 | Responses | `gpt-6.2-sol`、`gemini-4-hydrogen` |
+| OpenCode 2.x | 2.6.7 | Chat | `deepseek-flash`、`gemini-4-hydrogen` |
+| OpenCode 2.x | 2.6.7 | Messages | `deepseek-flash` |
+| Pi Coding Agent | 1.11.0 | Responses | `gpt-6.2-sol`、`gemini-4-hydrogen` |
+| Pi Coding Agent | 1.11.0 | Gemini | `gemini-4-hydrogen` |
+| Pi Coding Agent | 1.11.0 | Chat | `deepseek-flash` |
+| Pi Coding Agent | 1.11.0 | Messages | `deepseek-flash` |
+
+以上结果适用于表中版本和模型。需要复测某个模型时，在「试用」中选择一个对话模型和函数工具，填写调用指令，点击「测四种协议」。快测逐个发送同一输入，最多四次请求，检查模型返回的工具名和参数。实际工具执行与结果回传还需由客户端验证。
+
+### 模拟上游验证
 
 2026-12-27 使用临时 Nexus 和模拟上游，以下实际客户端均成功发出请求并收到回复。其余选项按配置文档或适配源码整理。模型能否使用工具、图片和多轮上下文，还需结合实际后端验证。
 
@@ -316,48 +334,7 @@ agy --no-server --model 'team-chat' --print "Reply OK"
 
 ### OpenCode 2.x
 
-把条目合并进 providers，在 /models 中选择新增的 Nexus 模型。1.x 请选旧版模板。 [配置参考 ↗](https://opencode.ai/docs/providers/)
-
-<details><summary>Chat · Base URL http://127.0.0.1:8086/v1</summary>
-
-**Shell**
-
-```bash
-export NEXUS_API_KEY='YOUR_NEXUS_KEY'
-```
-
-**~/.config/opencode/opencode.json**
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "providers": {
-    "nexus": {
-      "name": "Nexus",
-      "env": [
-        "NEXUS_API_KEY"
-      ],
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://127.0.0.1:8086/v1"
-      },
-      "models": {
-        "team-chat": {
-          "name": "team-chat"
-        }
-      }
-    }
-  }
-}
-```
-
-**验证**
-
-```bash
-opencode run --standalone --model 'nexus/team-chat' 'Reply OK'
-```
-
-</details>
+OpenAI 模型优先选 Responses。把条目合并进 providers，在 /models 选择 Nexus 模型。已有 OpenCode 1.x 请选旧版模板。 [配置参考 ↗](https://opencode.ai/docs/providers/)
 
 <details><summary>Responses · Base URL http://127.0.0.1:8086/v1</summary>
 
@@ -396,6 +373,47 @@ export NEXUS_API_KEY='YOUR_NEXUS_KEY'
 
 ```bash
 opencode run --standalone --model 'nexus-responses/team-chat' 'Reply OK'
+```
+
+</details>
+
+<details><summary>Chat · Base URL http://127.0.0.1:8086/v1</summary>
+
+**Shell**
+
+```bash
+export NEXUS_API_KEY='YOUR_NEXUS_KEY'
+```
+
+**~/.config/opencode/opencode.json**
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "nexus": {
+      "name": "Nexus",
+      "env": [
+        "NEXUS_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8086/v1"
+      },
+      "models": {
+        "team-chat": {
+          "name": "team-chat"
+        }
+      }
+    }
+  }
+}
+```
+
+**验证**
+
+```bash
+opencode run --standalone --model 'nexus/team-chat' 'Reply OK'
 ```
 
 </details>
@@ -569,44 +587,7 @@ copilot --model 'nexus-anthropic/team-chat' -p "Reply OK"
 
 ### Pi Coding Agent
 
-合并 providers，重启 Pi 并用 /model 选择。指定 PI_CODING_AGENT_DIR 时使用该目录的 models.json。 [配置参考 ↗](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models-configuration.md)
-
-<details><summary>Chat · Base URL http://127.0.0.1:8086/v1</summary>
-
-**Shell**
-
-```bash
-export NEXUS_API_KEY='YOUR_NEXUS_KEY'
-```
-
-**~/.pi/agent/models.json**
-
-```json
-{
-  "$schema": "https://pi.dev/schemas/models.schema.json",
-  "providers": {
-    "nexus": {
-      "baseUrl": "http://127.0.0.1:8086/v1",
-      "api": "openai-completions",
-      "apiKey": "$NEXUS_API_KEY",
-      "models": [
-        {
-          "id": "team-chat",
-          "name": "team-chat"
-        }
-      ]
-    }
-  }
-}
-```
-
-**验证**
-
-```bash
-pi --model 'nexus/team-chat' --print "Reply OK"
-```
-
-</details>
+同时使用 OpenAI 和 Gemini 时，分别生成 Responses 和 Gemini 模板，将两个条目合并到同一个 providers 对象。重启 Pi 后用 /model 切换。指定 PI_CODING_AGENT_DIR 时使用该目录的 models.json。 [配置参考 ↗](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models-configuration.md)
 
 <details><summary>Responses · Base URL http://127.0.0.1:8086/v1</summary>
 
@@ -645,43 +626,6 @@ pi --model 'nexus-responses/team-chat' --print "Reply OK"
 
 </details>
 
-<details><summary>Messages · Base URL http://127.0.0.1:8086/anthropic</summary>
-
-**Shell**
-
-```bash
-export NEXUS_API_KEY='YOUR_NEXUS_KEY'
-```
-
-**~/.pi/agent/models.json**
-
-```json
-{
-  "$schema": "https://pi.dev/schemas/models.schema.json",
-  "providers": {
-    "nexus-anthropic": {
-      "baseUrl": "http://127.0.0.1:8086/anthropic",
-      "api": "anthropic-messages",
-      "apiKey": "$NEXUS_API_KEY",
-      "models": [
-        {
-          "id": "team-chat",
-          "name": "team-chat"
-        }
-      ]
-    }
-  }
-}
-```
-
-**验证**
-
-```bash
-pi --model 'nexus-anthropic/team-chat' --print "Reply OK"
-```
-
-</details>
-
 <details><summary>Gemini · Base URL http://127.0.0.1:8086/v1beta</summary>
 
 **Shell**
@@ -715,6 +659,80 @@ export NEXUS_API_KEY='YOUR_NEXUS_KEY'
 
 ```bash
 pi --model 'nexus-gemini/team-chat' --print "Reply OK"
+```
+
+</details>
+
+<details><summary>Chat · Base URL http://127.0.0.1:8086/v1</summary>
+
+**Shell**
+
+```bash
+export NEXUS_API_KEY='YOUR_NEXUS_KEY'
+```
+
+**~/.pi/agent/models.json**
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "nexus": {
+      "baseUrl": "http://127.0.0.1:8086/v1",
+      "api": "openai-completions",
+      "apiKey": "$NEXUS_API_KEY",
+      "models": [
+        {
+          "id": "team-chat",
+          "name": "team-chat"
+        }
+      ]
+    }
+  }
+}
+```
+
+**验证**
+
+```bash
+pi --model 'nexus/team-chat' --print "Reply OK"
+```
+
+</details>
+
+<details><summary>Messages · Base URL http://127.0.0.1:8086/anthropic</summary>
+
+**Shell**
+
+```bash
+export NEXUS_API_KEY='YOUR_NEXUS_KEY'
+```
+
+**~/.pi/agent/models.json**
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "nexus-anthropic": {
+      "baseUrl": "http://127.0.0.1:8086/anthropic",
+      "api": "anthropic-messages",
+      "apiKey": "$NEXUS_API_KEY",
+      "models": [
+        {
+          "id": "team-chat",
+          "name": "team-chat"
+        }
+      ]
+    }
+  }
+}
+```
+
+**验证**
+
+```bash
+pi --model 'nexus-anthropic/team-chat' --print "Reply OK"
 ```
 
 </details>
@@ -3954,7 +3972,7 @@ pkm serve --workspace "$LOCALKB_ROOT/dedao" --vault "$PKM_VAULT"
 
 </details>
 
-私有 API 档位走 /v1/policies/openai-api/chat/completions，需另行检查策略权限。此处预演普通对话。
+私有 API 走 /v1/policies/openai-api/chat/completions。标准云端对话用 /v1/policies/text-chat/models 查目录，再发往 /v1/policies/text-chat/chat/completions。此处只预演普通对话，策略权限需在 PKM 内验证。需要本地重排时，单独核对 pkm-rerank 的授权和固定后端。
 
 在客户端选择该模型并发送「回复 OK」，核对这把密钥的最近请求。
 

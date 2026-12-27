@@ -1,6 +1,6 @@
 # OpenClaw with Nexus
 
-Open the [OpenClaw templates](client-integration.md#openclaw) or choose **OpenClaw** in `/ui#connect`. Pick a single protocol and use a named client key. The upstream API key stays on Nexus.
+Open the [OpenClaw templates](client-integration.md#openclaw) or choose **OpenClaw** in `/ui#connect?client=openclaw`. Pick a single protocol and use a named client key. The upstream API key stays on Nexus.
 
 1. Set up the upstream provider in **Models & backends**. Choose a public chat name or create a route in **Routing**.
 2. Issue a named key restricted to the intended models and backends. Save it in the active OpenClaw profile's `.env`. Make sure the Gateway service sees that file.

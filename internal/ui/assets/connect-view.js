@@ -57,8 +57,9 @@
         if (clicked) sync?.();
         const issue = addressIssue(h, location.origin, protocol);
         const guide = makeGuide({ id, protocol, origin: issue ? "https://nexus.example.com" : location.origin, model: "YOUR_MODEL", lang: state.lang });
-        const checked = cliChecks[id];
-        const evidence = id === "sdk" ? tr("已验证 SDK 工具调用 · 模拟上游", "SDK tool calls verified with a simulated upstream") : checked?.protocols.includes(protocol)
+        const checked = cliChecks[id], live = checked?.live?.[protocol];
+        const evidence = live ? tr("流式与工具回传通过", "Streaming and tool round trip verified") + " · " + checked.version + " · " + live.join(" / ")
+          : id === "sdk" ? tr("已验证 SDK 工具调用 · 模拟上游", "SDK tool calls verified with a simulated upstream") : checked?.protocols.includes(protocol)
           ? tr("本机实测 · ", "Local CLI test · ") + checked.version + tr(" · 模拟上游", " · simulated upstream")
           : tr("未做客户端实测", "Not tested in client");
         const bar = el("div", { class: "guide-bar" },
@@ -81,15 +82,26 @@
         el("summary", { text: tr("预览配置模板 · 无需签发", "Preview template without issuing a key") }), template(draft));
     }
 
+    let lastTile;
+    function restoreTile(id) {
+      const tile = document.querySelector('#clientDirectory [data-client="' + id + '"]');
+      if (!tile) {
+        document.getElementById("clientSearch")?.focus();
+        return;
+      }
+      if (lastTile?.id === id) window.scrollTo(0, lastTile.y);
+      const rect = tile.getBoundingClientRect();
+      if (rect.top < document.querySelector(".top").offsetHeight || rect.bottom > window.innerHeight) tile.scrollIntoView({block:"center"});
+      tile.focus({preventScroll:true});
+      lastTile = null;
+    }
+
     function directory(tabs, root, named, startNewKey) {
       const { browse, catalog: c, loaded } = state.keys;
       const h = client(c.tool);
-      const returnToGrid = () => {
-        setView("connect");
-        if (h) root.querySelector('[data-client="' + h.id + '"]')?.focus();
-      };
-      const modes = [["clients", tr("客户端目录", "Client directory") + " · " + HARNESSES.length],
-        ["keys", tr("密钥与配置", "Keys & setup") + (loaded ? " · " + named.length : "")]];
+      const returnToGrid = () => setView("connect?clients");
+      const modes = [["keys", tr("密钥与配置", "Keys & setup") + (loaded ? " · " + named.length : "")],
+        ["clients", tr("客户端目录", "Client directory") + " · " + HARNESSES.length]];
       tabs.replaceChildren(segments(tr("接入方式", "Connect"), modes, browse ? "clients" : "keys", page => {
         if (page === "keys" && browse) setView("connect?keys");
         if (page === "clients" && (!browse || h)) returnToGrid();
@@ -113,10 +125,12 @@
           el("option", { value: "", text: tr("选择已启用的密钥", "Choose an enabled key") }),
           active.map(k => el("option", { value: k.name, text: k.name })));
         if (active.length) create.classList.remove("primary");
+        const back = button(tr("← 返回目录", "← All clients"), returnToGrid, "client-back");
+        back.setAttribute("aria-keyshortcuts", "Escape");
+        back.append(el("kbd", { text: "Esc" }));
         root.append(el("div", { class: "card panel client-preview" },
-          el("div", { class: "guide-bar" }, button(tr("← 返回目录", "← All clients"), returnToGrid),
-            el("div", { class: "guide-bar client-actions" }, active.length ? [select, use] : null, create)),
-          el("h2", { text: h.name }),
+          el("div", { class: "client-preview-head" }, back, el("h2", { text: h.name })),
+          el("div", { class: "client-actions" }, active.length ? [select, use] : null, create),
           hint(tr("模板中的 YOUR_MODEL 和 YOUR_NEXUS_KEY 是占位符。选择密钥可以查看已授权的模型并预演路由。", "YOUR_MODEL and YOUR_NEXUS_KEY are placeholders. Select a key to see allowed models and preview routing.")),
           template(c, syncConnectHash)));
       } else {
@@ -142,15 +156,17 @@
         });
         draw();
       });
-      const tested = tr("本机 CLI 实测通过 · 模拟上游", "Local CLI tested with a simulated upstream");
+      const tested = tr("CLI 实测通过，详情列出测试范围", "CLI verified · see the template for coverage");
       const conditional = tr("需核对账号、地址或版本限制", "Check account, address or version requirements");
       function tile(h) {
         const check = (!c.filter || cliChecks[h.id]?.protocols.includes(c.filter)) && cliChecks[h.id];
         const condition = h.remote || h.secure || h.conditional;
         const protocol = c.filter || h.protocols[0];
-        return el("a", { class: "client-tile", "data-client": h.id, href: "#connect?" + new URLSearchParams({ client: h.id, protocol }) },
+        const evidence = check?.live?.[protocol] ? tr("已验证流式输出和工具回传", "Streaming and tool round trip verified") : tr("模拟上游实测", "Tested with a simulated upstream");
+        return el("a", { class: "client-tile", "data-client": h.id, href: "#connect?" + new URLSearchParams({ client: h.id, protocol }),
+          onClick: e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) lastTile = {id:h.id, y:window.scrollY}; } },
           el("div", { class: "client-name" }, el("span", { text: h.name }),
-            check ? el("span", { class: "client-check", role: "img", title: tested + " · " + check.version, "aria-label": tested, text: "✓" }) :
+            check ? el("span", { class: "client-check", role: "img", title: evidence + " · " + check.version, "aria-label": evidence, text: "✓" }) :
               condition && el("span", { class: "client-limit", title: conditional, text: tr("有条件", "Conditional") })),
           el("div", { class: "client-wires" }, h.protocols.map(p => el("span", {
             class: c.filter === p ? "matched" : "", title: protocols[p].name, text: short(p)
@@ -459,6 +475,6 @@
       else fold.addEventListener("toggle", () => { if (fold.open && active()) load(); }, { once: true });
     }
 
-    return { picker, sample, directory, mount };
+    return { picker, sample, directory, restoreTile, mount };
   };
 })();

@@ -18,7 +18,7 @@ const checked = Object.entries(cliChecks);
 const clientName = id => HARNESSES.find(h => h.id === id).name;
 
 line("# Nexus 客户端接入指南");
-line("打开 `/ui#connect` 的「客户端目录」，按工具名、别名或协议筛选。可以先看模板，再选择已启用的密钥或「新建接入」。从「密钥与配置」也可以进入已有密钥的授权模型和路由预演。");
+line("打开 `/ui#connect`，默认进入「密钥与配置」，可查看授权模型和预演路由。也可以直接到「客户端目录」`/ui#connect?clients`，按工具名、别名或协议筛选模板。点「返回目录」或按 Esc 可回到原位置。");
 line("目录有 **" + HARNESSES.length + " 个模板、" + combinations(HARNESSES) + " 种协议组合**，含不同版本、桌面应用和 SDK。绿色勾标记[已用真实 CLI 验证的版本](#已验证的版本)。其余按文档和适配源码整理。");
 line("找不到客户端时，先确认它能否修改请求地址。支持自定义地址可参照 [Custom API](#custom)。通过其他 Agent 接入的应用请确认实际发起请求的进程。");
 line("1. 在「模型与后端」配置上游 API Key。在「路由」按需要设置稳定的公开别名。",
@@ -38,6 +38,12 @@ line("| 类别 | 客户端 | 可选入口 |", "| --- | --- | --- |",
 line("### 有接入限制的工具");
 for (const n of accessNotes) line("**" + n.name + "**　" + n.text[0] + " [参考 ↗](" + n.source + ")");
 line("### 已验证的版本");
+line("2026-12-27 通过 Nexus 和真实上游验证了下列组合。每次在临时目录中生成随机内容，由客户端执行读文件工具。核对下一轮请求含有工具结果，流式回复正常结束，客户端最终答案包含所读内容。");
+line("| 客户端 | 版本 | 客户端协议 | 实测上游模型 |", "| --- | --- | --- | --- |",
+  ...checked.flatMap(([id, test]) => Object.entries(test.live || {}).map(([p, models]) =>
+    "| " + clientName(id) + " | " + test.version + " | " + protocols[p].short + " | " + models.map(code).join("、") + " |")));
+line("以上结果适用于表中版本和模型。需要复测某个模型时，在「试用」中选择一个对话模型和函数工具，填写调用指令，点击「测四种协议」。快测逐个发送同一输入，最多四次请求，检查模型返回的工具名和参数。实际工具执行与结果回传还需由客户端验证。");
+line("### 模拟上游验证");
 line("2026-12-27 使用临时 Nexus 和模拟上游，以下实际客户端均成功发出请求并收到回复。其余选项按配置文档或适配源码整理。模型能否使用工具、图片和多轮上下文，还需结合实际后端验证。");
 line("| 客户端 | 版本 | 已验证的入口 |", "| --- | --- | --- |",
   ...checked.map(([id, test]) => "| " + clientName(id) + " | " + test.version + " | " + test.protocols.map(p => protocols[p].short).join("、") + " |"));

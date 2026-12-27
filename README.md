@@ -179,11 +179,13 @@ When two or more backends list the same chat or embedding model, Nexus treats it
 - An embedding model goes to a single backend and never fails over, because vectors from different backends may not match. Rebuild your index after changing it.
 - To force one backend for a request, send `X-Nexus-Provider` or write the model as `<backend>/<model>`.
 
-**Try** (`/ui#tester`) sends one message to one or two models side by side and can replay a logged request. Its checkup runs text, tool, image, JSON Schema and custom tool requests through each client protocol and keeps the results. Both call the real backend and are billed.
+In **Try** (`/ui#tester`), pick one chat model and click **Test all 4 protocols** to send the same message through Chat, Responses, Messages and Gemini in sequence. Streaming, images and function tools are supported. Custom tools compare Chat and Responses only. You can stop between requests. Results show routing, first-token timing, replies and tool requests. The comparison does not execute tools or overwrite saved checkup results.
+
+**Protocol checkup** uses fixed samples for text, tools, images, JSON Schema and custom tools and saves the results. You can also send a single request, compare two models or replay a logged request. All these actions call real backends and incur usage charges.
 
 ### Configure Clients
 
-1. Open the **Client directory** at `/ui#connect`. Search by tool, alias or protocol and preview a template. Select an enabled key or issue a dedicated key with access to the intended models and backends. Keep upstream credentials on the gateway.
+1. Open **Keys & setup** at `/ui#connect`. Select an enabled key or issue a dedicated key with access to the intended models and backends. Keep upstream credentials on the gateway. To browse templates by tool, alias or protocol, open the **Client directory** at `/ui#connect?clients`.
 2. In **Keys & setup**, check the client version and protocol and select a chat model. The preview shows the incoming and outgoing protocols and candidate backends under that key's grants without sending an inference request.
 3. Merge the selected [client template](docs/client-integration.md). Copies use `YOUR_NEXUS_KEY` by default. You can opt in to copying a newly issued key. Send a short message and check its model, protocol and status in **Check the connection**.
 

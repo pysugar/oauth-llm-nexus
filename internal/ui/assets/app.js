@@ -286,7 +286,7 @@
     modelsTab: "", // "rules" shows the chat catalog rules
     routing: { selected: "", creating: false },
     keys: {
-      browse: true,
+      browse: false,
       catalog: { tool: "", protocol: "", search: "", filter: "" },
       list: [],
       loaded: false,
@@ -532,7 +532,7 @@
     if (state.view === "routing" && !state.routing.creating) sel = state.routing.selected;
     if (state.view === "connect") {
       const { browse, catalog, creating, selected } = state.keys;
-      if (browse) return catalog.tool ? "#connect?" + new URLSearchParams({ client: catalog.tool, protocol: catalog.protocol }) : "#connect";
+      if (browse) return catalog.tool ? "#connect?" + new URLSearchParams({ client: catalog.tool, protocol: catalog.protocol }) : "#connect?clients";
       if (creating || !selected) return creating ? "#connect?new" : "#connect?keys";
       sel = selected;
     }
@@ -543,6 +543,7 @@
   function setView(viewName, syncHash = true) {
     const entered = syncHash || state.view !== "requests";
     const fromConnect = state.view === "connect";
+    const previousClient = fromConnect && state.keys.browse && state.keys.catalog.tool;
     const mark = viewName.indexOf("?");
     const query = mark > 0 ? viewName.slice(mark + 1) : "";
     if (mark > 0) viewName = viewName.slice(0, mark);
@@ -571,12 +572,12 @@
     if (viewName === "connect") {
       const params = new URLSearchParams(query);
       const keys = state.keys;
-      keys.browse = slash < 0 && !params.has("keys") && !params.has("new");
+      keys.browse = slash < 0 && (params.has("clients") || params.has("client"));
       if (keys.browse) {
         const h = window.NexusConnectGuide.HARNESSES.find(h => h.id === params.get("client"));
         keys.catalog.tool = h?.id || "";
         keys.catalog.protocol = h?.protocols.includes(params.get("protocol")) ? params.get("protocol") : h?.protocols[0] || "";
-      } else if (params.has("new")) keys.creating = true;
+      } else if (slash < 0) keys.creating = params.has("new");
     }
     const allowed = ["overview", "requests", "models", "routing", "tester", "connect"];
     if (!allowed.includes(viewName)) viewName = "overview";
@@ -599,7 +600,8 @@
     if (viewName === "connect") {
       renderConnectView();
       if (!fromConnect || !state.keys.loaded) loadConnectData();
-      if (syncHash || state.keys.catalog.tool) window.scrollTo(0, 0);
+      if (previousClient && state.keys.browse && !state.keys.catalog.tool) connectView.restoreTile(previousClient);
+      else if (syncHash || (state.keys.browse && state.keys.catalog.tool)) window.scrollTo(0, 0);
     }
     if (viewName === "requests") entered ? requestsView.reload() : requestsView.render();
   }
@@ -1561,6 +1563,8 @@
   }
 
   function wireStaticEvents() {
+    const top = $(".top");
+    new ResizeObserver(() => $("#view-connect").style.setProperty("--header-height", top.offsetHeight + "px")).observe(top);
     $("#mainNav").addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-view]");
       if (btn) setView(btn.dataset.view);
@@ -1575,8 +1579,14 @@
     // The menu closes like a menu: on a click elsewhere, or Escape.
     const menu = $("#topMenu");
     document.addEventListener("click", (ev) => { if (!menu.contains(ev.target)) menu.open = false; });
-    menu.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && menu.open) { menu.open = false; menu.firstElementChild.focus(); }
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+      if (menu.open) { menu.open = false; menu.firstElementChild.focus(); return; }
+      if (state.view === "connect" && state.keys.browse && state.keys.catalog.tool &&
+          !ev.target.closest?.("input, textarea, select, [contenteditable]")) {
+        ev.preventDefault();
+        setView("connect?clients");
+      }
     });
     $("#langToggleBtn").addEventListener("click", toggleLang);
     $("#themeToggleBtn").addEventListener("click", cycleTheme);

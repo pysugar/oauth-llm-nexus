@@ -1046,13 +1046,29 @@ button.rq-stat:hover strong { color: var(--accent); }
 .client-limits summary { cursor:pointer; }
 .client-empty { max-width:410px; margin:32px auto; text-align:center; }
 .client-empty .client-tile { margin-top:16px; text-align:left; }
-.client-preview { max-width:970px; margin-inline:auto; padding:20px; }
-.client-preview h2 { font-size:19px; margin:18px 0 0; }
+.client-preview { --inset:20px; max-width:970px; margin-inline:auto; padding:0 var(--inset) var(--inset); }
+.client-preview-head {
+  position:sticky; top:var(--header-height, 57px); z-index:5;
+  display:flex; align-items:center; gap:14px; padding:13px var(--inset);
+  margin-inline:calc(-1 * var(--inset)); background:var(--card);
+  border-bottom:1px solid var(--line-2); border-radius:12px 12px 0 0;
+}
+.client-preview-head h2 { margin:0; font-size:17px; overflow-wrap:anywhere; }
+.client-preview .client-back { color:var(--accent); background:var(--accent-soft); border-color:transparent; font-weight:600; min-height:32px; }
+.client-back kbd { margin-left:3px; color:var(--fg-2); font:11px var(--code); }
+.client-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:14px; }
+.client-actions .btn, .client-actions select { min-height:32px; }
+.client-preview :is(button, select, a, pre) { scroll-margin-top:calc(var(--header-height, 57px) + 80px); }
 .client-preview .guide-sample { padding-top:14px; border-top:1px solid var(--line-2); }
 .client-actions select { max-width:240px; font-size:12px; }
 .guide-evidence { color:var(--fg-2); font-size:11px; }
 @media (max-width:720px) {
-  .client-catalog, .client-preview { padding:13px; }
+  .client-catalog { padding:13px; }
+  .client-preview { --inset:13px; }
+  .client-preview-head { gap:10px; padding-block:10px; }
+  .client-preview-head h2 { font-size:15px; }
+  .client-back kbd { display:none; }
+  .client-actions select { flex:1 1 150px; min-width:0; }
   .client-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
   .client-tile { padding:9px; }
   .client-name { font-size:12px; }
