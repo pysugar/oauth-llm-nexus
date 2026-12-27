@@ -2,13 +2,31 @@
   "use strict";
 
   window.createConnectView = function ({ el, apiJSON, state, facts, copyText, t, keyCap, setView, syncConnectHash, onChange }) {
-    const { HARNESSES, groups, protocols, cliChecks, accessNotes, filterClients, makeGuide, inferClient, validModel, endpoint: addresses, PLACEHOLDER } = window.NexusConnectGuide;
+    const { HARNESSES, protocols, cliChecks, accessNotes, filterClients, makeGuide, inferClient, validModel, endpoint: addresses, PLACEHOLDER,
+      reviewDate, statuses, reviews, matchesStatus, catalogGroups, catalogSections } = window.NexusConnectGuide;
     const tr = (zh, en) => state.lang === "zh" ? zh : en;
     const label = (id, text) => el("label", { for: id, text });
     const button = (text, onClick, cls = "subtle") => el("button", { type: "button", class: "btn sm " + cls, text, onClick });
     const hint = (text, warn = false) => el("p", { class: "guide-hint" + (warn ? " warn-text" : ""), text });
     const client = id => HARNESSES.find(h => h.id === id);
     const short = id => protocols[id]?.short || id;
+    const groupTitle = group => tr(...catalogGroups[group]);
+    const statusName = h => tr(...statuses[reviews[h.id].status]);
+
+    function statusTag(h) {
+      return el("span", { class: "client-status", "data-status": reviews[h.id].status, text: statusName(h) });
+    }
+
+    function reviewLine(h) {
+      const { source, note, alternative } = reviews[h.id];
+      const target = client(alternative);
+      return el("div", { class: "client-review" }, statusTag(h),
+        el("span", { text: tr(...note) }),
+        source && el("a", { class: "guide-docs", href: source, target: "_blank", rel: "noopener noreferrer",
+          text: tr("状态依据 ↗", "Evidence ↗") }),
+        target && el("a", { class: "guide-docs", href: "#connect?client=" + target.id,
+          text: tr("查看 ", "View ") + target.name + " →" }));
+    }
 
     function addressIssue(h, origin, wire) {
       const { protocol, hostname } = new URL(origin);
@@ -26,8 +44,9 @@
     function picker(id, value, select, optional = false) {
       return el("select", { id, onChange: e => select(e.target.value) },
         optional && el("option", { value: "", text: tr("选择客户端或稍后配置", "Choose a client or set up later") }),
-        Object.entries(groups).map(([group, name]) => el("optgroup", { label: tr(...name) },
-          HARNESSES.filter(h => h.group === group).map(h => el("option", { value: h.id, text: h.name, selected: h.id === value })))));
+        catalogSections(HARNESSES).map(([group, entries]) => el("optgroup", { label: groupTitle(group) },
+          entries.map(h => el("option", { value: h.id, selected: h.id === value,
+            text: group === "legacy" ? h.name + " · " + statusName(h) : h.name })))));
     }
 
     function segments(title, entries, active, choose) {
@@ -61,11 +80,11 @@
         const evidence = live ? tr("流式与工具回传通过", "Streaming and tool round trip verified") + " · " + checked.version + " · " + live.join(" / ")
           : id === "sdk" ? tr("已验证 SDK 工具调用 · 模拟上游", "SDK tool calls verified with a simulated upstream") : checked?.protocols.includes(protocol)
           ? tr("本机实测 · ", "Local CLI test · ") + checked.version + tr(" · 模拟上游", " · simulated upstream")
-          : tr("未做客户端实测", "Not tested in client");
+          : tr("未做端到端实测", "No end-to-end test");
         const bar = el("div", { class: "guide-bar" },
           segments(tr("协议", "Protocol"), h.protocols.map(p => [p, short(p)]), protocol, p => show(p, true)),
           el("span", { class: "guide-bar" }, el("span", { class: "guide-evidence", text: evidence }), link(guide.source)));
-        box.replaceChildren(bar, hint(guide.setup), ...(issue ? [hint(issue, true)] : []),
+        box.replaceChildren(reviewLine(h), bar, hint(guide.setup), ...(issue ? [hint(issue, true)] : []),
           ...guide.examples.config.map(b => snippet(b)),
           ...(h.context ? [hint(tr("上下文窗口示例为 8192，请按所选模型的实际限制调整。", "The example uses 8192 tokens. Check the real model limit."))] : []),
           ...(guide.note ? [hint(guide.note)] : []),
@@ -84,16 +103,19 @@
 
     let lastTile;
     function restoreTile(id) {
+      // A migration link can lead outside the current filter. Return to the original tile.
+      const previous = lastTile;
+      lastTile = null;
+      id = previous?.id || id;
       const tile = document.querySelector('#clientDirectory [data-client="' + id + '"]');
       if (!tile) {
         document.getElementById("clientSearch")?.focus();
         return;
       }
-      if (lastTile?.id === id) window.scrollTo(0, lastTile.y);
+      if (previous) window.scrollTo(0, previous.y);
       const rect = tile.getBoundingClientRect();
       if (rect.top < document.querySelector(".top").offsetHeight || rect.bottom > window.innerHeight) tile.scrollIntoView({block:"center"});
       tile.focus({preventScroll:true});
-      lastTile = null;
     }
 
     function directory(tabs, root, named, startNewKey) {
@@ -146,6 +168,21 @@
         onInput: e => { c.search = e.target.value; draw(); } });
       const count = el("span", { class: "client-count", "aria-live": "polite" });
       const results = el("div", { class: "client-results" });
+      const statusLabels = {
+        priority: groupTitle("priority"), changes: tr("维护变动与旧版", "Changes & legacy"),
+        ...Object.fromEntries(Object.entries(statuses).map(([id, names]) => [id, tr(...names)]))
+      };
+      const option = value => el("option", { value, text: statusLabels[value] });
+      const status = el("select", { id: "clientStatus", "aria-label": tr("筛选跟进级别或维护状态", "Filter by priority or maintenance status"),
+        onChange: e => { c.status = e.target.value; draw(); } },
+        el("option", { value: "", text: tr("全部状态", "All statuses") }),
+        option("priority"), option("changes"),
+        el("optgroup", { label: tr("维护状态", "Maintenance status") }, Object.keys(statuses).map(option)));
+      status.value = c.status || "";
+      const changes = el("button", { type: "button", class: "client-changes", onClick: () => {
+        c.status = status.value = c.status === "changes" ? "" : "changes";
+        draw();
+      } });
       const wires = [["", tr("全部协议", "All protocols")], ...Object.keys(protocols).map(p => [p, short(p)])];
       const filter = segments(tr("筛选协议", "Filter by protocol"), wires, c.filter, protocol => {
         c.filter = protocol;
@@ -156,9 +193,9 @@
         });
         draw();
       });
-      const tested = tr("CLI 实测通过，详情列出测试范围", "CLI verified · see the template for coverage");
+      const tested = tr("CLI 已实测，模拟与真实上游见详情", "CLI tested · see details for simulated or live coverage");
       const conditional = tr("需核对账号、地址或版本限制", "Check account, address or version requirements");
-      function tile(h) {
+      function tile(h, showReason) {
         const check = (!c.filter || cliChecks[h.id]?.protocols.includes(c.filter)) && cliChecks[h.id];
         const condition = h.remote || h.secure || h.conditional;
         const protocol = c.filter || h.protocols[0];
@@ -167,7 +204,9 @@
           onClick: e => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) lastTile = {id:h.id, y:window.scrollY}; } },
           el("div", { class: "client-name" }, el("span", { text: h.name }),
             check ? el("span", { class: "client-check", role: "img", title: evidence + " · " + check.version, "aria-label": evidence, text: "✓" }) :
-              condition && el("span", { class: "client-limit", title: conditional, text: tr("有条件", "Conditional") })),
+              condition && el("span", { class: "client-limit", title: conditional, text: tr("有条件", "Conditional") }),
+            reviews[h.id].status !== "active" && statusTag(h)),
+          showReason && el("span", { class: "client-reason", text: tr(...reviews[h.id].note) }),
           el("div", { class: "client-wires" }, h.protocols.map(p => el("span", {
             class: c.filter === p ? "matched" : "", title: protocols[p].name, text: short(p)
           }))));
@@ -176,33 +215,44 @@
         el("summary", { text: tr("Windsurf、Devin 和 Kiro 的接入限制", "Windsurf, Devin and Kiro limitations") }),
         accessNotes.map(n => el("p", { class: "guide-hint" }, el("b", { text: n.name + "　" }), tr(...n.text), " ", link(n.source))));
       function draw() {
-        const list = filterClients(c.search, c.filter);
+        const matches = filterClients(c.search, c.filter);
+        const list = c.status ? matches.filter(h => matchesStatus(h, c.status)) : matches;
         const query = c.search.trim().toLowerCase();
         const relevant = !!query && accessNotes.some(n => n.name.toLowerCase().includes(query));
         limits.open = relevant;
-        limits.hidden = !!query && !relevant;
+        limits.hidden = !!c.status || !!c.filter || (!!query && !relevant);
+        const totals = {};
+        for (const item of status.options) {
+          if (!item.value) continue;
+          totals[item.value] = matches.filter(h => matchesStatus(h, item.value)).length;
+          item.textContent = statusLabels[item.value] + " · " + totals[item.value];
+        }
+        const changeCount = totals.changes;
+        changes.hidden = !changeCount && c.status !== "changes";
+        changes.textContent = c.status === "changes" ? tr("← 返回全部状态", "← All statuses")
+          : tr("维护变动与旧版", "Changes & older versions") + " · " + changeCount + " →";
         count.textContent = list.length + " / " + HARNESSES.length;
         results.replaceChildren();
-        for (const [group, labels] of Object.entries(groups)) {
-          const entries = list.filter(h => h.group === group);
-          if (!entries.length) continue;
+        for (const [group, entries] of catalogSections(list)) {
           results.append(el("section", { class: "client-group", "data-group": group },
-            el("h3", null, tr(...labels), el("span", { text: entries.length })),
-            el("div", { class: "client-grid" }, entries.map(tile))));
+            el("h3", null, groupTitle(group), el("span", { text: entries.length })),
+            el("div", { class: "client-grid" }, entries.map(h => tile(h, group === "legacy")))));
         }
         if (!list.length) results.append(el("div", { class: "client-empty" },
-          hint(tr("没有匹配的模板。支持自定义地址的工具可参考通用 API 配置。", "No matches. Clients with a custom URL can try the general API template.")),
+          hint(tr("没有匹配的模板。请调整搜索词、协议或维护状态。", "No matches. Try a different search, protocol or status.")),
           button(tr("清空筛选", "Clear filters"), () => {
             c.search = search.value = "";
+            c.status = status.value = "";
             filter.querySelector("button").click();
             search.focus();
-          }), tile(client("custom"))));
+          }), !c.status && !relevant && el("a", { class: "guide-docs", href: "#connect?client=custom&protocol=" + (c.filter || client("custom").protocols[0]),
+            text: tr("查看通用 API 配置 →", "View generic API setup →") })));
       }
       draw();
       return el("div", { class: "card panel client-catalog" },
-        el("div", { class: "guide-bar client-filters" }, el("div", { class: "client-search" }, search, count), filter),
+        el("div", { class: "guide-bar client-filters" }, el("div", { class: "client-search" }, search, count), status, filter),
         el("div", { class: "guide-bar client-legend" },
-          el("span", { text: tr("按工具选择接入模板，无需先建密钥。", "Choose a client to preview its setup. No key required.") }),
+          el("span", null, tr("维护状态更新于 ", "Status reviewed ") + reviewDate, changes),
           el("span", null, el("span", { class: "client-check", text: "✓" }), " ", tested)), results, limits);
     }
 
@@ -290,6 +340,7 @@
       const prefs = state.keys.guides[row.name] ||= { id: inferClient(row.name) };
       const modelBox = el("div", { class: "field" });
       const status = el("div", { class: "guide-status", "aria-live": "polite" });
+      const review = el("div");
       const wire = el("div", { class: "guide-bar guide-wire" });
       const output = el("div");
       const address = el("div");
@@ -306,7 +357,7 @@
       });
       root.replaceChildren(el("div", { class: "guide-pick" },
         el("div", { class: "field" }, label(pick.id, tr("客户端", "Client")), pick), modelBox),
-        wire, endpoint, address, status, output);
+        review, wire, endpoint, address, status, output);
       if (row.disabled) {
         pick.disabled = true;
         status.replaceChildren(hint(tr("启用密钥后可查看授权模型和配置。", "Enable this key to see its models and setup."), true));
@@ -372,6 +423,7 @@
         clearTimeout(timer);
         pending?.abort();
         const h = client(prefs.id);
+        review.replaceChildren(reviewLine(h));
         prefs.mode ||= "config";
         prefs.protocol ||= h.protocols[0];
         const { id, protocol, mode, model, origin = location.origin } = prefs;

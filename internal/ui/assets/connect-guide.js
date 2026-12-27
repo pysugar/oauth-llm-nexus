@@ -352,25 +352,25 @@
       note: ["在容器内运行时，localhost 指向当前容器。选择后端已验证支持工具调用的模型。", "Inside a container, localhost refers to that container. Pick a model with verified tool support."]
     },
     {
-      id: "hermes-agent", name: "Hermes Agent", group: "assistants", protocols: custom, aliases: ["hermes"],
-      source: "https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/runtime_provider_custom.py",
-      setup: ["在当前 HERMES_HOME 下合并提供方，运行 hermes model 选择对应的 Nexus 条目。每种协议用独立名称。", "Merge the provider in your active HERMES_HOME and select the corresponding Nexus entry with hermes model. Each protocol has its own name."],
+      id: "hermes-agent", name: "Hermes Agent", group: "assistants", protocols: [RESP, CHAT, MSG], aliases: ["hermes"],
+      source: "https://github.com/NousResearch/hermes-agent/blob/main/website/docs/integrations/providers.md",
+      setup: ["合并到实际 HERMES_HOME 下的 providers。api 是基址，transport 选协议。已有 base_url / api_mode 时沿用原字段，每项只写一组。下方命令仅为本次验证指定提供方和模型。", "Merge into providers under the active HERMES_HOME. Set api to the base URL and transport to the protocol. Keep existing base_url / api_mode aliases instead of defining both. The check selects a provider and model for this run."],
       snippets: ({ provider, model, protocol, base, key }) => [envFile("~/.hermes/.env", key),
-        block("~/.hermes/config.yaml", "providers:\n  " + provider + ":\n    name: " + provider + "\n    base_url: " + q(base) +
-          "\n    key_env: NEXUS_API_KEY\n    api_mode: " + { [CHAT]: "chat_completions", [RESP]: "codex_responses", [MSG]: "anthropic_messages" }[protocol] +
+        block("~/.hermes/config.yaml", "providers:\n  " + provider + ":\n    api: " + q(base) +
+          "\n    key_env: NEXUS_API_KEY\n    transport: " + { [CHAT]: "chat_completions", [RESP]: "codex_responses", [MSG]: "anthropic_messages" }[protocol] +
           "\n    default_model: " + q(model) + "\n    models:\n      - " + q(model), "yaml")],
-      verify: () => 'hermes chat -q "Reply OK" --oneshot',
-      note: ["同一项只保留一个 api_mode。若配置已迁移到 transport，沿用该字段。检查独立配置的辅助模型、机器人和定时任务。", "Use a single api_mode per entry. Keep transport instead if already migrated. Check any separate overrides for auxiliary models, bots and scheduled jobs."]
+      verify: ({ provider, model }) => "hermes chat --provider " + sh("custom:" + provider) + " --model " + sh(model) + ' -q "Reply OK" --oneshot',
+      note: ["保留现有提供方名和密钥变量。只做备用时，将 custom:提供方名和裸模型 ID 填入 fallback_providers，保留主模型。辅助任务的 fallback_chain、委派和定时探测分别核对。", "Reuse the existing provider name and key variable. For fallback only, use custom:<provider> and the bare model ID in fallback_providers and keep the primary. Check auxiliary fallback_chain, delegation and scheduled probes separately."]
     },
     {
-      id: "openclaw", name: "OpenClaw", group: "assistants", protocols: all,
+      id: "openclaw", name: "OpenClaw", group: "assistants", protocols: [RESP, CHAT, MSG, GEM],
       source: sources.openClaw,
-      setup: ["把条目合并到当前配置的 models.providers，确保运行 Gateway 的进程能读取 .env。先在单次调用中指定模型。", "Merge the entry into models.providers in the current profile. Ensure the Gateway process reads .env. Select the model for one run first."],
+      setup: ["合并到当前配置的 models.providers，保留现有 models.mode、提供方名和密钥引用。确保 Gateway 进程能读取 .env。用新会话验证，不修改默认模型。", "Merge into models.providers in the active profile. Preserve models.mode, provider names and key references. Make sure the Gateway can read .env. Verify in a fresh session without changing defaults."],
       snippets: ({ spec, model, clientBase, provider, key }) => [envFile("~/.openclaw/.env", key), json("~/.openclaw/openclaw.json", { models: {
-        mode: "merge", providers: { [provider]: { baseUrl: clientBase, api: spec.api, apiKey: "${NEXUS_API_KEY}", models: [{ id: model, name: model }] } }
+        providers: { [provider]: { baseUrl: clientBase, api: spec.api, apiKey: "${NEXUS_API_KEY}", models: [{ id: model, name: model }] } }
       } })],
-      verify: ({ provider, model }) => "openclaw agent exec " + sh(prompt) + " --model " + sh(ref(provider, model)),
-      note: ["如有模型白名单，确认目标在许可范围内。旧版可在新会话里用 /model 选模型，确认后再决定是否更改默认值。", "Check any model allowlist. On older releases use /model in a new session, then decide whether to change the default."]
+      verify: ({ provider, model }) => 'openclaw agent --session-id "$(uuidgen)" --model ' + sh(ref(provider, model)) + " --message " + sh(prompt),
+      note: ["只做备用时，将「提供方名/模型 ID」加入目标 Agent 的 model.fallbacks。单独设置的 Agent 可覆盖全局默认。对照密钥可见目录检查静态清单和白名单。验证命令需要 uuidgen，未安装时请填一个新的会话 ID。", "For fallback only, add provider/model to the agent’s model.fallbacks. Agent settings can override global defaults. Compare the static list and allowlist with the key’s catalog. Replace the uuidgen substitution with a fresh session ID if unavailable."]
     },
     {
       id: "codex-app", name: "Codex App", group: "desktop", protocols: [RESP],
@@ -387,14 +387,14 @@
       note: ["自动发现仅显示可识别的 Claude ID。使用别名时，在支持的版本中设置 inferenceModels 和对应真实 Claude 型号的 behavesAs。远程网关使用 HTTPS。", "Discovery shows recognized Claude IDs only. For aliases use inferenceModels with behavesAs set to the actual Claude model on supported versions. Use HTTPS for remote gateways."]
     },
     {
-      id: "copilot-app", name: "GitHub Copilot App", group: "desktop", protocols: [CHAT], aliases: ["github-copilot-app", "copilot-desktop"],
+      id: "copilot-app", name: "GitHub Copilot App", group: "desktop", protocols: [CHAT], conditional: true, aliases: ["github-copilot-app", "copilot-desktop"],
       source: "https://docs.github.com/en/copilot/how-tos/github-copilot-app/add-llm-models",
       setup: ["登录桌面应用，打开 Settings → Model providers → Add provider，选择 OpenAI 兼容入口。保存后在新会话的模型菜单里选择。", "Sign in to the desktop app. Open Settings → Model providers → Add provider and choose an OpenAI-compatible endpoint. Save and choose the model for a new session."],
       snippets: ctx => [block("Model providers", "Name       Nexus\n" + gui(ctx))],
       note: ["密钥由应用存入系统凭据库。这里的配置独立于 Copilot CLI 的 providers.json。", "The app stores keys in the system credential store. Its providers are independent of Copilot CLI’s providers.json."]
     },
     {
-      id: "copilot-jetbrains", name: "Copilot · JetBrains", group: "editors", protocols: [CHAT], endpoint: true, aliases: ["github-copilot-jetbrains", "copilot-intellij"],
+      id: "copilot-jetbrains", name: "Copilot · JetBrains", group: "editors", protocols: [CHAT], endpoint: true, conditional: true, aliases: ["github-copilot-jetbrains", "copilot-intellij"],
       source: magpie("copilotjetbrains"),
       setup: ["在 JetBrains 的 GitHub Copilot Chat 模型菜单选 Manage Models → Add Custom Endpoint Provider。按 Chat Completions 添加模型，填入完整的 Deployment URL。", "In the JetBrains GitHub Copilot Chat model picker select Manage Models → Add Custom Endpoint Provider. Add a Chat Completions model with the full Deployment URL."],
       snippets: ({ clientBase, key, model }) => [block("Custom Endpoint Provider", "Group           Nexus\nAPI type        Chat Completions\nDeployment URL  " + clientBase + "\nAPI Key         " + key + "\nModel ID        " + model)],
@@ -477,14 +477,14 @@
       snippets: ctx => [block("OpenAI Compatible", gui(ctx))]
     },
     {
-      id: "trae", name: "TRAE IDE", group: "editors", protocols: [CHAT, MSG], endpoint: true, aliases: ["trae-cn", "trae-ide", "字节"],
+      id: "trae", name: "TRAE IDE", group: "editors", protocols: [CHAT, MSG], endpoint: true, conditional: true, aliases: ["trae-cn", "trae-ide", "字节"],
       source: "https://docs.trae.cn/ide_custom-models",
       setup: ["在提供「自定义模型」的 TRAE 版本中，进入设置 → 模型 → 添加模型 → 自定义模型。打开「完整 URL」开关，按下方格式填写并验证。", "In TRAE builds offering custom models, open Settings → Models → Add Model → Custom Model. Enable Full URL, enter these values and validate."],
       snippets: fullUrlFields,
       note: ["按国内版 IDE 的配置整理。若界面只允许预设服务商，请先检查版本和团队策略。", "Based on the CN IDE. If only preset providers are available, check version and team policy."]
     },
     {
-      id: "traework", name: "TraeWork", group: "desktop", protocols: [CHAT, MSG], endpoint: true, aliases: ["trae-work"],
+      id: "traework", name: "TraeWork", group: "desktop", protocols: [CHAT, MSG], endpoint: true, conditional: true, aliases: ["trae-work"],
       source: "https://docs.trae.cn/work_models",
       setup: ["仅用于本地环境。在设置 → 模型 → 添加模型中选择自定义模型，打开「完整 URL」，选择协议并填写下方值。保存后在本地会话里指定该模型。", "For local sessions only. Open Settings → Models → Add Model, choose a custom model and enable Full URL. Select the API format, fill in the fields and pick the saved model for a local session."],
       snippets: fullUrlFields
@@ -696,6 +696,97 @@
     }
   ];
 
+  // A dated upstream review is independent of Nexus regression coverage.
+  const reviewDate = "2026-12-28";
+  const priority = ["pkm-app", "pi-coding-agent", "opencode", "openclaw", "hermes-agent", "claude-code", "codex"];
+  const catalogGroups = {
+    priority: ["重点跟进", "Priority clients"], ...groups,
+    legacy: ["维护变动与旧版", "Changes & older versions"]
+  };
+  const statuses = {
+    active: ["维护中", "Maintained"],
+    quiet: ["低活跃", "Low activity"],
+    migrating: ["迁移中", "Transition"],
+    legacy: ["旧版兼容", "Older version"],
+    stopped: ["停止维护", "Unmaintained"],
+    retired: ["已退役", "Retired"],
+    generic: ["通用模板", "Generic"]
+  };
+  const review = (status, zh, en, source, alternative) => ({ status, note: [zh, en], source, alternative });
+  const commit = (repo, sha, date) => review("active", repo + " 在 " + date + " 有公开提交。",
+    "Public commit in " + repo + " on " + date + ".", "https://github.com/" + repo + "/commit/" + sha);
+  const reviews = {
+    "claude-code": review("active", "官方在 2026-12-24 更新了版本记录。", "The official changelog was updated on 2026-12-24.", "https://github.com/anthropics/claude-code/commit/ff48a07d3757af172f872b73df0d97143f0330d9"),
+    "codex": commit("openai/codex", "fbcfc5c19f3a8a77f6c282f4ef7a792c1849fc16", "2026-12-27"),
+    "agy": review("active", "官方更新日志覆盖 Antigravity CLI，个人用户优先看 agy。", "Google publishes CLI updates. Start with agy for individual use.", "https://antigravity.google/docs/changelog/?tab=cli"),
+    "gemini-cli": review("migrating", "个人免费及 Google AI Pro / Ultra 已迁至 agy。企业和部分原有付费 API / Vertex 场景仍可用，仓库仍有更新。", "Individual free and Google AI Pro / Ultra moved to agy. Enterprise and some legacy paid API / Vertex use remain supported. The repo is still active.", "https://github.com/google-gemini/gemini-cli#gemini-cli", "agy"),
+    "opencode": commit("anomalyco/opencode", "24069cd333249f55fa7efa7165931ef2b442c5b6", "2026-12-27"),
+    "copilot-cli": commit("github/copilot-cli", "49a60cb4d6059c23a7b1d78e3a436dda4abc21b3", "2026-12-18"),
+    "pi-coding-agent": commit("earendil-works/pi", "295ba95efc37a1096fe9aea1f6ee518447968008", "2026-12-26"),
+    "antigravity": review("active", "官方更新日志单列桌面应用，网关权限依版本和组织策略而定。", "The app has its own release notes. Check gateway access for your build and organization.", "https://antigravity.google/docs/changelog/"),
+    "qwen-code": commit("QwenLM/qwen-code", "48d044642e42b85a56e26fd31171e2a5aec5bfc0", "2026-12-27"),
+    "kimi-code": review("active", "当前 Node.js 版 Kimi Code 仍在更新。已归档的是旧 Python 版 kimi-cli。", "The Node.js Kimi Code remains active. The archived repository is the older Python kimi-cli.", "https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/migration.md"),
+    "stepcode": commit("stepfun-ai/Step-Code", "ed1d6c0a8b6323ec6b0053acafe8b02e1b7e7239", "2026-12-22"),
+    "grok-build": review("active", "2026 年 12 月仍有发布。Cursor CLI 用户先确认是否已使用 Grok Build 引擎。", "December 2026 releases are available. Check the engine when migrating from Cursor CLI.", "https://grok.com/product/build/changelog"),
+    "minimax-code": commit("MiniMax-AI/minimax-code", "83d6ef829e74471eef2ab0adfac9fad361c71967", "2026-12-18"),
+    "deepseek-harness": commit("deepseek-ai/deepseek-harness", "a27af8b2726eccfcbdbffc1c79b5100248bb81bc", "2026-12-26"),
+    "oh-my-pi": commit("can1357/oh-my-pi", "c9e263f5a4e7705407a150f90c4920d83bfee572", "2026-12-27"),
+    "cline-cli": review("active", "CLI 有独立变更记录。按本地 cline 版本选择模板，扩展的版本号另计。", "The CLI has its own changelog. Check the local CLI version separately from the extension.", "https://github.com/cline/cline/blob/main/apps/cli/CHANGELOG.md"),
+    "droid": review("active", "官方记录了 2026-12-25 的 CLI 与桌面版本。", "The vendor lists CLI and desktop releases on 2026-12-25.", "https://docs.factory.com/changelog/release-notes"),
+    "codebuddy": review("active", "中国站 CLI 发布记录更新至 2026-12-25。IDE 与国际站须按版本核对。", "The CN CLI release notes include 2026-12-25. Verify IDE and international variants separately.", "https://www.codebuddy.cn/docs/cli/release-notes/README"),
+    "qoder": review("active", "官方 CLI 更新记录包含 2026-12-25 的版本。", "The official CLI release notes include the 2026-12-25 build.", "https://changelog.qoder.com/cli"),
+    "workbuddy": review("active", "2026-12-25 有灰度发布，功能开放时间可能因版本而异。", "A staged release started on 2026-12-25. Availability can vary by build.", "https://www.workbuddy.cn/docs/workbuddy/Changelog"),
+    "zcode": commit("zai-org/ZCode", "82a618d43999f50b22115cfba5d602ec2c6b9e8b", "2026-12-07"),
+    "aider": review("quiet", "主分支最近可见提交为 2026-05-22，已超过半年。没有查到正式退役公告。", "Last observed main-branch commit on 2026-05-22, over six months ago. No retirement notice found.", "https://github.com/Aider-AI/aider/commits/main/"),
+    "crush": commit("charmbracelet/crush", "cac8b605bd0e145e713c32df7a4602197997d460", "2026-12-26"),
+    "mistral-vibe": commit("mistralai/mistral-vibe", "41cad90b80efbb33d2f6f6d23acca4cdef74d737", "2026-12-23"),
+    "mimocode": commit("XiaomiMiMo/MiMo-Code", "ab58b8649af506895906ec22740ef079f9f0d5bd", "2026-12-27"),
+    "openhands": commit("OpenHands/OpenHands", "14d2b52a126625ca2c11dda0b296820d2cf5b231", "2026-12-25"),
+    "hermes-agent": commit("NousResearch/hermes-agent", "c625f0c1db684a89b6ef81fb411c4da608c90fa3", "2026-12-27"),
+    "openclaw": commit("openclaw/openclaw", "8de820904cc0bcfd57ad7af03af65c7f37c3859b", "2026-12-27"),
+    "codex-app": review("active", "桌面应用有独立更新记录，注意与 CLI 共享的配置。", "The desktop app has its own release notes. Check configuration shared with the CLI.", "https://learn.chatgpt.com/docs/changelog"),
+    "claude-desktop": review("active", "3P 版在 2026-12-16 有功能更新。接入前确认部署模式和管理权限。", "The 3P edition received a feature update on 2026-12-16. Check deployment mode and admin permissions.", "https://claude.com/changelog/desktop-3p-mcp-file-transfers"),
+    "copilot-app": review("active", "桌面应用在 2026-12-16 有功能更新。自带提供方仍处于公开预览，需核对组织策略。", "The app received a feature update on 2026-12-16. BYOK is in public preview and subject to organization policy.", "https://github.blog/changelog/2026-12-16-mcp-apps-in-ghcp-app-public-preview/"),
+    "copilot-jetbrains": review("active", "插件在 2026-12-24 有更新。先确认所用版本和组织策略允许自定义地址。", "The plugin was updated on 2026-12-24. Confirm custom URL support in your build and organization.", "https://github.blog/changelog/2026-12-24-automations-cron-trigger-and-more-in-copilot-for-jetbrains/"),
+    "goose": commit("aaif-goose/goose", "250d77def390b48065d22aa8841e1404361b69d8", "2026-12-24"),
+    "aionui": review("active", "2026-11-04 仍有聊天输入修复。核对安装包是否包含该提交。", "Chat input fixes landed on 2026-11-04. Check whether your release includes them.", "https://github.com/iOfficeAI/AionUi/commit/799b828eb24a9454607a4659a7ffd543b169077d"),
+    "nanobot": commit("HKUDS/nanobot", "f772a61f34b8d2768b93b3ddb7a231f62a37174c", "2026-12-27"),
+    "qwenpaw": commit("agentscope-ai/QwenPaw", "1810938888e16c0362632ad46ef8753db2788974", "2026-12-25"),
+    "astrbot": commit("AstrBotDevs/AstrBot", "5dff71a1ce8bd0d5e2d123a980422f32dcff4ebb", "2026-12-27"),
+    "raycast": review("active", "官方发布记录仍有 2026 年 12 月的客户端更新。", "The official changelog includes December 2026 releases.", "https://www.raycast.com/changelog"),
+    "zed": commit("zed-industries/zed", "653d9b9fb1201edc55902db5996e190e260f720c", "2026-12-25"),
+    "vscode": commit("microsoft/vscode", "cf7f2fc413db5784bb4b103ada8fa7b27cc3fbfb", "2026-12-27"),
+    "cline": commit("cline/cline", "9989d14323e87ca176c90916100e9437751b9129", "2026-12-16"),
+    "trae": review("active", "中国站更新日志列出 2026-11-17 发布的 3.4.21。先确认自定义模型入口。", "The CN changelog lists 3.4.21 on 2026-11-17. Check access to custom models.", "https://docs.trae.cn/ide_changelog"),
+    "traework": review("migrating", "TraeWork 与 TraeCode 已合并为 TRAE。旧模板仅供本地桌面版使用，升级后核对自定义模型。", "TraeWork and TraeCode merged into TRAE. This preset is for older local desktop builds. Recheck custom models after upgrading.", "https://docs.trae.cn/ide_traework-to-traecode-data-migration", "trae"),
+    "kilo-code": commit("Kilo-Org/kilocode", "1575c80acf89f052225a94141997b8ad03d991c0", "2026-12-26"),
+    "jetbrains-ai": review("migrating", "官方将在 2027-01-08 后停止更新与支持。旧版仍可安装，新增接入优先看 JetBrains Air。", "Updates and support end after 2027-01-08. Older builds remain available. For new setups see JetBrains Air.", "https://www.jetbrains.com/help/air/air-in-ides-overview.html", "jetbrains-air"),
+    "continue": review("stopped", "官方仓库声明停止主动维护且只读。保留已有配置，社区分支需单独评估。", "The upstream README marks the repo read-only and no longer actively maintained. Community forks need their own review.", "https://github.com/continuedev/continue#what-is-continue"),
+    "cursor": review("migrating", "2026-11-30 起品牌并入 Grok Build。仅为仍有自定义地址的旧版编辑器保留此模板。", "Rebranded as Grok Build on 2026-11-30. This editor preset is for builds that still offer custom URLs.", "https://grok.com/news/cursor-is-now-grok-build"),
+    "cursor-cli": review("migrating", "Cursor 已并入 Grok Build。已有 agent 命令仍可运行，新装 CLI 优先用 Grok Build 模板。", "Cursor is now Grok Build. Existing agent commands remain supported. Use Grok Build for a new CLI setup.", "https://grok.com/news/cursor-is-now-grok-build", "grok-build"),
+    "deveco-code": review("active", "官方 CLI 包于 2026-12-21 发布 0.3.1。按安装渠道核对版本和自定义配置。", "The official CLI package published 0.3.1 on 2026-12-21. Check your release channel and custom provider settings.", "https://www.npmjs.com/package/@deveco/deveco-code/v/0.3.1"),
+    "grok-app": commit("RongleCat/grok-app", "84f0ae2d3f23aa083d39d185ff1bc84e003c19cc", "2026-12-24"),
+    "zoo-code": commit("Zoo-Code-Org/Zoo-Code", "c963c474c34789ef8b4b7ac895ced1413d4d5a20", "2026-12-24"),
+    "openchamber": commit("openchamber/openchamber", "39b3bfa64cb8a92a48186c26ebb1e2e6e6b72bd7", "2026-12-26"),
+    "jetbrains-air": review("active", "Air 已随 2026.3 版 IDE 提供。本模板走 OpenCode ACP，内置提供方单独配置。", "Air ships with 2026.3 IDEs. This preset uses OpenCode over ACP. Built-in providers have separate settings.", "https://www.jetbrains.com/help/air/air-in-ides-overview.html"),
+    "kiro-crew": commit("kirodotdev/KiroCrew", "8886210df0a4fc504f8dbe16b21aa216ad98293b", "2026-12-27"),
+    "t3-code": commit("pingdotgg/t3code", "c2d370b4573907da8ab8be464a534bc248e15cf9", "2026-12-27"),
+    "dify": commit("langgenius/dify", "a31860de73d52846e7837e732551d15a048bd5c7", "2026-12-27"),
+    "magpie": commit("yetone/magpie", "e004e9cb47af3602f4cc5a61962a393b86552b27", "2026-12-27"),
+    "cc-switch": commit("farion1231/cc-switch", "4a826e11550e9b7a3341d9f7e116bad205d5f534", "2026-12-27"),
+    "cherry-studio": commit("CherryHQ/cherry-studio", "5861017d764bf473976c261b678cf58ef8764dbd", "2026-12-27"),
+    "chatbox": commit("chatboxai/chatbox", "1786dacffc7b6fee002c8616e4f293bebecfb5f2", "2026-12-26"),
+    "open-webui": commit("open-webui/open-webui", "8f8ff29b4c6e869049ccc915b2d73ab5ff3f03d4", "2026-12-19"),
+    "custom": review("generic", "通用 HTTP 配置，无独立客户端生命周期。", "Generic HTTP configuration without a separate product lifecycle."),
+    "sdk": review("generic", "按协议选择对应的 Python 包，版本分别核对。", "Check the Python package version for each protocol."),
+    "langchain": review("active", "LangChain 主仓库在 2026 年 12 月仍有更新，集成包需单独核对版本。", "The main repository has December 2026 activity. Check the integration package version separately.", "https://github.com/langchain-ai/langchain/commit/adbc3bf6c97ff3c49840b1c7a2f23cf588962f38"),
+    "pkm-app": review("active", "项目内的高频客户端。优先回归策略对话、检索和本地重排。", "Primary in-house client. Prioritize policy chat, retrieval and local reranking."),
+    "roo-code": review("retired", "官方于 2026-05-15 结束扩展、Cloud 和 Router 支持。仅供查阅存量配置。", "Official support for the extension, Cloud and Router ended on 2026-05-15. Historical settings only.", "https://github.com/RooCodeInc/Roo-Code-Docs/blob/main/docs/sunset.md", "cline"),
+    "cline-cli-v2": review("legacy", "只适用于旧版 2.x 参数。当前 CLI 另有模板。", "For older 2.x flags. Use the current CLI preset for new installs.", "https://github.com/cline/cline/blob/main/apps/cli/CHANGELOG.md", "cline-cli"),
+    "opencode-v1": review("legacy", "仅兼容 provider / npm 配置。2.x 使用 providers 和 package。", "For provider / npm settings. Version 2.x uses providers and package.", "https://opencode.ai/docs/providers/", "opencode"),
+    "qwen-code-v0": review("legacy", "仅供仍读 modelProviders 的版本。1.x 使用 providers。", "For builds reading modelProviders. Version 1.x uses providers.", sources.qwen, "qwen-code")
+  };
+
   const PLACEHOLDER = "YOUR_NEXUS_KEY";
   const sdk = {
     [CHAT]: ["openai", "https://github.com/openai/openai-python"],
@@ -754,9 +845,9 @@
 
   // These product menus require a separate check before a gateway preset would be useful.
   const accessNotes = [
-    { name: "Windsurf / Devin", source: magpie("devin"), text: [
-      "如果应用只列出厂商提供的模型，未提供自定义请求地址，就不能直接填写 Nexus 密钥。Magpie 的 Devin 适配只选择服务内已有的模型。",
-      "A vendor model list without a URL override cannot take a Nexus key directly. Magpie’s Devin adapter selects models offered by the service."
+    { name: "Windsurf / Devin Desktop", source: "https://devin.ai/download", text: [
+      "Windsurf 已更名为 Devin Desktop。如果当前版本只提供厂商模型列表，未开放自定义请求地址，就无法直接接入 Nexus。",
+      "Windsurf is now Devin Desktop. A build that only lists vendor models and has no URL override cannot connect to Nexus directly."
     ] },
     { name: "Kiro IDE / Kiro CLI", source: "https://kiro.dev/docs/getting-started/authentication/", text: [
       "Kiro 自身的登录密钥与模型网关密钥用途不同。使用 Kiro Crew 时，可在它调用的 OpenCode 中配置 Nexus。",
@@ -777,11 +868,33 @@
     "gemini-cli": { version: "0.49.0", protocols: [GEM] }
   };
   const compact = value => value.toLowerCase().replace(/[\s._·/-]+/g, "");
-  function filterClients(search = "", protocol = "") {
+  const lifecycle = ["retired", "stopped", "migrating", "quiet", "legacy"];
+  function matchesStatus(h, status) {
+    if (!status) return true;
+    if (status === "priority") return priority.includes(h.id);
+    if (status === "changes") return lifecycle.includes(reviews[h.id].status);
+    return reviews[h.id].status === status;
+  }
+  function filterClients(search = "", protocol = "", status = "") {
     const query = compact(search);
-    return HARNESSES.filter(h => (!protocol || h.protocols.includes(protocol)) &&
+    return HARNESSES.filter(h => (!protocol || h.protocols.includes(protocol)) && matchesStatus(h, status) &&
       (!query || [h.id, h.name, ...(h.aliases || []), ...groups[h.group]].some(term => compact(term).includes(query))));
   }
 
-  window.NexusConnectGuide = { HARNESSES, protocols, groups, cliChecks, accessNotes, filterClients, PLACEHOLDER, inferClient, validModel, endpoint, makeGuide };
+  // Keep every preset reachable once. A low-activity project is different from a retired one.
+  function catalogSections(list) {
+    const byId = new Map(list.map(h => [h.id, h]));
+    const featured = priority.map(id => byId.get(id)).filter(Boolean);
+    const sections = Object.fromEntries(Object.keys(groups).map(key => [key, []]));
+    for (const h of list) {
+      if (priority.includes(h.id)) continue;
+      const group = matchesStatus(h, "changes") ? "legacy" : h.group;
+      sections[group].push(h);
+    }
+    sections.legacy.sort((a, b) => lifecycle.indexOf(reviews[a.id].status) - lifecycle.indexOf(reviews[b.id].status));
+    return Object.entries({ priority: featured, ...sections }).filter(([, entries]) => entries.length);
+  }
+
+  window.NexusConnectGuide = { HARNESSES, protocols, groups, cliChecks, accessNotes, filterClients, PLACEHOLDER, inferClient, validModel, endpoint, makeGuide,
+    reviewDate, priority, statuses, reviews, matchesStatus, catalogGroups, catalogSections };
 })();

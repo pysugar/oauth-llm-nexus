@@ -25,8 +25,13 @@ window.createCommandPalette = function ({el, apiJSON, state, setView, openTester
     }
     for (const p of state.providers) out.push([p.display_name || p.id, tr("后端", "Backend"), () => openProvider(p.id), p.id]);
     for (const k of state.keys.list) if (k.name) out.push([k.name, tr("客户端密钥", "Client key"), () => setView("connect/" + encodeURIComponent(k.name))]);
-    for (const h of window.NexusConnectGuide.HARNESSES) out.push([h.name, tr("客户端接入", "Client setup"),
-      () => setView("connect?client=" + h.id), [h.id, ...(h.aliases || [])].join(" ")]);
+    const { HARNESSES, priority, reviews, statuses, catalogGroups } = window.NexusConnectGuide;
+    for (const h of HARNESSES) {
+      const status = reviews[h.id].status;
+      const label = priority.includes(h.id) ? tr(...catalogGroups.priority) : status === "active" ? "" : tr(...statuses[status]);
+      out.push([h.name, [tr("客户端接入", "Client setup"), label].filter(Boolean).join(" · "),
+        () => setView("connect?client=" + h.id), [h.id, ...(h.aliases || []), label.toLowerCase()].join(" ")]);
+    }
     return out.concat(actions());
   }
 

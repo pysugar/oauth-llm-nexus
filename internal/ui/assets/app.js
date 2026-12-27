@@ -287,7 +287,7 @@
     routing: { selected: "", creating: false },
     keys: {
       browse: false,
-      catalog: { tool: "", protocol: "", search: "", filter: "" },
+      catalog: { tool: "", protocol: "", search: "", filter: "", status: "" },
       list: [],
       loaded: false,
       loadError: false,

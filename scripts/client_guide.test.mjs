@@ -8,7 +8,8 @@ import vm from "node:vm";
 
 const sandbox = { window: {} };
 vm.runInNewContext(readFileSync(new URL("../internal/ui/assets/connect-guide.js", import.meta.url), "utf8"), sandbox);
-const { HARNESSES, groups, protocols, cliChecks, accessNotes, filterClients, inferClient, makeGuide, validModel, PLACEHOLDER } = sandbox.window.NexusConnectGuide;
+const { HARNESSES, groups, protocols, cliChecks, accessNotes, filterClients, inferClient, makeGuide, validModel, PLACEHOLDER,
+  reviewDate, priority, statuses, reviews, catalogGroups, catalogSections } = sandbox.window.NexusConnectGuide;
 const origin = "http://127.0.0.1:8086", model = "team-chat";
 const chat = "openai-chat", responses = "openai-responses", messages = "anthropic", gemini = "gemini";
 const guide = (id, protocol, opts = {}) => makeGuide({ origin, model, id, protocol, ...opts });
@@ -116,9 +117,38 @@ test("avoid mixing client-specific credentials and provider prefixes", () => {
   assert.equal(json("copilot-cli", messages).providers[0].type, "anthropic");
   assert.equal(json("zed", responses).language_models.openai_compatible.nexus.available_models[0].capabilities.chat_completions, false);
   assert.doesNotMatch(config("zed")[0].code + config("vscode")[0].code, /YOUR_NEXUS_KEY/);
-  assert.match(config("hermes-agent", messages)[1].code, /api_mode: anthropic_messages/);
-  assert.match(config("hermes-agent", responses)[1].code, /api_mode: codex_responses/);
   assert.match(guide("kimi-code", chat, { context: 32000 }).examples.config[0].code, /max_context_size = 32000/);
+});
+
+test("assistant checks target the same provider and model without replacing defaults", () => {
+  for (const id of ["hermes-agent", "openclaw"]) {
+    assert.equal(guide(id).protocol, responses);
+    assert.ok(!cliChecks[id]?.live);
+    for (const protocol of guide(id).h.protocols) {
+      const g = guide(id, protocol, { model: "org/team-chat" });
+      const [env, profile] = g.examples.config;
+      assert.equal(env.code, "NEXUS_API_KEY=" + PLACEHOLDER);
+      assert.doesNotMatch(profile.code + g.verify, /YOUR_NEXUS_KEY|--deliver|fallback_providers/);
+      if (id === "hermes-agent") {
+        const provider = profile.code.match(/^providers:\n  ([\w-]+):\n/)[1];
+        const transport = { [responses]: "codex_responses", [chat]: "chat_completions", [messages]: "anthropic_messages" }[protocol];
+        assert.ok(profile.code.includes('api: "' + g.clientBase + '"'));
+        assert.match(profile.code, /key_env: NEXUS_API_KEY/);
+        assert.ok(profile.code.includes("transport: " + transport));
+        assert.match(profile.code, /default_model: "org\/team-chat"\n    models:\n      - "org\/team-chat"/);
+        assert.doesNotMatch(profile.code, /base_url:|api_mode:/);
+        assert.equal(g.verify, "hermes chat --provider 'custom:" + provider + "' --model 'org/team-chat' -q \"Reply OK\" --oneshot");
+      } else {
+        const root = JSON.parse(profile.code);
+        assert.deepEqual(Object.keys(root), ["models"]);
+        assert.deepEqual(Object.keys(root.models), ["providers"]);
+        const [[provider, entry]] = Object.entries(root.models.providers);
+        assert.equal(entry.models[0].id, "org/team-chat");
+        assert.equal(entry.api, protocols[protocol].api);
+        assert.equal(g.verify, "openclaw agent --session-id \"$(uuidgen)\" --model '" + provider + "/org/team-chat' --message 'Reply OK'");
+      }
+    }
+  }
 });
 
 test("quote public model IDs safely, reject config substitutions and encode path segments", () => {
@@ -190,6 +220,51 @@ test("directory search handles alias punctuation, language, filters and selected
   }
   assert.ok(!cliChecks["cline-cli"] && cliChecks["cline-cli-v2"]);
   assert.ok(accessNotes.some(note => note.name.includes("Devin")));
+});
+
+test("each client has a dated bilingual assessment independent of CLI test coverage", () => {
+  const ids = Array.from(HARNESSES, h => h.id);
+  assert.match(reviewDate, /^\d{4}-\d\d-\d\d$/);
+  assert.deepEqual(Object.keys(reviews).sort(), [...ids].sort());
+  for (const [id, { status, note, source, alternative }] of Object.entries(reviews)) {
+    assert.ok(statuses[status]?.every(Boolean) && note.length === 2 && note.every(Boolean), id);
+    if (id !== "pkm-app" && status !== "generic") assert.equal(new URL(source).protocol, "https:", id);
+    if (alternative) assert.ok(alternative !== id && reviews[alternative]?.status === "active", id);
+  }
+  assert.equal(reviews["gemini-cli"].status, "migrating");
+  assert.ok(cliChecks["gemini-cli"] && !cliChecks["gemini-cli"].live);
+  assert.equal(reviews.continue.status, "stopped");
+  assert.equal(reviews["roo-code"].status, "retired");
+  assert.equal(reviews.aider.status, "quiet");
+  assert.equal(reviews["opencode-v1"].alternative, "opencode");
+  assert.equal(reviews["jetbrains-ai"].alternative, "jetbrains-air");
+  assert.equal(reviews.traework.alternative, "trae");
+  assert.ok(reviews["copilot-app"].status === "active" && guide("copilot-app").h.conditional);
+});
+
+test("priority, lifecycle, protocol and alias filters keep the directory complete and unique", () => {
+  const ordered = list => Array.from(catalogSections(list)).flatMap(([group, clients]) => {
+    assert.ok(catalogGroups[group].every(Boolean) && clients.length);
+    return Array.from(clients, h => h.id);
+  });
+  const results = (term, protocol, status) => ordered(filterClients(term, protocol, status));
+  assert.deepEqual(Array.from(priority), ["pkm-app", "pi-coding-agent", "opencode", "openclaw", "hermes-agent", "claude-code", "codex"]);
+  assert.deepEqual(ordered(HARNESSES).slice(0, priority.length), Array.from(priority));
+  assert.deepEqual(results("", "", "priority"), Array.from(priority));
+  assert.deepEqual(results("hermes", responses, "priority"), ["hermes-agent"]);
+  assert.deepEqual(results("hermes", gemini, "priority"), []);
+  assert.deepEqual(results("gemini", gemini, "migrating"), ["gemini-cli"]);
+  assert.deepEqual(results("opencode", chat, "legacy"), ["opencode-v1"]);
+  assert.deepEqual(results("", responses, "retired"), []);
+  const changed = results("", "", "changes");
+  assert.deepEqual(changed.slice(0, 2), ["roo-code", "continue"]);
+  assert.deepEqual(results("aider", chat, "changes"), ["aider"]);
+  assert.deepEqual(results("trae", messages, "changes"), ["traework"]);
+  assert.deepEqual(changed, Array.from(catalogSections(HARNESSES).find(([group]) => group === "legacy")[1], h => h.id));
+  assert.deepEqual(results("", "", "unknown"), []);
+  const all = Array.from(HARNESSES, h => h.id).sort();
+  assert.deepEqual(ordered(HARNESSES).sort(), all);
+  assert.deepEqual(Object.keys(statuses).flatMap(status => results("", "", status)).sort(), all);
 });
 
 test("live streaming and tool evidence stays scoped to the tested client protocol and model", () => {
@@ -300,10 +375,12 @@ test("each file layout preserves the client’s own secret and model conventions
 test("the checked-in Markdown was rendered from the console's presets", () => {
   execFileSync(process.execPath, [fileURLToPath(new URL("./render_client_guide.mjs", import.meta.url)), "--check"]);
   const markdown = readFileSync(new URL("../docs/client-integration.md", import.meta.url), "utf8");
+  assert.ok(markdown.includes(reviewDate));
   const anchors = [...markdown.matchAll(/<a id="([^"]+)"><\/a>/g)].map(m => m[1]);
   assert.equal(anchors.length, HARNESSES.length);
   for (const h of HARNESSES) {
     assert.ok(anchors.includes(h.id) && markdown.includes("](#" + h.id + ")"), h.id);
+    assert.ok(markdown.includes(reviews[h.id].note[0]), h.id);
   }
   const sections = [...markdown.matchAll(/<details><summary>[^\n]*<\/summary>\n\n[\s\S]*?\n\n<\/details>/g)];
   assert.equal(sections.length, Object.keys(protocols).length + HARNESSES.reduce((n, h) => n + h.protocols.length, 0));
